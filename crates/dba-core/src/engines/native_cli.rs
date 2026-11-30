@@ -1,7 +1,8 @@
 use crate::error::{DbaError, Result};
 use crate::models::*;
+use std::fs::File;
 use std::path::PathBuf;
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::time::Instant;
 
 const TOOL_SPECS: &[(&str, DbEngine, &str)] = &[
@@ -12,9 +13,44 @@ const TOOL_SPECS: &[(&str, DbEngine, &str)] = &[
     ("mysql", DbEngine::Mysql, "restore"),
     ("mongodump", DbEngine::Mongodb, "dump"),
     ("mongorestore", DbEngine::Mongodb, "restore"),
-    ("bcp", DbEngine::Mssql, "dump"),
     ("sqlpackage", DbEngine::Mssql, "dump"),
 ];
+
+/// Guard that removes a temporary credential/config file on drop.
+struct TempSecretFile {
+    path: PathBuf,
+}
+
+impl Drop for TempSecretFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
+
+fn create_temp_secret_file(prefix: &str, ext: &str, content: &str) -> Result<TempSecretFile> {
+    let path = std::env::temp_dir().join(format!("{}-{}.{}", prefix, uuid::Uuid::new_v4(), ext));
+    #[cfg(unix)]
+    {
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut f = std::fs::OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .mode(0o600)
+            .open(&path)?;
+        f.write_all(content.as_bytes())?;
+    }
+    #[cfg(not(unix))]
+    {
+        use std::io::Write;
+        let mut f = std::fs::OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .open(&path)?;
+        f.write_all(content.as_bytes())?;
+    }
+    Ok(TempSecretFile { path })
+}
 
 /// Auto-detects official database CLI binaries available in system PATH.
 pub fn detect_native_cli_tools() -> Vec<NativeCliToolInfo> {
@@ -59,7 +95,6 @@ fn find_in_path(bin: &str) -> Option<PathBuf> {
 
 fn probe_version(path: &PathBuf, name: &str) -> Option<String> {
     let flag = match name {
-        "bcp" => "-v",
         "sqlpackage" => "/version",
         _ => "--version",
     };
@@ -78,10 +113,13 @@ fn probe_version(path: &PathBuf, name: &str) -> Option<String> {
         .map(ToString::to_string)
 }
 
-/// Runs a native CLI dump/restore tool (`pg_dump`, `pg_restore`, `mysqldump`, `mysql`, `mongodump`, `mongorestore`, `bcp`, `sqlpackage`).
-/// Passes credentials via environment variables (`PGPASSWORD`, `MYSQL_PWD`) rather than exposing them in process args when supported.
+/// Runs a native CLI dump/restore tool (`pg_dump`, `pg_restore`, `psql`, `mysqldump`, `mysql`, `mongodump`, `mongorestore`, `sqlpackage`).
+/// Passes credentials via environment variables (`PGPASSWORD`, `MYSQL_PWD`) or `0600` temp config/response files
+/// so plaintext passwords are never exposed in process arguments (`/proc/<pid>/cmdline`).
 pub async fn run_native_cli(
     profile: &ConnectionProfile,
+    effective_host: &str,
+    effective_port: u16,
     password: Option<&str>,
     req: &NativeCliRunRequest,
 ) -> Result<NativeCliRunResult> {
@@ -101,14 +139,16 @@ pub async fn run_native_cli(
 
     let mut args: Vec<String> = Vec::new();
     let mut envs: Vec<(String, String)> = Vec::new();
+    let mut stdin_file_path: Option<PathBuf> = None;
+    let mut temp_secret_files: Vec<TempSecretFile> = Vec::new();
 
     match req.tool.as_str() {
         "pg_dump" => {
             args.extend([
                 "-h".into(),
-                profile.host.clone(),
+                effective_host.to_string(),
                 "-p".into(),
-                profile.port.to_string(),
+                effective_port.to_string(),
                 "-U".into(),
                 profile.username.clone(),
             ]);
@@ -145,9 +185,9 @@ pub async fn run_native_cli(
         "pg_restore" => {
             args.extend([
                 "-h".into(),
-                profile.host.clone(),
+                effective_host.to_string(),
                 "-p".into(),
-                profile.port.to_string(),
+                effective_port.to_string(),
                 "-U".into(),
                 profile.username.clone(),
             ]);
@@ -172,9 +212,9 @@ pub async fn run_native_cli(
         "psql" => {
             args.extend([
                 "-h".into(),
-                profile.host.clone(),
+                effective_host.to_string(),
                 "-p".into(),
-                profile.port.to_string(),
+                effective_port.to_string(),
                 "-U".into(),
                 profile.username.clone(),
             ]);
@@ -188,8 +228,8 @@ pub async fn run_native_cli(
         }
         "mysqldump" => {
             args.extend([
-                format!("--host={}", profile.host),
-                format!("--port={}", profile.port),
+                format!("--host={}", effective_host),
+                format!("--port={}", effective_port),
                 format!("--user={}", profile.username),
                 "--single-transaction".into(),
             ]);
@@ -210,31 +250,30 @@ pub async fn run_native_cli(
             }
         }
         "mysql" => {
+            // Stream SQL file via stdin instead of injectable `-e "source ..."`
             args.extend([
-                format!("--host={}", profile.host),
-                format!("--port={}", profile.port),
+                format!("--host={}", effective_host),
+                format!("--port={}", effective_port),
                 format!("--user={}", profile.username),
-                "-e".into(),
-                format!("source {}", req.file_path),
             ]);
             if !db.is_empty() {
                 args.push(db.to_string());
             }
+            stdin_file_path = Some(PathBuf::from(&req.file_path));
             if let Some(pw) = password {
                 envs.push(("MYSQL_PWD".into(), pw.to_string()));
             }
         }
         "mongodump" => {
-            args.extend([
-                format!("--host={}:{}", profile.host, profile.port),
-            ]);
+            args.push(format!("--host={}:{}", effective_host, effective_port));
             if !profile.username.is_empty() {
                 args.push(format!("--username={}", profile.username));
             }
-            if let Some(pw) = password {
-                if !pw.is_empty() {
-                    args.push(format!("--password={}", pw));
-                }
+            if let Some(pw) = password.filter(|p| !p.is_empty()) {
+                let yaml = format!("password: {}\n", serde_json::to_string(pw).unwrap_or_default());
+                let cfg = create_temp_secret_file("dba-mongodump", "yaml", &yaml)?;
+                args.push(format!("--config={}", cfg.path.display()));
+                temp_secret_files.push(cfg);
             }
             if !db.is_empty() {
                 args.push(format!("--db={}", db));
@@ -249,14 +288,15 @@ pub async fn run_native_cli(
             }
         }
         "mongorestore" => {
-            args.push(format!("--host={}:{}", profile.host, profile.port));
+            args.push(format!("--host={}:{}", effective_host, effective_port));
             if !profile.username.is_empty() {
                 args.push(format!("--username={}", profile.username));
             }
-            if let Some(pw) = password {
-                if !pw.is_empty() {
-                    args.push(format!("--password={}", pw));
-                }
+            if let Some(pw) = password.filter(|p| !p.is_empty()) {
+                let yaml = format!("password: {}\n", serde_json::to_string(pw).unwrap_or_default());
+                let cfg = create_temp_secret_file("dba-mongorestore", "yaml", &yaml)?;
+                args.push(format!("--config={}", cfg.path.display()));
+                temp_secret_files.push(cfg);
             }
             if !db.is_empty() {
                 args.push(format!("--db={}", db));
@@ -273,15 +313,20 @@ pub async fn run_native_cli(
         "sqlpackage" => {
             args.extend([
                 "/Action:Export".into(),
-                format!("/SourceServerName:{},{}", profile.host, profile.port),
+                format!("/SourceServerName:{},{}", effective_host, effective_port),
                 format!("/SourceDatabaseName:{}", db),
                 format!("/SourceUser:{}", profile.username),
                 format!("/TargetFile:{}", req.file_path),
             ]);
-            if let Some(pw) = password {
-                if !pw.is_empty() {
-                    args.push(format!("/SourcePassword:{}", pw));
-                }
+            if let Some(pw) = password.filter(|p| !p.is_empty()) {
+                // Pass password via 0600 response file rather than process argv
+                let rsp = create_temp_secret_file(
+                    "dba-sqlpackage",
+                    "rsp",
+                    &format!("/SourcePassword:{}\n", pw),
+                )?;
+                args.push(format!("@{}", rsp.path.display()));
+                temp_secret_files.push(rsp);
             }
         }
         other => {
@@ -308,13 +353,22 @@ pub async fn run_native_cli(
             }
         })
         .collect();
-    let command_preview = format!("{} {}", req.tool, preview_args.join(" "));
+    let command_preview = if let Some(ref p) = stdin_file_path {
+        format!("{} {} < {}", req.tool, preview_args.join(" "), p.display())
+    } else {
+        format!("{} {}", req.tool, preview_args.join(" "))
+    };
 
     let output = tokio::task::spawn_blocking(move || {
+        let _keep_secret_files = temp_secret_files;
         let mut cmd = Command::new(bin_path);
         cmd.args(&args);
         for (k, v) in envs {
             cmd.env(k, v);
+        }
+        if let Some(path) = stdin_file_path {
+            let f = File::open(&path)?;
+            cmd.stdin(Stdio::from(f));
         }
         cmd.output()
     })

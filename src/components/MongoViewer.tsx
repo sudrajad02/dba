@@ -138,7 +138,10 @@ export const MongoViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
   const dbs = tab.connectionId ? databasesByConn[tab.connectionId] ?? [] : [];
   const availableCollections = useMemo(() => {
     if (!tab.connectionId || !database) return [];
-    const objs = objectsByKey[`${tab.connectionId}::${database}::`] ?? [];
+    const objs =
+      objectsByKey[`${tab.connectionId}::${database}::`] ??
+      objectsByKey[`${tab.connectionId}::${database}::${database}`] ??
+      [];
     return objs.filter((o) => o.kind === "collection");
   }, [objectsByKey, tab.connectionId, database]);
   const [switchingDb, setSwitchingDb] = useState(false);
@@ -150,8 +153,10 @@ export const MongoViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
   const [error, setError] = useState<string | null>(null);
 
   const [viewMode, setViewMode] = useState<"tree" | "json" | "table">("tree");
-  const [filterJson, setFilterJson] = useState("{}");
-  const [sortJson, setSortJson] = useState("");
+  const [filterInput, setFilterInput] = useState("{}");
+  const [sortInput, setSortInput] = useState("");
+  const [appliedFilter, setAppliedFilter] = useState("{}");
+  const [appliedSort, setAppliedSort] = useState("");
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(50);
 
@@ -178,8 +183,8 @@ export const MongoViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
         connectionId: tab.connectionId,
         database,
         collection,
-        filterJson: filterJson.trim() || "{}",
-        sortJson: sortJson.trim() || null,
+        filterJson: appliedFilter.trim() || "{}",
+        sortJson: appliedSort.trim() || null,
         projectionJson: null,
         page,
         pageSize,
@@ -197,7 +202,19 @@ export const MongoViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
     } finally {
       setLoading(false);
     }
-  }, [tab.connectionId, database, collection, filterJson, sortJson, page, pageSize, addLog]);
+  }, [tab.connectionId, database, collection, appliedFilter, appliedSort, page, pageSize, addLog]);
+
+  const applyFilterAndFind = useCallback(() => {
+    const nextFilter = filterInput.trim() || "{}";
+    const nextSort = sortInput.trim();
+    const unchanged = nextFilter === appliedFilter && nextSort === appliedSort && page === 1;
+    setAppliedFilter(nextFilter);
+    setAppliedSort(nextSort);
+    setPage(1);
+    if (unchanged) {
+      fetchDocs();
+    }
+  }, [filterInput, sortInput, appliedFilter, appliedSort, page, fetchDocs]);
 
   useEffect(() => {
     fetchDocs();
@@ -589,12 +606,11 @@ export const MongoViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
         <div className="flex items-center gap-1.5 flex-1 min-w-[220px]">
           <span className="text-zinc-500 font-mono">Filter:</span>
           <input
-            value={filterJson}
-            onChange={(e) => setFilterJson(e.target.value)}
+            value={filterInput}
+            onChange={(e) => setFilterInput(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter") {
-                setPage(1);
-                fetchDocs();
+                applyFilterAndFind();
               }
             }}
             placeholder='{ "status": "active" }'
@@ -604,12 +620,11 @@ export const MongoViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
         <div className="flex items-center gap-1.5 w-60">
           <span className="text-zinc-500 font-mono">Sort:</span>
           <input
-            value={sortJson}
-            onChange={(e) => setSortJson(e.target.value)}
+            value={sortInput}
+            onChange={(e) => setSortInput(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter") {
-                setPage(1);
-                fetchDocs();
+                applyFilterAndFind();
               }
             }}
             placeholder='{ "_id": -1 }'
@@ -617,10 +632,7 @@ export const MongoViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
           />
         </div>
         <button
-          onClick={() => {
-            setPage(1);
-            fetchDocs();
-          }}
+          onClick={applyFilterAndFind}
           className="h-7 px-3 rounded bg-indigo-600 hover:bg-indigo-500 text-white font-medium flex items-center gap-1"
         >
           <Search className="w-3 h-3" /> Find

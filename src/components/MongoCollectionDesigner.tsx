@@ -53,7 +53,7 @@ export const MongoCollectionDesigner: React.FC<{ tab: WorkbenchTab }> = ({ tab }
     loadMeta();
   }, [loadMeta]);
 
-  const handleCreateIndex = async () => {
+  const executeCreateIndex = async (confirmedProduction = false) => {
     if (!tab.connectionId || !collection) return;
     setError(null);
     try {
@@ -67,6 +67,7 @@ export const MongoCollectionDesigner: React.FC<{ tab: WorkbenchTab }> = ({ tab }
         sparse: idxSparse,
         ttlSeconds: idxTtl.trim() ? Number(idxTtl) : null,
         partialFilterJson: idxPartial.trim() || null,
+        confirmedProduction,
       });
       addLog("success", `Created index "${created}" on ${collection}`);
       setIdxName("");
@@ -76,15 +77,49 @@ export const MongoCollectionDesigner: React.FC<{ tab: WorkbenchTab }> = ({ tab }
     }
   };
 
-  const handleDropIndex = async (name: string) => {
+  const handleCreateIndex = async () => {
+    if (!tab.connectionId || !collection) return;
+    if (conn?.environment === "production") {
+      openSafetyModal({
+        title: `Create MongoDB Index on "${collection}"`,
+        warnings: [
+          `You are about to CREATE an index on PRODUCTION collection "${database}.${collection}".`,
+        ],
+        sqlPreview: `db.getCollection("${collection}").createIndex(${idxKeys})`,
+        onConfirm: () => {
+          executeCreateIndex(true);
+        },
+      });
+      return;
+    }
+    await executeCreateIndex(false);
+  };
+
+  const executeDropIndex = async (name: string) => {
     if (!tab.connectionId || !collection) return;
     try {
-      await api.mongoDropIndex(tab.connectionId, database, collection, name);
+      await api.mongoDropIndex(tab.connectionId, database, collection, name, true);
       addLog("warn", `Dropped index "${name}" on ${collection}`);
       await loadMeta();
     } catch (err) {
       setError(formatApiError(err));
     }
+  };
+
+  const handleDropIndex = (name: string) => {
+    if (!tab.connectionId || !collection) return;
+    openSafetyModal({
+      title: `Drop MongoDB Index "${name}"`,
+      warnings: [
+        conn?.environment === "production"
+          ? `You are about to DROP index "${name}" on PRODUCTION collection "${database}.${collection}".`
+          : `You are about to DROP index "${name}" on collection "${database}.${collection}".`,
+      ],
+      sqlPreview: `db.getCollection("${collection}").dropIndex("${name}")`,
+      onConfirm: () => {
+        executeDropIndex(name);
+      },
+    });
   };
 
   const applyValidation = async (confirmedProduction = false) => {

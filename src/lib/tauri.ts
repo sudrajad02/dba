@@ -108,13 +108,15 @@ export const api = {
     connectionId: string,
     name: string,
     charset?: string,
-    collation?: string
+    collation?: string,
+    confirmedProduction = false
   ) =>
     invoke<void>("create_database", {
       connectionId,
       name,
       charset,
       collation,
+      confirmedProduction,
     }),
   dropDatabase: (connectionId: string, name: string, confirmed: boolean) =>
     invoke<void>("drop_database", { connectionId, name, confirmed }),
@@ -231,7 +233,8 @@ export const api = {
     target: string,
     withData: boolean,
     database?: string,
-    schema?: string
+    schema?: string,
+    confirmedProduction = false
   ) =>
     invoke<void>("duplicate_table", {
       connectionId,
@@ -240,6 +243,7 @@ export const api = {
       source,
       target,
       withData,
+      confirmedProduction,
     }),
 
   renameTable: (
@@ -397,13 +401,15 @@ export const api = {
     connectionId: string,
     database: string,
     collection: string,
-    indexName: string
+    indexName: string,
+    confirmedProduction = false
   ) =>
     invoke<void>("mongo_drop_index", {
       connectionId,
       database,
       collection,
       indexName,
+      confirmedProduction,
     }),
   mongoUpdateValidation: (request: MongoValidationUpdateRequest) =>
     invoke<void>("mongo_update_validation", { request }),

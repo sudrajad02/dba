@@ -1,5 +1,5 @@
 use crate::drivers::mongodb::MongoDriver;
-use crate::drivers::{qualified_table, quote_ident, sql_literal, SqlDriver};
+use crate::drivers::{qualified_table, quote_ident, sql_literal_for_engine, SqlDriver};
 use crate::error::Result;
 use crate::models::*;
 use chrono::{Duration, NaiveDate, NaiveDateTime, Utc};
@@ -588,11 +588,9 @@ pub async fn run_data_gen(
     .await;
 
     if req.truncate_before {
-        if engine != DbEngine::Mongodb {
-            driver
-                .truncate_table(req.database.as_deref(), req.schema.as_deref(), &req.table)
-                .await?;
-        }
+        driver
+            .truncate_table(req.database.as_deref(), req.schema.as_deref(), &req.table)
+            .await?;
     }
 
     let batch_size = req.batch_size.unwrap_or(500).clamp(1, 2000);
@@ -669,7 +667,7 @@ pub async fn run_data_gen(
                 for rule in &active_rules {
                     let pool = fk_pools.get(&rule.column).map(Vec::as_slice);
                     let v = generate_value(&mut rng, rule, pool, inserted + offset as u64);
-                    vals.push(sql_literal(&v));
+                    vals.push(sql_literal_for_engine(engine, &v));
                 }
                 tuples.push(format!("({})", vals.join(", ")));
             }

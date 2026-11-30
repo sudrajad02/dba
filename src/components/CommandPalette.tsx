@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { Database, FileCode2, Plus, Search, Table2 } from "lucide-react";
+import { buildTabFromSavedQuery, formatSavedQueryFilename } from "../lib/savedQueries";
 import { useWorkbenchStore } from "../store/useWorkbenchStore";
 
 interface PaletteItem {
@@ -130,6 +131,42 @@ export const CommandPalette: React.FC = () => {
             connectionId: activeConnectionId ?? undefined,
           }),
       },
+      {
+        id: "act:charts",
+        label: "Charts & BI Dashboard Builder",
+        subtitle: "Build interactive Bar, Line, Area, Pie & KPI dashboards from SQL",
+        kind: "action",
+        run: () =>
+          openTab({
+            kind: "charts",
+            title: "Charts Dashboard",
+            connectionId: activeConnectionId ?? undefined,
+          }),
+      },
+      {
+        id: "act:automation",
+        label: "Automation & Batch Jobs",
+        subtitle: "Chain SQL scripts, dumps, transfers, and schedule via systemd / cron",
+        kind: "action",
+        run: () =>
+          openTab({
+            kind: "automation",
+            title: "Automation",
+            connectionId: activeConnectionId ?? undefined,
+          }),
+      },
+      {
+        id: "act:data-gen",
+        label: "Data Generator",
+        subtitle: "Generate realistic synthetic test rows with FK sampling & regex patterns",
+        kind: "action",
+        run: () =>
+          openTab({
+            kind: "data_gen",
+            title: "Data Generator",
+            connectionId: activeConnectionId ?? undefined,
+          }),
+      },
     ];
 
     for (const c of connections) {
@@ -175,17 +212,18 @@ export const CommandPalette: React.FC = () => {
     }
 
     for (const sq of savedQueries) {
+      const filename = formatSavedQueryFilename(sq);
       list.push({
         id: `sq:${sq.id}`,
-        label: `${sq.name}.sql`,
+        label: filename,
         subtitle: sq.folder ? `Saved Query (${sq.folder})` : "Saved Query",
         kind: "saved_query",
         run: () =>
-          openTab({
-            kind: "query",
-            title: `${sq.name}.sql`,
-            sql: sq.sql,
-          }),
+          openTab(
+            buildTabFromSavedQuery(sq, {
+              connectionId: activeConnectionId,
+            })
+          ),
       });
     }
 

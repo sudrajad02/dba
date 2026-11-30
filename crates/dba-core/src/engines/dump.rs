@@ -1,4 +1,4 @@
-use crate::drivers::{qualified_table, quote_ident, sql_literal, SqlDriver};
+use crate::drivers::{qualified_table, quote_ident, sql_literal_for_engine, SqlDriver};
 use crate::error::Result;
 use crate::models::*;
 use chrono::Utc;
@@ -55,6 +55,10 @@ pub async fn run_sql_dump(
     }
     writeln!(w, "-- ============================================================\n")?;
 
+    if engine == DbEngine::Mysql {
+        writeln!(w, "SET FOREIGN_KEY_CHECKS = 0;\n")?;
+    }
+
     let mut rows_processed = 0u64;
     let mut cancelled = false;
     let mut errors = Vec::new();
@@ -93,7 +97,14 @@ pub async fn run_sql_dump(
             {
                 Ok(meta) => {
                     if let Some(ddl) = meta.ddl {
-                        writeln!(w, "{}\n", ddl.trim())?;
+                        let trimmed_ddl = ddl.trim();
+                        if !trimmed_ddl.is_empty() {
+                            if trimmed_ddl.ends_with(';') {
+                                writeln!(w, "{}\n", trimmed_ddl)?;
+                            } else {
+                                writeln!(w, "{};\n", trimmed_ddl)?;
+                            }
+                        }
                     }
                 }
                 Err(err) => {
@@ -139,7 +150,11 @@ pub async fn run_sql_dump(
                     let tuples: Vec<String> = batch
                         .iter()
                         .map(|r| {
-                            let vals = r.iter().map(sql_literal).collect::<Vec<_>>().join(", ");
+                            let vals = r
+                                .iter()
+                                .map(|v| sql_literal_for_engine(engine, v))
+                                .collect::<Vec<_>>()
+                                .join(", ");
                             format!("({})", vals)
                         })
                         .collect();
@@ -184,6 +199,10 @@ pub async fn run_sql_dump(
             (idx + 1) as u64,
             rows_processed,
         );
+    }
+
+    if engine == DbEngine::Mysql {
+        writeln!(w, "SET FOREIGN_KEY_CHECKS = 1;")?;
     }
 
     w.flush()?;

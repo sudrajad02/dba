@@ -370,9 +370,20 @@ export const SyncWizard: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
             </select>
             <select
               value={effSrcDb}
-              onChange={(e) => {
-                setSrcDb(e.target.value);
-                loadObjects(srcConnId, e.target.value, effSrcSchema);
+              onChange={async (e) => {
+                const nextDb = e.target.value;
+                setSrcDb(nextDb);
+                if (!srcConnId || !nextDb) return;
+                if (srcConn?.engine === "postgres" || srcConn?.engine === "mssql") {
+                  const sc = await loadSchemas(srcConnId, nextDb);
+                  const pref = srcConn.engine === "mssql" ? "dbo" : "public";
+                  const chosen = sc.find((s) => s.name === pref)?.name ?? sc[0]?.name ?? pref;
+                  setSrcSchema(chosen);
+                  await loadObjects(srcConnId, nextDb, chosen);
+                } else {
+                  setSrcSchema(nextDb);
+                  await loadObjects(srcConnId, nextDb, nextDb);
+                }
               }}
               className="h-7 px-2 rounded border border-zinc-300 dark:border-[#3b3d44] bg-white dark:bg-[#1e1f22]"
             >
@@ -448,7 +459,21 @@ export const SyncWizard: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
             </select>
             <select
               value={effTgtDb}
-              onChange={(e) => setTgtDb(e.target.value)}
+              onChange={async (e) => {
+                const nextDb = e.target.value;
+                setTgtDb(nextDb);
+                if (!tgtConnId || !nextDb) return;
+                if (tgtConn?.engine === "postgres" || tgtConn?.engine === "mssql") {
+                  const sc = await loadSchemas(tgtConnId, nextDb);
+                  const pref = tgtConn.engine === "mssql" ? "dbo" : "public";
+                  const chosen = sc.find((s) => s.name === pref)?.name ?? sc[0]?.name ?? pref;
+                  setTgtSchema(chosen);
+                  await loadObjects(tgtConnId, nextDb, chosen);
+                } else {
+                  setTgtSchema(nextDb);
+                  await loadObjects(tgtConnId, nextDb, nextDb);
+                }
+              }}
               className="h-7 px-2 rounded border border-zinc-300 dark:border-[#3b3d44] bg-white dark:bg-[#1e1f22]"
             >
               {tgtDbs.map((d) => (

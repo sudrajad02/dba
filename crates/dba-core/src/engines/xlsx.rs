@@ -434,40 +434,73 @@ fn write_zip<P: AsRef<Path>>(path: P, entries: &[(&str, &[u8])]) -> Result<()> {
     Ok(())
 }
 
+fn read_u16_le(bytes: &[u8], offset: usize) -> Result<u16> {
+    let slice = bytes
+        .get(offset..offset + 2)
+        .ok_or_else(|| DbaError::Storage("Malformed ZIP/.xlsx archive (unexpected EOF)".into()))?;
+    Ok(u16::from_le_bytes([slice[0], slice[1]]))
+}
+
+fn read_u32_le(bytes: &[u8], offset: usize) -> Result<u32> {
+    let slice = bytes
+        .get(offset..offset + 4)
+        .ok_or_else(|| DbaError::Storage("Malformed ZIP/.xlsx archive (unexpected EOF)".into()))?;
+    Ok(u32::from_le_bytes([slice[0], slice[1], slice[2], slice[3]]))
+}
+
 fn read_zip_entries(bytes: &[u8]) -> Result<HashMap<String, Vec<u8>>> {
+    if bytes.len() < 22 {
+        return Err(DbaError::Storage("Invalid ZIP/.xlsx archive (file too short)".into()));
+    }
     // Locate End of Central Directory (EOCD) signature 0x06054b50
-    let eocd_pos = (0..bytes.len().saturating_sub(21))
+    let eocd_pos = (0..=bytes.len().saturating_sub(22))
         .rev()
-        .find(|&i| bytes[i..i + 4] == [0x50, 0x4b, 0x05, 0x06])
+        .find(|&i| bytes.get(i..i + 4) == Some(&[0x50, 0x4b, 0x05, 0x06]))
         .ok_or_else(|| DbaError::Storage("Invalid ZIP/.xlsx archive (missing EOCD)".into()))?;
 
-    let cd_offset = u32::from_le_bytes(bytes[eocd_pos + 16..eocd_pos + 20].try_into().unwrap()) as usize;
-    let total_entries = u16::from_le_bytes(bytes[eocd_pos + 10..eocd_pos + 12].try_into().unwrap()) as usize;
+    let cd_offset = read_u32_le(bytes, eocd_pos + 16)? as usize;
+    let total_entries = read_u16_le(bytes, eocd_pos + 10)? as usize;
 
     let mut map = HashMap::new();
     let mut pos = cd_offset;
     for _ in 0..total_entries {
-        if pos + 46 > bytes.len() || bytes[pos..pos + 4] != [0x50, 0x4b, 0x01, 0x02] {
+        if bytes.get(pos..pos + 4) != Some(&[0x50, 0x4b, 0x01, 0x02]) || pos.saturating_add(46) > bytes.len() {
             break;
         }
-        let method = u16::from_le_bytes(bytes[pos + 10..pos + 12].try_into().unwrap());
-        let comp_size = u32::from_le_bytes(bytes[pos + 20..pos + 24].try_into().unwrap()) as usize;
-        let name_len = u16::from_le_bytes(bytes[pos + 28..pos + 30].try_into().unwrap()) as usize;
-        let extra_len = u16::from_le_bytes(bytes[pos + 30..pos + 32].try_into().unwrap()) as usize;
-        let comment_len = u16::from_le_bytes(bytes[pos + 32..pos + 34].try_into().unwrap()) as usize;
-        let local_offset = u32::from_le_bytes(bytes[pos + 42..pos + 46].try_into().unwrap()) as usize;
+        let method = read_u16_le(bytes, pos + 10)?;
+        let comp_size = read_u32_le(bytes, pos + 20)? as usize;
+        let name_len = read_u16_le(bytes, pos + 28)? as usize;
+        let extra_len = read_u16_le(bytes, pos + 30)? as usize;
+        let comment_len = read_u16_le(bytes, pos + 32)? as usize;
+        let local_offset = read_u32_le(bytes, pos + 42)? as usize;
 
-        let name = String::from_utf8_lossy(&bytes[pos + 46..pos + 46 + name_len]).to_string();
-        pos += 46 + name_len + extra_len + comment_len;
+        let name_start = pos.checked_add(46).ok_or_else(|| DbaError::Storage("ZIP offset overflow".into()))?;
+        let name_end = name_start.checked_add(name_len).ok_or_else(|| DbaError::Storage("ZIP offset overflow".into()))?;
+        let name_bytes = bytes
+            .get(name_start..name_end)
+            .ok_or_else(|| DbaError::Storage("Malformed ZIP/.xlsx entry name".into()))?;
+        let name = String::from_utf8_lossy(name_bytes).to_string();
 
-        if local_offset + 30 > bytes.len() {
+        pos = name_end
+            .saturating_add(extra_len)
+            .saturating_add(comment_len);
+
+        if local_offset.saturating_add(30) > bytes.len() {
             continue;
         }
-        let l_name_len = u16::from_le_bytes(bytes[local_offset + 26..local_offset + 28].try_into().unwrap()) as usize;
-        let l_extra_len = u16::from_le_bytes(bytes[local_offset + 28..local_offset + 30].try_into().unwrap()) as usize;
-        let data_start = local_offset + 30 + l_name_len + l_extra_len;
-        let data_end = (data_start + comp_size).min(bytes.len());
-        let raw = &bytes[data_start..data_end];
+        let l_name_len = read_u16_le(bytes, local_offset + 26)? as usize;
+        let l_extra_len = read_u16_le(bytes, local_offset + 28)? as usize;
+        let Some(data_start) = local_offset
+            .checked_add(30)
+            .and_then(|v| v.checked_add(l_name_len))
+            .and_then(|v| v.checked_add(l_extra_len))
+        else {
+            continue;
+        };
+        let data_end = data_start.saturating_add(comp_size).min(bytes.len());
+        let Some(raw) = bytes.get(data_start..data_end) else {
+            continue;
+        };
 
         let decoded = match method {
             0 => raw.to_vec(),

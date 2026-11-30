@@ -64,24 +64,35 @@ pub fn resolve_cli_binary() -> String {
     bin_name.to_string()
 }
 
+fn sanitize_systemd_line(s: &str) -> String {
+    s.replace(['\r', '\n'], " ").trim().to_string()
+}
+
+fn quote_systemd_arg(arg: &str) -> String {
+    let cleaned = sanitize_systemd_line(arg);
+    let escaped = cleaned.replace('\\', "\\\\").replace('"', "\\\"");
+    format!("\"{}\"", escaped)
+}
+
 pub fn render_systemd_service(job_id: &str, job_name: &str, cli_binary: &str) -> String {
     format!(
         "[Unit]\nDescription=DBa Batch Job: {}\nAfter=network-online.target\n\n[Service]\nType=oneshot\nExecStart={} run-job {}\n",
-        job_name.replace('\n', " "),
-        cli_binary,
-        job_id
+        sanitize_systemd_line(job_name),
+        quote_systemd_arg(cli_binary),
+        quote_systemd_arg(job_id)
     )
 }
 
 pub fn render_systemd_timer(job_id: &str, job_name: &str, on_calendar: &str) -> String {
-    let cal = if on_calendar.trim().is_empty() {
-        "daily"
+    let sanitized_cal = sanitize_systemd_line(on_calendar);
+    let cal = if sanitized_cal.is_empty() {
+        "daily".to_string()
     } else {
-        on_calendar.trim()
+        sanitized_cal
     };
     format!(
         "[Unit]\nDescription=DBa Schedule Timer: {}\n\n[Timer]\nOnCalendar={}\nPersistent=true\nUnit={}.service\n\n[Install]\nWantedBy=timers.target\n",
-        job_name.replace('\n', " "),
+        sanitize_systemd_line(job_name),
         cal,
         systemd_unit_base(job_id)
     )
@@ -574,11 +585,12 @@ mod tests {
     fn renders_valid_systemd_service_and_timer_units() {
         let svc = render_systemd_service("job 123/abc", "Nightly Backup", "/usr/bin/dba-cli");
         assert!(svc.contains("Description=DBa Batch Job: Nightly Backup"));
-        assert!(svc.contains("ExecStart=/usr/bin/dba-cli run-job job 123/abc"));
+        assert!(svc.contains("ExecStart=\"/usr/bin/dba-cli\" run-job \"job 123/abc\""));
         assert!(svc.contains("Type=oneshot"));
 
-        let tmr = render_systemd_timer("job 123/abc", "Nightly Backup", "*-*-* 02:30:00");
-        assert!(tmr.contains("OnCalendar=*-*-* 02:30:00"));
+        let tmr = render_systemd_timer("job 123/abc", "Nightly\nInjected", "*-*-* 02:30:00\nExecStart=/evil");
+        assert!(tmr.contains("OnCalendar=*-*-* 02:30:00 ExecStart=/evil"));
+        assert!(!tmr.contains("\nExecStart=/evil"));
         assert!(tmr.contains("Unit=dba-job-job-123-abc.service"));
         assert!(tmr.contains("Persistent=true"));
     }

@@ -277,9 +277,25 @@ export const DataGenWizard: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
 
           <select
             value={effDb}
-            onChange={(e) => {
-              setDatabase(e.target.value);
-              loadObjects(connId, e.target.value, effSchema);
+            onChange={async (e) => {
+              const nextDb = e.target.value;
+              setDatabase(nextDb);
+              setTable("");
+              if (!connId || !nextDb) return;
+              const c = connections.find((x) => x.id === connId);
+              if (c?.engine === "postgres" || c?.engine === "mssql") {
+                const sc = await loadSchemas(connId, nextDb);
+                const pref = c.engine === "mssql" ? "dbo" : "public";
+                const chosen = sc.find((s) => s.name === pref)?.name ?? sc[0]?.name ?? pref;
+                setSchema(chosen);
+                await loadObjects(connId, nextDb, chosen);
+              } else if (c?.engine === "mongodb") {
+                setSchema("");
+                await loadObjects(connId, nextDb, undefined);
+              } else {
+                setSchema(nextDb);
+                await loadObjects(connId, nextDb, nextDb);
+              }
             }}
             className="h-7 px-2 rounded border border-zinc-300 dark:border-[#3b3d44] bg-white dark:bg-[#1e1f22]"
           >

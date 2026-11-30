@@ -1,9 +1,21 @@
-import React from "react";
+import React, { useEffect } from "react";
 import { ShieldAlert, X } from "lucide-react";
 import { useWorkbenchStore } from "../store/useWorkbenchStore";
 
 export const SafetyConfirmModal: React.FC = () => {
   const { safetyModal, closeSafetyModal } = useWorkbenchStore();
+
+  useEffect(() => {
+    if (!safetyModal?.open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        closeSafetyModal();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [safetyModal?.open, closeSafetyModal]);
 
   if (!safetyModal || !safetyModal.open) return null;
 

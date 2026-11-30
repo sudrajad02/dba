@@ -15,6 +15,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { api, formatApiError } from "../lib/tauri";
+import { useMonacoTheme } from "../lib/monacoTheme";
 import {
   formatSavedQueryFilename,
   parseMongoSavedQueryPayload,
@@ -131,7 +132,12 @@ export const MongoQueryEditor: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
   const selectedConn = connections.find((c) => c.id === connId);
   const dbs = databasesByConn[connId] ?? [];
   const effectiveDb = database || selectedConn?.database || dbs[0]?.name || "admin";
-  const collections = (objectsByKey[`${connId}::${effectiveDb}::${effectiveDb}`] ?? []).filter(
+  const monacoTheme = useMonacoTheme(theme);
+  const collections = (
+    objectsByKey[`${connId}::${effectiveDb}::`] ??
+    objectsByKey[`${connId}::${effectiveDb}::${effectiveDb}`] ??
+    []
+  ).filter(
     (o) => o.kind === "collection" || o.kind === "view"
   );
 
@@ -665,7 +671,7 @@ export const MongoQueryEditor: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
                 <Editor
                   height="100%"
                   defaultLanguage="json"
-                  theme={theme === "light" ? "light" : "vs-dark"}
+                  theme={monacoTheme}
                   value={payloadJson}
                   onChange={(v) => {
                     setPayloadJson(v ?? "");
@@ -691,7 +697,7 @@ export const MongoQueryEditor: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
                   <Editor
                     height="100%"
                     defaultLanguage="json"
-                    theme={theme === "light" ? "light" : "vs-dark"}
+                    theme={monacoTheme}
                     value={updateJson}
                     onChange={(v) => {
                       setUpdateJson(v ?? "");

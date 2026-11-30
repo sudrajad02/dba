@@ -18,13 +18,14 @@ fn list_connections(state: State<'_, AppState>) -> CmdResult<Vec<ConnectionProfi
 }
 
 #[tauri::command]
-fn save_connection(
+async fn save_connection(
     state: State<'_, AppState>,
     input: ConnectionSaveInput,
 ) -> CmdResult<ConnectionProfile> {
     state
         .manager
         .save_connection_input(input)
+        .await
         .map_err(Into::into)
 }
 
@@ -342,6 +343,7 @@ async fn create_database(
     name: String,
     charset: Option<String>,
     collation: Option<String>,
+    confirmed_production: Option<bool>,
 ) -> CmdResult<()> {
     state
         .manager
@@ -350,6 +352,7 @@ async fn create_database(
             &name,
             charset.as_deref(),
             collation.as_deref(),
+            confirmed_production.unwrap_or(false),
         )
         .await
         .map_err(Into::into)
@@ -378,6 +381,7 @@ async fn duplicate_table(
     source: String,
     target: String,
     with_data: bool,
+    confirmed_production: Option<bool>,
 ) -> CmdResult<()> {
     state
         .manager
@@ -388,6 +392,7 @@ async fn duplicate_table(
             &source,
             &target,
             with_data,
+            confirmed_production.unwrap_or(false),
         )
         .await
         .map_err(Into::into)
@@ -700,10 +705,17 @@ async fn mongo_drop_index(
     database: String,
     collection: String,
     index_name: String,
+    confirmed_production: Option<bool>,
 ) -> CmdResult<()> {
     state
         .manager
-        .mongo_drop_index(&connection_id, &database, &collection, &index_name)
+        .mongo_drop_index(
+            &connection_id,
+            &database,
+            &collection,
+            &index_name,
+            confirmed_production.unwrap_or(false),
+        )
         .await
         .map_err(Into::into)
 }
@@ -757,13 +769,14 @@ async fn export_table_data(
 }
 
 #[tauri::command]
-fn preview_import_file(
+async fn preview_import_file(
     state: State<'_, AppState>,
     request: ImportPreviewRequest,
 ) -> CmdResult<ImportPreviewResponse> {
-    state
-        .manager
-        .preview_import_file(&request)
+    let manager = state.manager.clone();
+    tokio::task::spawn_blocking(move || manager.preview_import_file(&request))
+        .await
+        .map_err(|e| SerializableError::from(DbaError::Storage(e.to_string())))?
         .map_err(Into::into)
 }
 
@@ -812,8 +825,11 @@ async fn execute_sql_file(
 }
 
 #[tauri::command]
-fn detect_native_cli_tools(state: State<'_, AppState>) -> Vec<NativeCliToolInfo> {
-    state.manager.detect_native_cli_tools()
+async fn detect_native_cli_tools(state: State<'_, AppState>) -> CmdResult<Vec<NativeCliToolInfo>> {
+    let manager = state.manager.clone();
+    tokio::task::spawn_blocking(move || manager.detect_native_cli_tools())
+        .await
+        .map_err(|e| SerializableError::from(DbaError::Storage(e.to_string())))
 }
 
 #[tauri::command]
@@ -1093,39 +1109,42 @@ fn clear_job_logs(state: State<'_, AppState>, job_id: Option<String>) -> CmdResu
 }
 
 #[tauri::command]
-fn get_systemd_timer_status(
+async fn get_systemd_timer_status(
     state: State<'_, AppState>,
     job_id: String,
 ) -> CmdResult<SystemdTimerStatus> {
-    state
-        .manager
-        .get_batch_job_timer_status(&job_id)
+    let manager = state.manager.clone();
+    tokio::task::spawn_blocking(move || manager.get_batch_job_timer_status(&job_id))
+        .await
+        .map_err(|e| SerializableError::from(DbaError::Storage(e.to_string())))?
         .map_err(Into::into)
 }
 
 #[tauri::command]
-fn sync_batch_job_timer(
+async fn sync_batch_job_timer(
     state: State<'_, AppState>,
     job: BatchJob,
 ) -> CmdResult<SystemdTimerStatus> {
-    let saved = state
-        .storage
-        .save_batch_job(job)
-        .map_err(SerializableError::from)?;
-    state
-        .manager
-        .sync_batch_job_timer(&saved)
-        .map_err(Into::into)
+    let storage = state.storage.clone();
+    let manager = state.manager.clone();
+    tokio::task::spawn_blocking(move || {
+        let saved = storage.save_batch_job(job)?;
+        manager.sync_batch_job_timer(&saved)
+    })
+    .await
+    .map_err(|e| SerializableError::from(DbaError::Storage(e.to_string())))?
+    .map_err(Into::into)
 }
 
 #[tauri::command]
-fn remove_batch_job_timer(
+async fn remove_batch_job_timer(
     state: State<'_, AppState>,
     job_id: String,
 ) -> CmdResult<SystemdTimerStatus> {
-    state
-        .manager
-        .remove_batch_job_timer(&job_id)
+    let manager = state.manager.clone();
+    tokio::task::spawn_blocking(move || manager.remove_batch_job_timer(&job_id))
+        .await
+        .map_err(|e| SerializableError::from(DbaError::Storage(e.to_string())))?
         .map_err(Into::into)
 }
 

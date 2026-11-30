@@ -224,16 +224,37 @@ export const ObjectExplorer: React.FC = () => {
           return;
         }
       }
-      await api.createDatabase(
-        connection.id,
-        trimmed,
-        charset.trim() || undefined,
-        collation.trim() || undefined
-      );
-      addLog("success", `Created database "${trimmed}" on ${connection.name}`, undefined, true);
-      await loadDatabases(connection.id);
-      setExpanded((prev) => new Set(prev).add(`conn:${connection.id}`));
-      setCreateDbModal(null);
+      const executeCreate = async (confirmedProd: boolean) => {
+        await api.createDatabase(
+          connection.id,
+          trimmed,
+          charset.trim() || undefined,
+          collation.trim() || undefined,
+          confirmedProd
+        );
+        addLog("success", `Created database "${trimmed}" on ${connection.name}`, undefined, true);
+        await loadDatabases(connection.id);
+        setExpanded((prev) => new Set(prev).add(`conn:${connection.id}`));
+        setCreateDbModal(null);
+      };
+      if (connection.environment === "production") {
+        setCreateDbModal((prev) => (prev ? { ...prev, submitting: false } : null));
+        openSafetyModal({
+          title: `Create Database "${trimmed}" on PRODUCTION`,
+          warnings: [`Creating database "${trimmed}" on PRODUCTION "${connection.name}".`],
+          sqlPreview: `CREATE DATABASE ${trimmed};`,
+          onConfirm: async () => {
+            try {
+              await executeCreate(true);
+            } catch (err) {
+              const msg = formatApiError(err);
+              addLog("error", `Create database failed: ${msg}`);
+            }
+          },
+        });
+        return;
+      }
+      await executeCreate(false);
     } catch (err) {
       const msg = formatApiError(err);
       setCreateDbModal((prev) => (prev ? { ...prev, submitting: false, error: msg } : null));
@@ -711,9 +732,35 @@ export const ObjectExplorer: React.FC = () => {
       }
       await runRename(false);
     } else if (mode === "duplicate_table" && tableName) {
-      await api.duplicateTable(connection.id, tableName, value, checked, database, schema);
-      addLog("success", `Duplicated "${tableName}" -> "${value}"`, undefined, true);
-      await loadObjects(connection.id, database, schema ?? database);
+      const runDup = async (confirmedProd: boolean) => {
+        await api.duplicateTable(
+          connection.id,
+          tableName,
+          value,
+          checked,
+          database,
+          schema,
+          confirmedProd
+        );
+        addLog("success", `Duplicated "${tableName}" -> "${value}"`, undefined, true);
+        await loadObjects(connection.id, database, schema ?? database);
+      };
+      if (connection.environment === "production") {
+        openSafetyModal({
+          title: `Duplicate Table "${tableName}" on PRODUCTION`,
+          warnings: [`Duplicating table "${tableName}" -> "${value}" on PRODUCTION "${connection.name}".`],
+          sqlPreview: `-- Duplicate ${tableName} -> ${value} (withData=${checked})`,
+          onConfirm: async () => {
+            try {
+              await runDup(true);
+            } catch (err) {
+              addLog("error", `Duplicate failed: ${formatApiError(err)}`);
+            }
+          },
+        });
+        return;
+      }
+      await runDup(false);
     } else if (mode === "create_schema") {
       const runCreate = async (confirmedProd: boolean) => {
         await api.createSchema(connection.id, value, database, confirmedProd);

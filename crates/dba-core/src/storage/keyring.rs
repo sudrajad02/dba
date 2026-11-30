@@ -61,13 +61,37 @@ impl SecretStore {
     }
 
     fn save_fallback_map(&self, map: &HashMap<String, String>) -> Result<()> {
+        use std::io::Write;
         let json = serde_json::to_string(map)?;
-        fs::write(&self.fallback_file, json)?;
+        if let Some(parent) = self.fallback_file.parent() {
+            if !parent.as_os_str().is_empty() {
+                fs::create_dir_all(parent)?;
+            }
+        }
+        let tmp_path = self.fallback_file.with_extension("local.tmp");
         #[cfg(unix)]
         {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = fs::set_permissions(&self.fallback_file, fs::Permissions::from_mode(0o600));
+            use std::os::unix::fs::OpenOptionsExt;
+            let mut f = fs::OpenOptions::new()
+                .create(true)
+                .write(true)
+                .truncate(true)
+                .mode(0o600)
+                .open(&tmp_path)?;
+            f.write_all(json.as_bytes())?;
+            f.sync_all()?;
         }
+        #[cfg(not(unix))]
+        {
+            let mut f = fs::OpenOptions::new()
+                .create(true)
+                .write(true)
+                .truncate(true)
+                .open(&tmp_path)?;
+            f.write_all(json.as_bytes())?;
+            f.sync_all()?;
+        }
+        fs::rename(&tmp_path, &self.fallback_file)?;
         Ok(())
     }
 

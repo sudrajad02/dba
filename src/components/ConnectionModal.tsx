@@ -63,6 +63,18 @@ export const ConnectionModal: React.FC = () => {
   const [sshPort, setSshPort] = useState(22);
   const [sshUsername, setSshUsername] = useState("");
   const [sshAuthMethod, setSshAuthMethod] = useState<SshAuthMethod>("privatekey");
+
+  useEffect(() => {
+    if (!connectionModalOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        closeConnectionModal();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [connectionModalOpen, closeConnectionModal]);
   const [sshKeyPath, setSshKeyPath] = useState("~/.ssh/id_ed25519");
   const [sshJumpHost, setSshJumpHost] = useState("");
   const [sshSecret, setSshSecret] = useState("");

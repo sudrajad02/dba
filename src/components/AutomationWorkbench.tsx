@@ -66,10 +66,12 @@ function createEmptyJob(): BatchJob {
 }
 
 export const AutomationWorkbench: React.FC<{ tab: WorkbenchTab }> = () => {
-  const { connections, savedQueries, addLog } = useWorkbenchStore();
+  const { connections, savedQueries, openSafetyModal, addLog } = useWorkbenchStore();
 
   const [jobs, setJobs] = useState<BatchJob[]>([]);
   const [activeJob, setActiveJob] = useState<BatchJob>(createEmptyJob());
+  const [rawConfigDrafts, setRawConfigDrafts] = useState<Record<string, string>>({});
+  const [rawConfigErrors, setRawConfigErrors] = useState<Record<string, string>>({});
   const [timerStatus, setTimerStatus] = useState<SystemdTimerStatus | null>(null);
   const [logs, setLogs] = useState<JobExecutionLog[]>([]);
   const [selectedLog, setSelectedLog] = useState<JobExecutionLog | null>(null);
@@ -201,7 +203,7 @@ export const AutomationWorkbench: React.FC<{ tab: WorkbenchTab }> = () => {
     }
   };
 
-  const handleRunNow = async () => {
+  const executeRunNow = async (confirmedProduction: boolean) => {
     setRunning(true);
     setError(null);
     setStatusMsg(null);
@@ -209,7 +211,7 @@ export const AutomationWorkbench: React.FC<{ tab: WorkbenchTab }> = () => {
       const saved = await api.saveBatchJob(activeJob);
       setActiveJob(saved);
       await refreshJobs();
-      const log = await api.runBatchJob(saved.id, true);
+      const log = await api.runBatchJob(saved.id, confirmedProduction);
       await refreshLogs(saved.id);
       setSelectedLog(log);
       setSubTab("logs");
@@ -227,6 +229,40 @@ export const AutomationWorkbench: React.FC<{ tab: WorkbenchTab }> = () => {
     } finally {
       setRunning(false);
     }
+  };
+
+  const handleRunNow = () => {
+    const prodConnNames = new Set<string>();
+    for (const step of activeJob.steps) {
+      if (!step.enabled) continue;
+      for (const key of ["connectionId", "sourceConnectionId", "targetConnectionId"]) {
+        const cid = step.config[key];
+        if (typeof cid === "string" && cid) {
+          const c = connections.find((x) => x.id === cid);
+          if (c?.environment === "production") {
+            prodConnNames.add(c.name);
+          }
+        }
+      }
+    }
+    if (prodConnNames.size > 0) {
+      openSafetyModal({
+        title: `Run Automation Job "${activeJob.name}"`,
+        warnings: [
+          `This batch job targets PRODUCTION connection(s): ${Array.from(prodConnNames).join(", ")}.`,
+          `Enabled steps: ${activeJob.steps.filter((s) => s.enabled).length}.`,
+        ],
+        sqlPreview: activeJob.steps
+          .filter((s) => s.enabled)
+          .map((s, i) => `${i + 1}. [${s.kind}] ${s.name}`)
+          .join("\n"),
+        onConfirm: () => {
+          executeRunNow(true);
+        },
+      });
+      return;
+    }
+    executeRunNow(false);
   };
 
   const addStep = (kind: BatchStepKind) => {
@@ -247,7 +283,7 @@ export const AutomationWorkbench: React.FC<{ tab: WorkbenchTab }> = () => {
         outputPath: `/tmp/dba-backup-${Date.now()}.sql`,
         includeStructure: true,
         includeData: true,
-        includeDrop: false,
+        dropExisting: false,
         chunkSize: 500,
       };
     } else if (kind === "export_table") {
@@ -634,21 +670,72 @@ export const AutomationWorkbench: React.FC<{ tab: WorkbenchTab }> = () => {
                             placeholder="/path/to/backup.sql"
                             className="h-7 px-2 rounded border border-zinc-300 dark:border-[#3b3d44] bg-white dark:bg-[#1e1f22] font-mono"
                           />
+                          <input
+                            value={
+                              Array.isArray(step.config.tables)
+                                ? (step.config.tables as string[]).join(", ")
+                                : ""
+                            }
+                            onChange={(e) => {
+                              const list = e.target.value
+                                .split(",")
+                                .map((t) => t.trim())
+                                .filter(Boolean);
+                              updateStepConfig(step.id, "tables", list);
+                            }}
+                            placeholder="Tables (comma-separated, e.g. users, orders)"
+                            className="col-span-2 h-7 px-2 rounded border border-zinc-300 dark:border-[#3b3d44] bg-white dark:bg-[#1e1f22] font-mono"
+                          />
+                          <label className="col-span-2 flex items-center gap-2 text-zinc-400 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={Boolean(step.config.dropExisting)}
+                              onChange={(e) =>
+                                updateStepConfig(step.id, "dropExisting", e.target.checked)
+                              }
+                            />
+                            <span>Include DROP TABLE IF EXISTS (dropExisting)</span>
+                          </label>
                         </div>
                       ) : (
                         <div className="space-y-1">
-                          <div className="text-[0.68rem] text-zinc-400">
-                            Step Configuration JSON:
+                          <div className="flex items-center justify-between text-[0.68rem] text-zinc-400">
+                            <span>Step Configuration JSON:</span>
+                            {rawConfigErrors[step.id] && (
+                              <span className="text-red-400 font-mono">
+                                {rawConfigErrors[step.id]}
+                              </span>
+                            )}
                           </div>
                           <textarea
                             rows={5}
-                            value={JSON.stringify(step.config, null, 2)}
+                            value={
+                              rawConfigDrafts[step.id] ??
+                              JSON.stringify(step.config, null, 2)
+                            }
                             onChange={(e) => {
+                              const raw = e.target.value;
+                              setRawConfigDrafts((prev) => ({ ...prev, [step.id]: raw }));
                               try {
-                                const parsed = JSON.parse(e.target.value);
-                                updateStep(step.id, { config: parsed });
-                              } catch {
-                                // ignore invalid JSON while typing
+                                const parsed = JSON.parse(raw);
+                                if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+                                  updateStep(step.id, { config: parsed });
+                                  setRawConfigErrors((prev) => {
+                                    const next = { ...prev };
+                                    delete next[step.id];
+                                    return next;
+                                  });
+                                } else {
+                                  setRawConfigErrors((prev) => ({
+                                    ...prev,
+                                    [step.id]: "Must be a JSON object",
+                                  }));
+                                }
+                              } catch (err) {
+                                setRawConfigErrors((prev) => ({
+                                  ...prev,
+                                  [step.id]: err instanceof Error ? err.message : "Invalid JSON",
+                                }));
                               }
                             }}
                             className="w-full p-2 rounded border border-zinc-300 dark:border-[#3b3d44] bg-[#1e1f22] text-sky-300 font-mono text-[0.7rem]"

@@ -385,27 +385,45 @@ export const useWorkbenchStore = create<WorkbenchStore>((set, get) => ({
         `${copied.object.name}_copy`
       );
       if (!targetName || !targetName.trim()) return;
-      try {
-        await api.duplicateTable(
-          targetConnectionId,
-          copied.object.name,
-          targetName.trim(),
-          true,
-          targetDatabase,
-          targetSchema ?? undefined
-        );
-        state.addLog(
-          "success",
-          `Pasted table "${copied.object.name}" as "${targetName.trim()}"`
-        );
-        await state.loadObjects(
-          targetConnectionId,
-          targetDatabase,
-          targetSchema ?? targetDatabase
-        );
-      } catch (err) {
-        state.addLog("error", `Paste failed: ${formatApiError(err)}`);
+      const runPasteDup = async (confirmedProd: boolean) => {
+        try {
+          await api.duplicateTable(
+            targetConnectionId,
+            copied.object.name,
+            targetName.trim(),
+            true,
+            targetDatabase,
+            targetSchema ?? undefined,
+            confirmedProd
+          );
+          state.addLog(
+            "success",
+            `Pasted table "${copied.object.name}" as "${targetName.trim()}"`
+          );
+          await state.loadObjects(
+            targetConnectionId,
+            targetDatabase,
+            targetSchema ?? targetDatabase
+          );
+        } catch (err) {
+          state.addLog("error", `Paste failed: ${formatApiError(err)}`);
+        }
+      };
+      const targetConn = state.connections.find((c) => c.id === targetConnectionId);
+      if (targetConn?.environment === "production") {
+        state.openSafetyModal({
+          title: `Paste Table "${copied.object.name}" on PRODUCTION`,
+          warnings: [
+            `Duplicating table "${copied.object.name}" -> "${targetName.trim()}" on PRODUCTION "${targetConn.name}".`,
+          ],
+          sqlPreview: `-- Paste ${copied.object.name} -> ${targetName.trim()}`,
+          onConfirm: () => {
+            runPasteDup(true);
+          },
+        });
+        return;
       }
+      await runPasteDup(false);
       return;
     }
 

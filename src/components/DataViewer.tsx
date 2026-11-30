@@ -7,12 +7,16 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
+  ChevronsLeft,
+  ChevronsRight,
   Code2,
   Copy,
+  Download,
   Edit3,
   ExternalLink,
   Eye,
   EyeOff,
+  FileCode2,
   Filter,
   LayoutGrid,
   List,
@@ -77,6 +81,18 @@ function formatDataType(raw: string): string {
     long_blob: "longblob",
   };
   return map[s] ?? s;
+}
+
+function isNumericDataType(raw: string): boolean {
+  const t = formatDataType(raw);
+  return /^(int|int2|int4|int8|integer|bigint|smallint|tinyint|mediumint|decimal|numeric|float|float4|float8|double|real|money|smallmoney|serial|bigserial|smallserial|oid)\b/.test(
+    t
+  );
+}
+
+function isBooleanDataType(raw: string): boolean {
+  const t = formatDataType(raw);
+  return /^(bool|boolean|bit)\b/.test(t);
 }
 
 function parseInputValue(raw: string, original: unknown): unknown {
@@ -159,7 +175,12 @@ export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
   const [error, setError] = useState<string | null>(null);
 
   const [page, setPage] = useState(1);
+  const [pageInput, setPageInput] = useState("1");
   const [pageSize, setPageSize] = useState(100);
+
+  useEffect(() => {
+    setPageInput(String(page));
+  }, [page]);
   const [draftFilters, setDraftFilters] = useState<FilterCondition[]>(tab.initialFilters ?? []);
   const [appliedFilters, setAppliedFilters] = useState<FilterCondition[]>(tab.initialFilters ?? []);
   const [showFilters, setShowFilters] = useState((tab.initialFilters?.length ?? 0) > 0);
@@ -1476,6 +1497,25 @@ export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
             </button>
           )}
 
+          <button
+            onClick={() =>
+              openTab({
+                kind: "import_export",
+                title: `Export: ${tab.table ?? "Table"}`,
+                connectionId: tab.connectionId,
+                database: activeDb || undefined,
+                schema: tab.schema,
+                table: tab.table,
+                wizardMode: "export",
+              })
+            }
+            title="Export Table Data (CSV / JSON / SQL / Excel)"
+            className="h-7 px-2.5 rounded border border-[var(--border-strong)] hover:bg-[var(--surface-hover)] flex items-center gap-1"
+          >
+            <Download className="w-3.5 h-3.5 text-sky-400" />
+            Export
+          </button>
+
           {/* Grid / Form View Toggle */}
           <div className="flex rounded border border-[var(--border-strong)] overflow-hidden ml-1">
             <button
@@ -1771,9 +1811,9 @@ export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
       {viewMode === "grid" ? (
         <div ref={scrollContainerRef} className="flex-1 overflow-auto relative select-none">
           <table className="w-max min-w-full border-collapse text-left">
-            <thead className="sticky top-0 z-10 bg-[var(--surface-panel)] border-b border-[var(--border-subtle)]">
+            <thead className="sticky top-0 z-20 bg-[var(--surface-panel)] border-b border-[var(--border-subtle)]">
               <tr>
-                <th className="w-12 px-2 py-1.5 text-[0.72rem] font-semibold text-zinc-500 border-r border-[var(--border-subtle)]">
+                <th className="sticky left-0 z-30 w-12 px-2 py-1.5 text-[0.72rem] font-semibold text-zinc-500 bg-[var(--surface-panel)] border-r border-[var(--border-subtle)]">
                   #
                 </th>
                 {visibleCols.map(({ col, origIdx }, vColIdx) => {
@@ -1860,7 +1900,7 @@ export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
                   key={`ins-${iIdx}`}
                   className="bg-emerald-500/15 border-b border-emerald-500/30"
                 >
-                  <td className="px-2 py-1 text-[0.72rem] text-emerald-400 border-r border-zinc-800/40 font-mono">
+                  <td className="sticky left-0 z-10 px-2 py-1 text-[0.72rem] text-emerald-400 bg-[var(--surface-panel)] border-r border-zinc-800/40 font-mono">
                     +NEW
                   </td>
                   {visibleCols.map(({ col }, vColIdx) => {
@@ -1934,28 +1974,32 @@ export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
                         ? "bg-red-500/15 line-through text-red-400"
                         : rowIdx === selectedRowIdx
                         ? "bg-indigo-500/10"
+                        : rowIdx % 2 === 1
+                        ? "bg-black/[0.025] dark:bg-white/[0.02] hover:bg-[var(--surface-hover)]"
                         : "hover:bg-[var(--surface-hover)]"
                     }`}
                   >
-                    <td className="px-2 py-1 text-[0.72rem] text-zinc-500 border-r border-[var(--border-subtle)] font-mono flex items-center justify-between gap-1">
-                      <span>{(page - 1) * pageSize + rowIdx + 1}</span>
-                      {!isReadOnly && (
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setStagedDeletes((prev) => {
-                              const next = new Set(prev);
-                              if (next.has(rowIdx)) next.delete(rowIdx);
-                              else next.add(rowIdx);
-                              return next;
-                            });
-                          }}
-                          title={isDeleted ? "Undo Delete" : "Stage Delete Row"}
-                          className="text-zinc-500 hover:text-red-400"
-                        >
-                          <Trash2 className="w-3 h-3" />
-                        </button>
-                      )}
+                    <td className="sticky left-0 z-10 px-2 py-0.5 h-[26px] text-[0.72rem] text-zinc-500 bg-[var(--surface-panel)] border-r border-[var(--border-subtle)] font-mono">
+                      <div className="flex items-center justify-between gap-1">
+                        <span>{(page - 1) * pageSize + rowIdx + 1}</span>
+                        {!isReadOnly && (
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setStagedDeletes((prev) => {
+                                const next = new Set(prev);
+                                if (next.has(rowIdx)) next.delete(rowIdx);
+                                else next.add(rowIdx);
+                                return next;
+                              });
+                            }}
+                            title={isDeleted ? "Undo Delete" : "Stage Delete Row"}
+                            className="text-zinc-500 hover:text-red-400"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                          </button>
+                        )}
+                      </div>
                     </td>
                     {visibleCols.map(({ col, origIdx }, vColIdx) => {
                       const hasPatch = rowPatch && col.name in rowPatch;
@@ -1969,6 +2013,20 @@ export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
                         activeCell?.row === rowIdx &&
                         activeCell?.colIdx === vColIdx;
                       const inSelection = isCellSelected(rowIdx, vColIdx);
+                      const isBoolCell =
+                        typeof cellVal === "boolean" ||
+                        (isBooleanDataType(col.dataType) &&
+                          (cellVal === null ||
+                            cellVal === undefined ||
+                            cellVal === 0 ||
+                            cellVal === 1 ||
+                            cellVal === "true" ||
+                            cellVal === "false"));
+                      const isNumericCell =
+                        !isBoolCell &&
+                        cellVal !== null &&
+                        cellVal !== undefined &&
+                        (typeof cellVal === "number" || isNumericDataType(col.dataType));
 
                       const customW = colWidths[col.name];
                       return (
@@ -1991,7 +2049,7 @@ export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
                           }
                           className={`px-2.5 py-0.5 h-[26px] border-r border-[var(--border-subtle)]/70 font-mono truncate ${
                             customW ? "" : "max-w-[300px]"
-                          } ${
+                          } ${isNumericCell ? "text-right" : ""} ${
                             hasPatch
                               ? "bg-amber-500/20 text-amber-300"
                               : inSelection
@@ -2016,17 +2074,56 @@ export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
                               }
                               className="w-full bg-[var(--surface-canvas)] text-zinc-900 dark:text-zinc-100 px-1 py-0.5 rounded border border-indigo-500 focus:outline-none select-text"
                             />
-                          ) : (
+                          ) : isBoolCell ? (
                             <div className="flex items-center justify-between gap-1.5">
-                              <span
-                                className={
-                                  cellVal === null || cellVal === undefined
-                                    ? "text-zinc-500 italic"
-                                    : "truncate"
-                                }
+                              <label
+                                onClick={(e) => e.stopPropagation()}
+                                onDoubleClick={(e) => e.stopPropagation()}
+                                className="inline-flex items-center gap-1.5 cursor-pointer select-none"
                               >
-                                {formatCellValue(cellVal)}
-                              </span>
+                                <input
+                                  type="checkbox"
+                                  disabled={isReadOnly || isDeleted}
+                                  checked={cellVal === true || cellVal === 1 || cellVal === "true"}
+                                  onChange={(e) => {
+                                    const nextBool = e.target.checked;
+                                    const originalVal = row[origIdx];
+                                    const typedVal =
+                                      typeof originalVal === "number"
+                                        ? nextBool
+                                          ? 1
+                                          : 0
+                                        : nextBool;
+                                    setCellExplicitValue(rowIdx, col.name, typedVal, false);
+                                  }}
+                                  className="w-3.5 h-3.5 rounded accent-indigo-500 cursor-pointer disabled:opacity-50"
+                                />
+                                {cellVal === null || cellVal === undefined ? (
+                                  <span className="px-1 rounded bg-zinc-500/15 text-zinc-400 italic text-[0.7rem]">
+                                    (Null)
+                                  </span>
+                                ) : (
+                                  <span className="text-[0.72rem] text-zinc-500 dark:text-zinc-400">
+                                    {cellVal === true || cellVal === 1 || cellVal === "true"
+                                      ? "true"
+                                      : "false"}
+                                  </span>
+                                )}
+                              </label>
+                            </div>
+                          ) : (
+                            <div
+                              className={`flex items-center gap-1.5 ${
+                                isNumericCell ? "justify-end" : "justify-between"
+                              }`}
+                            >
+                              {cellVal === null || cellVal === undefined ? (
+                                <span className="px-1 rounded bg-zinc-500/15 text-zinc-400 italic text-[0.7rem]">
+                                  (Null)
+                                </span>
+                              ) : (
+                                <span className="truncate">{formatCellValue(cellVal)}</span>
+                              )}
                               {/* Foreign Key Jump */}
                               {col.fkTarget && cellVal != null && (
                                 <button
@@ -2683,15 +2780,15 @@ export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
           )}
         </div>
 
-        {/* Right: Pagination */}
-        <div className="flex items-center gap-2">
+        {/* Right: Full Navicat Pagination */}
+        <div className="flex items-center gap-1.5 shrink-0">
           <select
             value={pageSize}
             onChange={(e) => {
               setPageSize(Number(e.target.value));
               setPage(1);
             }}
-            className="h-7 px-1.5 rounded bg-white dark:bg-[#1e1f22] border border-zinc-300 dark:border-[#3b3d44]"
+            className="h-7 px-1.5 rounded bg-[var(--surface-canvas)] border border-[var(--border-strong)]"
           >
             <option value={100}>100 / page</option>
             <option value={500}>500 / page</option>
@@ -2699,23 +2796,114 @@ export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
           </select>
           <button
             disabled={page <= 1}
+            onClick={() => setPage(1)}
+            title="First Page"
+            className="p-1 rounded hover:bg-[var(--surface-hover)] disabled:opacity-40"
+          >
+            <ChevronsLeft className="w-4 h-4" />
+          </button>
+          <button
+            disabled={page <= 1}
             onClick={() => setPage((p) => Math.max(1, p - 1))}
+            title="Previous Page"
             className="p-1 rounded hover:bg-[var(--surface-hover)] disabled:opacity-40"
           >
             <ChevronLeft className="w-4 h-4" />
           </button>
-          <span className="font-mono">
-            Page {page} / {totalPages}
-          </span>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              const parsed = parseInt(pageInput, 10);
+              if (Number.isFinite(parsed)) {
+                const clamped = Math.max(1, Math.min(totalPages, parsed));
+                setPage(clamped);
+                setPageInput(String(clamped));
+              } else {
+                setPageInput(String(page));
+              }
+            }}
+            className="flex items-center gap-1 font-mono"
+          >
+            <span className="text-zinc-500">Page</span>
+            <input
+              type="text"
+              inputMode="numeric"
+              value={pageInput}
+              onChange={(e) => setPageInput(e.target.value.replace(/[^0-9]/g, ""))}
+              onBlur={() => {
+                const parsed = parseInt(pageInput, 10);
+                if (Number.isFinite(parsed)) {
+                  const clamped = Math.max(1, Math.min(totalPages, parsed));
+                  setPage(clamped);
+                  setPageInput(String(clamped));
+                } else {
+                  setPageInput(String(page));
+                }
+              }}
+              aria-label="Page number"
+              className="w-12 h-6 px-1.5 text-center rounded bg-[var(--surface-canvas)] border border-[var(--border-strong)] font-mono text-xs focus:outline-none focus:border-indigo-500"
+            />
+            <span className="text-zinc-500">/ {totalPages}</span>
+          </form>
           <button
             disabled={page >= totalPages}
             onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+            title="Next Page"
             className="p-1 rounded hover:bg-[var(--surface-hover)] disabled:opacity-40"
           >
             <ChevronRight className="w-4 h-4" />
           </button>
+          <button
+            disabled={page >= totalPages}
+            onClick={() => setPage(totalPages)}
+            title="Last Page"
+            className="p-1 rounded hover:bg-[var(--surface-hover)] disabled:opacity-40"
+          >
+            <ChevronsRight className="w-4 h-4" />
+          </button>
         </div>
       </div>
+
+      {/* Navicat Last Executed SQL Bar */}
+      {data?.statement && (
+        <div className="h-6 px-2.5 border-t border-[var(--border-subtle)] bg-[var(--surface-canvas)] flex items-center justify-between gap-2 text-[0.72rem] text-zinc-500 shrink-0">
+          <div
+            onClick={() => copyToClipboard(data.statement, "Last Executed SQL")}
+            title="Click to copy Last Executed SQL"
+            className="flex items-center gap-1.5 min-w-0 cursor-pointer hover:text-zinc-800 dark:hover:text-zinc-200 transition-colors"
+          >
+            <Code2 className="w-3 h-3 shrink-0 text-indigo-400" />
+            <span className="font-mono truncate">{data.statement.replace(/\s+/g, " ")}</span>
+          </div>
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              onClick={() => copyToClipboard(data.statement, "Last Executed SQL")}
+              title="Copy SQL"
+              className="px-1.5 py-0.5 rounded hover:bg-[var(--surface-hover)] flex items-center gap-1"
+            >
+              <Copy className="w-3 h-3" />
+              Copy
+            </button>
+            <button
+              onClick={() =>
+                openTab({
+                  kind: "query",
+                  title: `${tab.table ?? "Query"}.sql`,
+                  connectionId: tab.connectionId,
+                  database: activeDb || undefined,
+                  schema: tab.schema,
+                  sql: data.statement,
+                })
+              }
+              title="Open SQL in Query Editor"
+              className="px-1.5 py-0.5 rounded hover:bg-[var(--surface-hover)] text-indigo-400 flex items-center gap-1"
+            >
+              <FileCode2 className="w-3 h-3" />
+              Query Editor
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Preview SQL Modal */}
       {previewSqlModal && (

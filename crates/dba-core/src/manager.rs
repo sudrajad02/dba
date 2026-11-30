@@ -41,7 +41,10 @@ impl ConnectionManager {
         }
     }
 
-    pub fn save_connection_input(&self, mut input: ConnectionSaveInput) -> Result<ConnectionProfile> {
+    pub async fn save_connection_input(
+        &self,
+        mut input: ConnectionSaveInput,
+    ) -> Result<ConnectionProfile> {
         let now = Utc::now();
         if input.profile.id.trim().is_empty() {
             input.profile.id = Uuid::new_v4().to_string();
@@ -74,7 +77,17 @@ impl ConnectionManager {
             }
         }
 
-        self.storage.save_connection(input.profile)
+        let saved = self.storage.save_connection(input.profile)?;
+
+        // Live-sync read_only, environment, and metadata to active connection cache without reconnect
+        {
+            let mut active = self.active.write().await;
+            if let Some(conn) = active.get_mut(&saved.id) {
+                conn.profile = saved.clone();
+            }
+        }
+
+        Ok(saved)
     }
 
     async fn build_driver(
@@ -387,9 +400,14 @@ impl ConnectionManager {
                 "Connection is in Read-Only Mode".into(),
             ));
         }
+        let effective_schema = match profile.engine {
+            DbEngine::Postgres | DbEngine::Mssql => req.schema.as_deref(),
+            DbEngine::Mysql => req.schema.as_deref().or(req.database.as_deref()),
+            DbEngine::Mongodb => None,
+        };
         let statements = build_staged_change_sql(
             profile.engine,
-            req.schema.as_deref().or(req.database.as_deref()),
+            effective_schema,
             &req.table,
             &req.changes,
         );
@@ -500,10 +518,16 @@ impl ConnectionManager {
         source: &str,
         target: &str,
         with_data: bool,
+        confirmed_production: bool,
     ) -> Result<()> {
         let (profile, drv) = self.get_active(connection_id).await?;
         if profile.read_only {
             return Err(DbaError::ReadOnlyBlocked("Read-only mode enabled".into()));
+        }
+        if profile.environment == EnvironmentTag::Production && !confirmed_production {
+            return Err(DbaError::SafetyGuardBlocked(
+                "Production confirmation required before duplicating table".into(),
+            ));
         }
         drv.duplicate_table(database, schema, source, target, with_data)
             .await
@@ -652,6 +676,7 @@ impl ConnectionManager {
         name: &str,
         charset: Option<&str>,
         collation: Option<&str>,
+        confirmed_production: bool,
     ) -> Result<()> {
         let trimmed = name.trim();
         if trimmed.is_empty() {
@@ -665,6 +690,11 @@ impl ConnectionManager {
         let (profile, drv) = self.get_active(connection_id).await?;
         if profile.read_only {
             return Err(DbaError::ReadOnlyBlocked("Read-only mode enabled".into()));
+        }
+        if profile.environment == EnvironmentTag::Production && !confirmed_production {
+            return Err(DbaError::SafetyGuardBlocked(
+                "Production confirmation required before creating database".into(),
+            ));
         }
         drv.create_database(trimmed, charset, collation).await
     }
@@ -813,6 +843,11 @@ impl ConnectionManager {
         if profile.read_only {
             return Err(DbaError::ReadOnlyBlocked("Read-only mode enabled".into()));
         }
+        if profile.environment == EnvironmentTag::Production && !req.confirmed_production {
+            return Err(DbaError::SafetyGuardBlocked(
+                "Production confirmation required before creating MongoDB index".into(),
+            ));
+        }
         mg.create_index(req).await
     }
 
@@ -822,10 +857,16 @@ impl ConnectionManager {
         database: &str,
         collection: &str,
         index_name: &str,
+        confirmed_production: bool,
     ) -> Result<()> {
         let (profile, mg) = self.get_active_mongo(connection_id).await?;
         if profile.read_only {
             return Err(DbaError::ReadOnlyBlocked("Read-only mode enabled".into()));
+        }
+        if profile.environment == EnvironmentTag::Production && !confirmed_production {
+            return Err(DbaError::SafetyGuardBlocked(
+                "Production confirmation required before dropping MongoDB index".into(),
+            ));
         }
         mg.drop_index(database, collection, index_name).await
     }
@@ -995,7 +1036,20 @@ impl ConnectionManager {
             Some(key) => self.storage.secrets.get_secret(key)?,
             None => None,
         };
-        native_cli::run_native_cli(&profile, password.as_deref(), req).await
+        // Forward through active SSH tunnel endpoint if connected via SSH
+        let (eff_host, eff_port) = {
+            let map = self.active.read().await;
+            if let Some(active) = map.get(&req.connection_id) {
+                if let Some(ref tunnel) = active._tunnel {
+                    ("127.0.0.1".to_string(), tunnel.local_port)
+                } else {
+                    (profile.host.clone(), profile.port)
+                }
+            } else {
+                (profile.host.clone(), profile.port)
+            }
+        };
+        native_cli::run_native_cli(&profile, &eff_host, eff_port, password.as_deref(), req).await
     }
 
     pub fn get_default_type_mappings(

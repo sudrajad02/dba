@@ -572,9 +572,37 @@ export const ObjectsBrowser: React.FC = () => {
       }
       await runRename(false);
     } else {
-      await api.duplicateTable(conn.id, promptModal.tableName, value, checked, db, sc);
-      addLog("success", `Duplicated "${promptModal.tableName}" -> "${value}"`, undefined, true);
-      await loadObjects(conn.id, db, sc ?? db);
+      const runDup = async (confirmedProd: boolean) => {
+        await api.duplicateTable(
+          conn.id,
+          promptModal.tableName,
+          value,
+          checked,
+          db,
+          sc,
+          confirmedProd
+        );
+        addLog("success", `Duplicated "${promptModal.tableName}" -> "${value}"`, undefined, true);
+        await loadObjects(conn.id, db, sc ?? db);
+      };
+      if (conn.environment === "production") {
+        openSafetyModal({
+          title: `Duplicate Table "${promptModal.tableName}" on PRODUCTION`,
+          warnings: [
+            `Duplicating table "${promptModal.tableName}" -> "${value}" on PRODUCTION "${conn.name}".`,
+          ],
+          sqlPreview: `-- Duplicate ${promptModal.tableName} -> ${value} (withData=${checked})`,
+          onConfirm: async () => {
+            try {
+              await runDup(true);
+            } catch (err) {
+              addLog("error", `Duplicate failed: ${formatApiError(err)}`);
+            }
+          },
+        });
+        return;
+      }
+      await runDup(false);
     }
   };
 

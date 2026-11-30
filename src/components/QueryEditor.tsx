@@ -1,19 +1,39 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import Editor, { type OnMount } from "@monaco-editor/react";
 import { format as formatSql } from "sql-formatter";
 import {
   Activity,
   AlertTriangle,
   AlignLeft,
+  ArrowDown,
+  ArrowUp,
+  CheckCircle2,
+  ChevronDown,
+  Copy,
+  Download,
+  MessageSquareText,
   Play,
   RefreshCw,
   Save,
   SaveAll,
+  Search,
   Square,
   Table2,
+  X,
+  XCircle,
 } from "lucide-react";
 import { api, formatApiError } from "../lib/tauri";
 import { formatSavedQueryFilename } from "../lib/savedQueries";
+import {
+  formatCsv,
+  formatInsertSql,
+  formatJson,
+  formatRawClipboardValue,
+  formatTsv,
+} from "../lib/gridFormatters";
+import { exportTextNative } from "../lib/nativeExport";
+import { useMonacoTheme } from "../lib/monacoTheme";
 import {
   containsSchemaChangingDdl,
   registerSqlAutocompleteProvider,
@@ -21,12 +41,159 @@ import {
   setSqlAutocompleteContext,
 } from "../lib/sqlAutocomplete";
 import { useWorkbenchStore, type WorkbenchTab } from "../store/useWorkbenchStore";
+import { ContextMenu } from "./ContextMenu";
 import { SaveQueryModal } from "./SaveQueryModal";
 import type {
   ExplainNode,
   ExplainPlanResult,
   QueryExecutionResponse,
 } from "../types/dba";
+
+interface ExecutionMessageEntry {
+  id: string;
+  timestamp: string;
+  index: number;
+  status: "ok" | "error";
+  statement: string;
+  detail: string;
+  executionMs: number;
+}
+
+/**
+ * Extracts the SQL statement containing `cursorOffset`, respecting quotes,
+ * comments (-- and /* *\/), and PostgreSQL dollar-quoted blocks ($tag$...$tag$).
+ */
+function extractCurrentStatement(sqlText: string, cursorOffset: number): string {
+  const len = sqlText.length;
+  if (len === 0) return "";
+  const boundaries: Array<{ start: number; end: number }> = [];
+  let stmtStart = 0;
+  let i = 0;
+  let inSingle = false;
+  let inDouble = false;
+  let inBacktick = false;
+  let inLineComment = false;
+  let inBlockComment = false;
+  let dollarTag: string | null = null;
+
+  while (i < len) {
+    const ch = sqlText[i];
+    const next = i + 1 < len ? sqlText[i + 1] : "";
+
+    if (inLineComment) {
+      if (ch === "\n") inLineComment = false;
+      i++;
+      continue;
+    }
+    if (inBlockComment) {
+      if (ch === "*" && next === "/") {
+        inBlockComment = false;
+        i += 2;
+        continue;
+      }
+      i++;
+      continue;
+    }
+    if (dollarTag) {
+      if (sqlText.startsWith(dollarTag, i)) {
+        i += dollarTag.length;
+        dollarTag = null;
+        continue;
+      }
+      i++;
+      continue;
+    }
+    if (inSingle) {
+      if (ch === "\\" && next) {
+        i += 2;
+        continue;
+      }
+      if (ch === "'" && next === "'") {
+        i += 2;
+        continue;
+      }
+      if (ch === "'") inSingle = false;
+      i++;
+      continue;
+    }
+    if (inDouble) {
+      if (ch === '"' && next === '"') {
+        i += 2;
+        continue;
+      }
+      if (ch === '"') inDouble = false;
+      i++;
+      continue;
+    }
+    if (inBacktick) {
+      if (ch === "`" && next === "`") {
+        i += 2;
+        continue;
+      }
+      if (ch === "`") inBacktick = false;
+      i++;
+      continue;
+    }
+
+    if (ch === "-" && next === "-") {
+      inLineComment = true;
+      i += 2;
+      continue;
+    }
+    if (ch === "/" && next === "*") {
+      inBlockComment = true;
+      i += 2;
+      continue;
+    }
+    if (ch === "'") {
+      inSingle = true;
+      i++;
+      continue;
+    }
+    if (ch === '"') {
+      inDouble = true;
+      i++;
+      continue;
+    }
+    if (ch === "`") {
+      inBacktick = true;
+      i++;
+      continue;
+    }
+    if (ch === "$") {
+      const m = sqlText.slice(i).match(/^\$[A-Za-z_][A-Za-z0-9_]*\$|^\$\$/);
+      if (m) {
+        dollarTag = m[0];
+        i += dollarTag.length;
+        continue;
+      }
+    }
+    if (ch === ";") {
+      boundaries.push({ start: stmtStart, end: i + 1 });
+      stmtStart = i + 1;
+    }
+    i++;
+  }
+  if (stmtStart < len) {
+    boundaries.push({ start: stmtStart, end: len });
+  }
+
+  const clamped = Math.max(0, Math.min(cursorOffset, len));
+  for (const b of boundaries) {
+    if (clamped >= b.start && clamped <= b.end) {
+      const candidate = sqlText.slice(b.start, b.end).trim();
+      if (candidate) return candidate;
+    }
+  }
+  // Fallback: last non-empty statement before cursor, or whole text
+  for (let k = boundaries.length - 1; k >= 0; k--) {
+    if (boundaries[k].start <= clamped) {
+      const candidate = sqlText.slice(boundaries[k].start, boundaries[k].end).trim();
+      if (candidate) return candidate;
+    }
+  }
+  return sqlText.trim();
+}
 
 const ExplainTreeNode: React.FC<{ node: ExplainNode; depth?: number }> = ({
   node,
@@ -97,9 +264,11 @@ export const QueryEditor: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
   const [response, setResponse] = useState<QueryExecutionResponse | null>(null);
   const [activeResultTab, setActiveResultTab] = useState(0);
   const [explainPlan, setExplainPlan] = useState<ExplainPlanResult | null>(null);
-  const [resultView, setResultView] = useState<"results" | "explain">("results");
+  const [resultView, setResultView] = useState<"results" | "message" | "explain">("results");
+  const [messages, setMessages] = useState<ExecutionMessageEntry[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [hasSelection, setHasSelection] = useState(false);
+  const [runMenuOpen, setRunMenuOpen] = useState(false);
   const [saveModalMode, setSaveModalMode] = useState<"save" | "save_as" | null>(null);
   const [schemaRefreshing, setSchemaRefreshing] = useState(false);
   const [schemaTableCount, setSchemaTableCount] = useState(0);
@@ -108,14 +277,29 @@ export const QueryEditor: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
     return Number.isFinite(saved) && saved >= 20 && saved <= 80 ? saved : 46;
   });
   const [colWidths, setColWidths] = useState<Record<number, number>>({});
+  const [resultSearch, setResultSearch] = useState("");
+  const [resultSort, setResultSort] = useState<{ colIdx: number; dir: "asc" | "desc" } | null>(null);
+  const [resultMenu, setResultMenu] = useState<{
+    x: number;
+    y: number;
+    rowIdx: number;
+    colIdx: number;
+  } | null>(null);
 
   const splitContainerRef = useRef<HTMLDivElement | null>(null);
+  const resultScrollRef = useRef<HTMLDivElement | null>(null);
+  const runMenuRef = useRef<HTMLDivElement | null>(null);
   const editorRef = useRef<Parameters<OnMount>[0] | null>(null);
   const modelUriRef = useRef<string | null>(null);
   const schemaCacheRef = useRef<Record<string, string[]>>({});
   const selectionDisposablesRef = useRef<{ dispose: () => void }[]>([]);
+  const monacoTheme = useMonacoTheme(theme);
 
-  const selectedConn = connections.find((c) => c.id === connId);
+  const sqlConnections = useMemo(
+    () => connections.filter((c) => c.engine !== "mongodb"),
+    [connections]
+  );
+  const selectedConn = sqlConnections.find((c) => c.id === connId) ?? connections.find((c) => c.id === connId);
   const dbs = databasesByConn[connId] ?? [];
   const effectiveDb = database || selectedConn?.database || "";
   const effectiveSchema =
@@ -262,6 +446,26 @@ export const QueryEditor: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
         );
         setResponse(res);
         setActiveResultTab(0);
+        setResultSearch("");
+        setResultSort(null);
+        const ts = new Date().toLocaleTimeString();
+        const entries: ExecutionMessageEntry[] = res.resultSets.map((rs, idx) => ({
+          id: `${qid}-${idx}`,
+          timestamp: ts,
+          index: idx + 1,
+          status: "ok",
+          statement: rs.statement || trimmed,
+          detail:
+            rs.columns.length > 0
+              ? `${rs.rows.length} row(s) returned`
+              : `${rs.rowsAffected ?? 0} row(s) affected`,
+          executionMs: rs.executionMs,
+        }));
+        setMessages(entries);
+        // If all statements are non-row statements (DML/DDL), still allow viewing results or message
+        if (res.resultSets.length === 0) {
+          setResultView("message");
+        }
         addLog(
           "success",
           `Executed ${res.resultSets.length} statement(s) in ${res.totalExecutionMs}ms`,
@@ -274,6 +478,17 @@ export const QueryEditor: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
       } catch (err) {
         const msg = formatApiError(err);
         setError(msg);
+        setMessages([
+          {
+            id: `${qid}-err`,
+            timestamp: new Date().toLocaleTimeString(),
+            index: 1,
+            status: "error",
+            statement: trimmed,
+            detail: msg,
+            executionMs: 0,
+          },
+        ]);
         addLog("error", msg, trimmed);
         refreshHistory();
       } finally {
@@ -321,30 +536,82 @@ export const QueryEditor: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
     addLog("info", "Select SQL text first to run selected query.", undefined, true);
   }, [getSelectedSql, runSqlText, addLog]);
 
+  const handleRunCurrentStatement = useCallback(() => {
+    const ed = editorRef.current;
+    const currentSql = ed?.getValue() ?? sql;
+    if (!currentSql.trim()) return;
+    let offset = 0;
+    if (ed) {
+      const pos = ed.getPosition();
+      const model = ed.getModel();
+      if (pos && model) {
+        offset = model.getOffsetAt(pos);
+      }
+    }
+    const stmt = extractCurrentStatement(currentSql, offset);
+    if (stmt) {
+      runSqlText(stmt);
+    }
+  }, [sql, runSqlText]);
+
   const handleCancel = useCallback(async () => {
     if (!connId || !activeQueryId) return;
     await api.cancelQuery(connId, activeQueryId).catch(() => {});
     addLog("warn", "Cancel signal sent to database server");
   }, [connId, activeQueryId, addLog]);
 
-  const handleExplain = async () => {
-    const trimmed = (getSelectedSql().trim() || sql.trim());
+  const executeExplain = useCallback(
+    async (trimmed: string, confirmedSafety = false) => {
+      if (!trimmed || !connId) return;
+      if (!connectedIds.has(connId)) {
+        const ok = await connectTo(connId);
+        if (!ok) return;
+      }
+      setError(null);
+      if (!confirmedSafety) {
+        try {
+          const safety = await api.checkSqlSafety(connId, trimmed);
+          if (!safety.allowed) {
+            setError(safety.warnings.join(" "));
+            addLog("warn", safety.warnings.join(" "), trimmed);
+            return;
+          }
+          if (safety.requiresConfirmation) {
+            openSafetyModal({
+              title: "Confirm EXPLAIN Execution",
+              warnings: safety.warnings,
+              sqlPreview: trimmed,
+              onConfirm: () => executeExplain(trimmed, true),
+            });
+            return;
+          }
+        } catch (err) {
+          setError(formatApiError(err));
+          return;
+        }
+      }
+      setRunning(true);
+      try {
+        const res = await api.explainQuery(
+          connId,
+          trimmed,
+          database || selectedConn?.database || undefined
+        );
+        setExplainPlan(res);
+        setResultView("explain");
+      } catch (err) {
+        setError(formatApiError(err));
+      } finally {
+        setRunning(false);
+      }
+    },
+    [connId, connectedIds, connectTo, database, selectedConn?.database, openSafetyModal, addLog]
+  );
+
+  const handleExplain = () => {
+    const trimmed = getSelectedSql().trim() || sql.trim();
     if (!trimmed || !connId) return;
-    setRunning(true);
-    setError(null);
-    try {
-      const res = await api.explainQuery(
-        connId,
-        trimmed,
-        database || selectedConn?.database || undefined
-      );
-      setExplainPlan(res);
-      setResultView("explain");
-    } catch (err) {
-      setError(formatApiError(err));
-    } finally {
-      setRunning(false);
-    }
+    executeExplain(trimmed, false);
   };
 
   const handleBeautify = useCallback(() => {
@@ -438,6 +705,7 @@ export const QueryEditor: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
   const actionsRef = useRef({
     handleRun,
     handleRunSelected,
+    handleRunCurrentStatement,
     handleSaveQuery,
     handleBeautify,
     handleCancel,
@@ -446,11 +714,24 @@ export const QueryEditor: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
   actionsRef.current = {
     handleRun,
     handleRunSelected,
+    handleRunCurrentStatement,
     handleSaveQuery,
     handleBeautify,
     handleCancel,
     running,
   };
+
+  // Close split Run menu on outside click
+  useEffect(() => {
+    if (!runMenuOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (runMenuRef.current && !runMenuRef.current.contains(e.target as Node)) {
+        setRunMenuOpen(false);
+      }
+    };
+    window.addEventListener("mousedown", onPointerDown);
+    return () => window.removeEventListener("mousedown", onPointerDown);
+  }, [runMenuOpen]);
 
   // Tab-scoped window shortcuts (works even when focus is outside Monaco editor)
   useEffect(() => {
@@ -462,6 +743,11 @@ export const QueryEditor: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
       if (inMonaco) return; // handled directly by Monaco commands below
 
       const mod = e.ctrlKey || e.metaKey;
+      if (mod && e.shiftKey && e.key === "Enter") {
+        e.preventDefault();
+        actionsRef.current.handleRunCurrentStatement();
+        return;
+      }
       if (mod && e.shiftKey && e.key.toLowerCase() === "r") {
         e.preventDefault();
         actionsRef.current.handleRunSelected();
@@ -517,6 +803,12 @@ export const QueryEditor: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
     editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => {
       actionsRef.current.handleRun();
     });
+    editor.addCommand(
+      monaco.KeyMod.CtrlCmd | monaco.KeyMod.Shift | monaco.KeyCode.Enter,
+      () => {
+        actionsRef.current.handleRunCurrentStatement();
+      }
+    );
     editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyR, () => {
       actionsRef.current.handleRun();
     });
@@ -695,6 +987,96 @@ export const QueryEditor: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
 
   const currentResult = response?.resultSets[activeResultTab];
 
+  const filteredSortedRows = useMemo(() => {
+    if (!currentResult) return [];
+    const needle = resultSearch.trim().toLowerCase();
+    let list = currentResult.rows;
+    if (needle) {
+      list = list.filter((row) =>
+        row.some((cell) => {
+          if (cell === null || cell === undefined) return "null".includes(needle);
+          const s = typeof cell === "object" ? JSON.stringify(cell) : String(cell);
+          return s.toLowerCase().includes(needle);
+        })
+      );
+    }
+    if (resultSort) {
+      const { colIdx, dir } = resultSort;
+      const mult = dir === "asc" ? 1 : -1;
+      list = [...list].sort((a, b) => {
+        const av = a[colIdx];
+        const bv = b[colIdx];
+        if (av === bv) return 0;
+        if (av === null || av === undefined) return 1;
+        if (bv === null || bv === undefined) return -1;
+        if (typeof av === "number" && typeof bv === "number") {
+          return (av - bv) * mult;
+        }
+        return String(av).localeCompare(String(bv), undefined, { numeric: true }) * mult;
+      });
+    }
+    return list;
+  }, [currentResult, resultSearch, resultSort]);
+
+  const resultVirtualizer = useVirtualizer({
+    count: filteredSortedRows.length,
+    getScrollElement: () => resultScrollRef.current,
+    estimateSize: () => 26,
+    overscan: 16,
+  });
+
+  const copyResultText = useCallback(
+    async (text: string, label: string) => {
+      try {
+        await navigator.clipboard.writeText(text);
+        addLog("info", `Copied ${label} to clipboard`, undefined, true);
+      } catch (err) {
+        addLog("warn", `Clipboard copy failed: ${String(err)}`);
+      }
+    },
+    [addLog]
+  );
+
+  const handleExportResult = useCallback(
+    async (format: "csv" | "json") => {
+      if (!currentResult || currentResult.columns.length === 0) return;
+      const colNames = currentResult.columns.map((c) => c.name);
+      const baseName = `${tab.title.replace(/\.sql$/i, "") || "query_result"}_r${activeResultTab + 1}`;
+      try {
+        const content =
+          format === "csv"
+            ? formatCsv(filteredSortedRows, colNames, true)
+            : formatJson(filteredSortedRows, colNames);
+        const savedPath = await exportTextNative(
+          content,
+          baseName,
+          format,
+          format === "csv" ? "CSV File" : "JSON File",
+          format === "csv" ? "text/csv;charset=utf-8" : "application/json;charset=utf-8"
+        );
+        if (savedPath) {
+          addLog(
+            "success",
+            `Exported ${filteredSortedRows.length} rows to ${savedPath}`,
+            undefined,
+            true
+          );
+        }
+      } catch (err) {
+        addLog("error", `Export failed: ${formatApiError(err)}`);
+      }
+    },
+    [currentResult, filteredSortedRows, tab.title, activeResultTab, addLog]
+  );
+
+  const toggleResultSort = (colIdx: number) => {
+    setResultSort((prev) => {
+      if (!prev || prev.colIdx !== colIdx) return { colIdx, dir: "asc" };
+      if (prev.dir === "asc") return { colIdx, dir: "desc" };
+      return null;
+    });
+  };
+
   return (
     <div className="h-full flex flex-col bg-[var(--surface-canvas)] text-xs">
       {/* Query Toolbar */}
@@ -710,22 +1092,70 @@ export const QueryEditor: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
               Stop
             </button>
           ) : (
-            <button
-              onClick={handleRun}
-              title={
-                hasSelection
-                  ? "Run Selected Query (Ctrl+R / Ctrl+Shift+R)"
-                  : "Run Query (Ctrl+R / Ctrl+Enter)"
-              }
-              className={`h-7 px-3 rounded text-white font-medium flex items-center gap-1.5 transition-colors ${
-                hasSelection
-                  ? "bg-teal-600 hover:bg-teal-500"
-                  : "bg-emerald-600 hover:bg-emerald-500"
-              }`}
-            >
-              <Play className="w-3.5 h-3.5 fill-current" />
-              {hasSelection ? "Run Selected Query" : "Run Query"}
-            </button>
+            <div ref={runMenuRef} className="relative flex items-center">
+              <button
+                onClick={handleRun}
+                title={
+                  hasSelection
+                    ? "Run Selected Query (Ctrl+R / Ctrl+Shift+R)"
+                    : "Run Query (Ctrl+R / Ctrl+Enter)"
+                }
+                className={`h-7 px-3 rounded-l text-white font-medium flex items-center gap-1.5 transition-colors ${
+                  hasSelection
+                    ? "bg-teal-600 hover:bg-teal-500"
+                    : "bg-emerald-600 hover:bg-emerald-500"
+                }`}
+              >
+                <Play className="w-3.5 h-3.5 fill-current" />
+                {hasSelection ? "Run Selected" : "Run"}
+              </button>
+              <button
+                onClick={() => setRunMenuOpen((o) => !o)}
+                title="More Run Options"
+                className={`h-7 px-1.5 rounded-r border-l border-black/20 text-white flex items-center transition-colors ${
+                  hasSelection
+                    ? "bg-teal-600 hover:bg-teal-500"
+                    : "bg-emerald-600 hover:bg-emerald-500"
+                }`}
+              >
+                <ChevronDown className="w-3.5 h-3.5" />
+              </button>
+              {runMenuOpen && (
+                <div className="absolute left-0 top-full mt-1 z-40 w-60 rounded border border-[var(--border-strong)] bg-[var(--surface-elevated)] shadow-xl py-1 text-xs">
+                  <button
+                    onClick={() => {
+                      setRunMenuOpen(false);
+                      handleRun();
+                    }}
+                    className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] flex items-center justify-between"
+                  >
+                    <span>Run All / Selection</span>
+                    <kbd className="text-[0.68rem] text-zinc-400">Ctrl+Enter</kbd>
+                  </button>
+                  <button
+                    onClick={() => {
+                      setRunMenuOpen(false);
+                      handleRunCurrentStatement();
+                    }}
+                    className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] flex items-center justify-between"
+                  >
+                    <span>Run Current Statement</span>
+                    <kbd className="text-[0.68rem] text-zinc-400">Ctrl+Shift+Enter</kbd>
+                  </button>
+                  <button
+                    onClick={() => {
+                      setRunMenuOpen(false);
+                      handleRunSelected();
+                    }}
+                    disabled={!hasSelection}
+                    className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] disabled:opacity-40 flex items-center justify-between"
+                  >
+                    <span>Run Selected Only</span>
+                    <kbd className="text-[0.68rem] text-zinc-400">Ctrl+Shift+R</kbd>
+                  </button>
+                </div>
+              )}
+            </div>
           )}
 
           <button
@@ -770,18 +1200,20 @@ export const QueryEditor: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
           </button>
         </div>
 
-        {/* Connection & Database Selector */}
+        {/* Connection & Database Selector (SQL-only) */}
         <div className="flex items-center gap-1.5">
           <select
             value={connId}
             onChange={(e) => {
-              setConnId(e.target.value);
-              updateTab(tab.id, { connectionId: e.target.value });
+              const nextConnId = e.target.value;
+              setConnId(nextConnId);
+              setDatabase("");
+              updateTab(tab.id, { connectionId: nextConnId, database: "" });
             }}
             className="h-7 px-2 rounded bg-[var(--surface-canvas)] border border-[var(--border-strong)]"
           >
             <option value="">Connection...</option>
-            {connections.map((c) => (
+            {sqlConnections.map((c) => (
               <option key={c.id} value={c.id}>
                 {c.name} ({c.engine.toUpperCase()})
               </option>
@@ -826,7 +1258,7 @@ export const QueryEditor: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
           height="100%"
           defaultLanguage="sql"
           path={`dba-query-${tab.id}.sql`}
-          theme={theme === "light" ? "light" : "vs-dark"}
+          theme={monacoTheme}
           value={sql}
           onChange={(val) => {
             const next = val ?? "";
@@ -858,16 +1290,31 @@ export const QueryEditor: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
         className="h-1 shrink-0 cursor-row-resize bg-[var(--border-subtle)] hover:bg-indigo-500/70 active:bg-indigo-500 transition-colors"
       />
 
-      {/* Result / Explain Pane */}
+      {/* Result / Message / Explain Pane */}
       <div className="flex-1 flex flex-col min-h-0">
-        {/* Sub-tabs */}
-        <div className="px-2.5 h-8 border-b border-[var(--border-subtle)] bg-[var(--surface-panel)] flex items-center gap-1.5 overflow-x-auto">
+        {/* Sub-tabs + Result Tools */}
+        <div className="px-2.5 h-8 border-b border-[var(--border-subtle)] bg-[var(--surface-panel)] flex items-center gap-1.5 overflow-x-auto shrink-0">
+          {(messages.length > 0 || response) && (
+            <button
+              onClick={() => setResultView("message")}
+              className={`h-6 px-2.5 rounded text-[0.8rem] flex items-center gap-1.5 shrink-0 ${
+                resultView === "message"
+                  ? "bg-indigo-600 text-white font-medium"
+                  : "text-zinc-500 hover:bg-[var(--surface-hover)]"
+              }`}
+            >
+              <MessageSquareText className="w-3 h-3" />
+              Message ({messages.length})
+            </button>
+          )}
           {response?.resultSets.map((rs, idx) => (
             <button
               key={idx}
               onClick={() => {
                 setResultView("results");
                 setActiveResultTab(idx);
+                setResultSearch("");
+                setResultSort(null);
               }}
               className={`h-6 px-2.5 rounded text-[0.8rem] flex items-center gap-1.5 shrink-0 ${
                 resultView === "results" && activeResultTab === idx
@@ -877,7 +1324,9 @@ export const QueryEditor: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
             >
               <Table2 className="w-3 h-3" />
               Result {idx + 1} (
-              {rs.rowsAffected != null ? `${rs.rowsAffected} affected` : `${rs.rows.length} rows`}
+              {rs.columns.length > 0
+                ? `${rs.rows.length} rows`
+                : `${rs.rowsAffected ?? 0} affected`}
               )
             </button>
           ))}
@@ -894,20 +1343,70 @@ export const QueryEditor: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
               Explain Plan ({explainPlan.executionMs}ms)
             </button>
           )}
-          {response && (
-            <span className="ml-auto text-[0.8rem] text-zinc-500 font-mono">
-              Total: {response.totalExecutionMs}ms
-            </span>
+
+          {/* Result Quick Search & Export */}
+          {resultView === "results" && currentResult && currentResult.columns.length > 0 && (
+            <div className="ml-auto flex items-center gap-1.5 shrink-0">
+              <div className="relative flex items-center">
+                <Search className="w-3 h-3 text-zinc-500 absolute left-2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={resultSearch}
+                  onChange={(e) => setResultSearch(e.target.value)}
+                  placeholder="Filter rows..."
+                  className="h-6 pl-6 pr-6 w-36 rounded bg-[var(--surface-canvas)] border border-[var(--border-strong)] text-[0.75rem] focus:outline-none focus:border-indigo-500"
+                />
+                {resultSearch && (
+                  <button
+                    onClick={() => setResultSearch("")}
+                    className="absolute right-1.5 text-zinc-400 hover:text-zinc-200"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                )}
+              </div>
+              <button
+                onClick={() => handleExportResult("csv")}
+                title="Export Result as CSV"
+                className="h-6 px-2 rounded border border-[var(--border-strong)] hover:bg-[var(--surface-hover)] flex items-center gap-1 text-[0.75rem]"
+              >
+                <Download className="w-3 h-3 text-sky-400" />
+                CSV
+              </button>
+              <button
+                onClick={() => handleExportResult("json")}
+                title="Export Result as JSON"
+                className="h-6 px-2 rounded border border-[var(--border-strong)] hover:bg-[var(--surface-hover)] flex items-center gap-1 text-[0.75rem]"
+              >
+                <Download className="w-3 h-3 text-amber-400" />
+                JSON
+              </button>
+              {response && (
+                <span className="text-[0.75rem] text-zinc-500 font-mono pl-1">
+                  {resultSearch
+                    ? `${filteredSortedRows.length}/${currentResult.rows.length} • `
+                    : ""}
+                  {response.totalExecutionMs}ms
+                </span>
+              )}
+            </div>
           )}
+
+          {!(resultView === "results" && currentResult && currentResult.columns.length > 0) &&
+            response && (
+              <span className="ml-auto text-[0.8rem] text-zinc-500 font-mono shrink-0">
+                Total: {response.totalExecutionMs}ms
+              </span>
+            )}
         </div>
 
         {error && (
-          <div className="p-3 bg-red-500/10 border-b border-red-500/30 text-red-400 font-mono text-xs whitespace-pre-wrap">
+          <div className="p-3 bg-red-500/10 border-b border-red-500/30 text-red-400 font-mono text-xs whitespace-pre-wrap shrink-0">
             {error}
           </div>
         )}
 
-        <div className="flex-1 overflow-auto">
+        <div ref={resultScrollRef} className="flex-1 overflow-auto relative">
           {resultView === "explain" && explainPlan ? (
             <div className="p-3">
               {explainPlan.root ? (
@@ -918,82 +1417,189 @@ export const QueryEditor: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
                 </pre>
               )}
             </div>
+          ) : resultView === "message" ? (
+            <div className="p-3 space-y-2 font-mono text-xs">
+              {messages.length === 0 ? (
+                <div className="text-zinc-500">No execution messages yet.</div>
+              ) : (
+                messages.map((m) => (
+                  <div
+                    key={m.id}
+                    className={`p-2.5 rounded border ${
+                      m.status === "ok"
+                        ? "border-[var(--border-subtle)] bg-[var(--surface-panel)]"
+                        : "border-red-500/40 bg-red-500/10"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2 mb-1">
+                      <div className="flex items-center gap-2">
+                        {m.status === "ok" ? (
+                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                        ) : (
+                          <XCircle className="w-3.5 h-3.5 text-red-400 shrink-0" />
+                        )}
+                        <span className="font-semibold text-zinc-800 dark:text-zinc-100">
+                          Statement #{m.index} — {m.status === "ok" ? "OK" : "ERROR"}
+                        </span>
+                        <span
+                          className={
+                            m.status === "ok" ? "text-emerald-400" : "text-red-400"
+                          }
+                        >
+                          {m.detail}
+                        </span>
+                      </div>
+                      <span className="text-[0.72rem] text-zinc-500">
+                        {m.executionMs}ms • {m.timestamp}
+                      </span>
+                    </div>
+                    <div className="text-[0.75rem] text-zinc-500 truncate">
+                      {m.statement.replace(/\s+/g, " ")}
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
           ) : currentResult ? (
             currentResult.columns.length > 0 ? (
               <table className="w-max min-w-full border-collapse text-left">
-                <thead className="sticky top-0 bg-[var(--surface-panel)] border-b border-[var(--border-subtle)]">
+                <thead className="sticky top-0 z-20 bg-[var(--surface-panel)] border-b border-[var(--border-subtle)]">
                   <tr>
-                    <th className="w-10 px-2 py-1 text-[0.72rem] text-zinc-500 border-r border-[var(--border-subtle)]">
+                    <th className="sticky left-0 z-30 w-10 px-2 py-1 text-[0.72rem] text-zinc-500 bg-[var(--surface-panel)] border-r border-[var(--border-subtle)]">
                       #
                     </th>
-                    {currentResult.columns.map((c, idx) => (
-                      <th
-                        key={idx}
-                        style={
-                          colWidths[idx]
-                            ? { width: colWidths[idx], minWidth: colWidths[idx], maxWidth: colWidths[idx] }
-                            : undefined
-                        }
-                        className="relative px-2.5 py-1 font-semibold border-r border-[var(--border-subtle)] whitespace-nowrap"
-                      >
-                        <div className="truncate pr-1.5">
-                          {c.name}{" "}
-                          <span className="text-[0.72rem] font-normal text-zinc-500">
-                            {c.dataType}
-                          </span>
-                        </div>
-                        <div
-                          onPointerDown={(e) => startResultColResize(e, idx)}
-                          onDoubleClick={(e) => {
-                            e.stopPropagation();
-                            autoFitResultCol(idx);
-                          }}
-                          title="Drag to resize • Double-click to auto-fit"
-                          className="absolute top-0 right-0 w-1.5 h-full cursor-col-resize hover:bg-indigo-500/60"
-                        />
-                      </th>
-                    ))}
+                    {currentResult.columns.map((c, idx) => {
+                      const isSorted = resultSort?.colIdx === idx;
+                      return (
+                        <th
+                          key={idx}
+                          style={
+                            colWidths[idx]
+                              ? {
+                                  width: colWidths[idx],
+                                  minWidth: colWidths[idx],
+                                  maxWidth: colWidths[idx],
+                                }
+                              : undefined
+                          }
+                          onClick={() => toggleResultSort(idx)}
+                          title="Click to sort locally"
+                          className="relative px-2.5 py-1 font-semibold border-r border-[var(--border-subtle)] whitespace-nowrap cursor-pointer hover:bg-[var(--surface-hover)] select-none"
+                        >
+                          <div className="flex items-center justify-between gap-1 pr-1.5">
+                            <div className="truncate">
+                              {c.name}{" "}
+                              <span className="text-[0.72rem] font-normal text-zinc-500">
+                                {c.dataType}
+                              </span>
+                            </div>
+                            {isSorted &&
+                              (resultSort.dir === "asc" ? (
+                                <ArrowUp className="w-3 h-3 text-indigo-400 shrink-0" />
+                              ) : (
+                                <ArrowDown className="w-3 h-3 text-indigo-400 shrink-0" />
+                              ))}
+                          </div>
+                          <div
+                            onPointerDown={(e) => startResultColResize(e, idx)}
+                            onClick={(e) => e.stopPropagation()}
+                            onDoubleClick={(e) => {
+                              e.stopPropagation();
+                              autoFitResultCol(idx);
+                            }}
+                            title="Drag to resize • Double-click to auto-fit"
+                            className="absolute top-0 right-0 w-1.5 h-full cursor-col-resize hover:bg-indigo-500/60"
+                          />
+                        </th>
+                      );
+                    })}
                   </tr>
                 </thead>
                 <tbody>
-                  {currentResult.rows.map((row, rIdx) => (
+                  {resultVirtualizer.getVirtualItems().length > 0 && (
                     <tr
-                      key={rIdx}
-                      className="h-[26px] border-b border-[var(--border-subtle)]/60 hover:bg-[var(--surface-hover)]"
-                    >
-                      <td className="px-2 py-0.5 text-[0.72rem] text-zinc-500 border-r border-[var(--border-subtle)] font-mono">
-                        {rIdx + 1}
-                      </td>
-                      {row.map((cell, cIdx) => (
-                        <td
-                          key={cIdx}
-                          style={
-                            colWidths[cIdx]
-                              ? { width: colWidths[cIdx], minWidth: colWidths[cIdx], maxWidth: colWidths[cIdx] }
-                              : undefined
-                          }
-                          onClick={() =>
-                            setInspectedCell({
-                              column: currentResult.columns[cIdx]?.name ?? "",
-                              dataType: currentResult.columns[cIdx]?.dataType ?? "",
-                              value: cell,
-                            })
-                          }
-                          className={`px-2.5 py-0.5 border-r border-[var(--border-subtle)]/60 font-mono truncate cursor-pointer ${
-                            colWidths[cIdx] ? "" : "max-w-[320px]"
-                          }`}
-                        >
-                          {cell === null || cell === undefined ? (
-                            <span className="text-zinc-500 italic">NULL</span>
-                          ) : typeof cell === "object" ? (
-                            JSON.stringify(cell)
-                          ) : (
-                            String(cell)
-                          )}
+                      style={{
+                        height: `${resultVirtualizer.getVirtualItems()[0].start}px`,
+                      }}
+                    />
+                  )}
+                  {resultVirtualizer.getVirtualItems().map((vRow) => {
+                    const rIdx = vRow.index;
+                    const row = filteredSortedRows[rIdx];
+                    if (!row) return null;
+                    return (
+                      <tr
+                        key={vRow.key}
+                        className={`h-[26px] border-b border-[var(--border-subtle)]/60 ${
+                          rIdx % 2 === 1
+                            ? "bg-black/[0.025] dark:bg-white/[0.02] hover:bg-[var(--surface-hover)]"
+                            : "hover:bg-[var(--surface-hover)]"
+                        }`}
+                      >
+                        <td className="sticky left-0 z-10 px-2 py-0.5 text-[0.72rem] text-zinc-500 bg-[var(--surface-panel)] border-r border-[var(--border-subtle)] font-mono">
+                          {rIdx + 1}
                         </td>
-                      ))}
-                    </tr>
-                  ))}
+                        {row.map((cell, cIdx) => {
+                          const isNum = typeof cell === "number";
+                          return (
+                            <td
+                              key={cIdx}
+                              style={
+                                colWidths[cIdx]
+                                  ? {
+                                      width: colWidths[cIdx],
+                                      minWidth: colWidths[cIdx],
+                                      maxWidth: colWidths[cIdx],
+                                    }
+                                  : undefined
+                              }
+                              onClick={() =>
+                                setInspectedCell({
+                                  column: currentResult.columns[cIdx]?.name ?? "",
+                                  dataType: currentResult.columns[cIdx]?.dataType ?? "",
+                                  value: cell,
+                                })
+                              }
+                              onContextMenu={(e) => {
+                                e.preventDefault();
+                                setResultMenu({
+                                  x: e.clientX,
+                                  y: e.clientY,
+                                  rowIdx: rIdx,
+                                  colIdx: cIdx,
+                                });
+                              }}
+                              className={`px-2.5 py-0.5 border-r border-[var(--border-subtle)]/60 font-mono truncate cursor-pointer ${
+                                colWidths[cIdx] ? "" : "max-w-[320px]"
+                              } ${isNum ? "text-right" : ""}`}
+                            >
+                              {cell === null || cell === undefined ? (
+                                <span className="px-1 rounded bg-zinc-500/15 text-zinc-400 italic text-[0.7rem]">
+                                  (Null)
+                                </span>
+                              ) : typeof cell === "object" ? (
+                                JSON.stringify(cell)
+                              ) : (
+                                String(cell)
+                              )}
+                            </td>
+                          );
+                        })}
+                      </tr>
+                    );
+                  })}
+                  {resultVirtualizer.getVirtualItems().length > 0 && (
+                    <tr
+                      style={{
+                        height: `${
+                          resultVirtualizer.getTotalSize() -
+                          resultVirtualizer.getVirtualItems()[
+                            resultVirtualizer.getVirtualItems().length - 1
+                          ].end
+                        }px`,
+                      }}
+                    />
+                  )}
                 </tbody>
               </table>
             ) : (
@@ -1004,11 +1610,115 @@ export const QueryEditor: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
             )
           ) : (
             <div className="h-full flex items-center justify-center text-zinc-500">
-              Press <kbd className="mx-1 px-1.5 py-0.5 rounded bg-zinc-200 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300">Ctrl+R</kbd> or <kbd className="mx-1 px-1.5 py-0.5 rounded bg-zinc-200 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300">Ctrl+Enter</kbd> to run query
+              Press{" "}
+              <kbd className="mx-1 px-1.5 py-0.5 rounded bg-zinc-200 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300">
+                Ctrl+R
+              </kbd>{" "}
+              or{" "}
+              <kbd className="mx-1 px-1.5 py-0.5 rounded bg-zinc-200 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300">
+                Ctrl+Enter
+              </kbd>{" "}
+              to run query •{" "}
+              <kbd className="mx-1 px-1.5 py-0.5 rounded bg-zinc-200 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300">
+                Ctrl+Shift+Enter
+              </kbd>{" "}
+              current statement
             </div>
           )}
         </div>
       </div>
+
+      {/* Result Cell Context Menu */}
+      {resultMenu && currentResult && (() => {
+        const row = filteredSortedRows[resultMenu.rowIdx];
+        if (!row) return null;
+        const cell = row[resultMenu.colIdx];
+        const colNames = currentResult.columns.map((c) => c.name);
+        return (
+          <ContextMenu
+            x={resultMenu.x}
+            y={resultMenu.y}
+            onClose={() => setResultMenu(null)}
+            className="w-56"
+          >
+            <button
+              onClick={() => {
+                copyResultText(formatRawClipboardValue(cell), "cell value");
+                setResultMenu(null);
+              }}
+              className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] flex items-center gap-2"
+            >
+              <Copy className="w-3.5 h-3.5 text-zinc-400" />
+              Copy Cell Value
+            </button>
+            <div className="my-1 border-t border-[var(--border-subtle)]" />
+            <button
+              onClick={() => {
+                copyResultText(formatTsv([row], colNames, true), "row as TSV");
+                setResultMenu(null);
+              }}
+              className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] flex items-center gap-2"
+            >
+              <Copy className="w-3.5 h-3.5 text-zinc-400" />
+              Copy Row as TSV
+            </button>
+            <button
+              onClick={() => {
+                copyResultText(formatCsv([row], colNames, true), "row as CSV");
+                setResultMenu(null);
+              }}
+              className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] flex items-center gap-2"
+            >
+              <Copy className="w-3.5 h-3.5 text-zinc-400" />
+              Copy Row as CSV
+            </button>
+            <button
+              onClick={() => {
+                copyResultText(formatJson([row], colNames), "row as JSON");
+                setResultMenu(null);
+              }}
+              className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] flex items-center gap-2"
+            >
+              <Copy className="w-3.5 h-3.5 text-zinc-400" />
+              Copy Row as JSON
+            </button>
+            <button
+              onClick={() => {
+                copyResultText(
+                  formatInsertSql("query_result", effectiveSchema, selectedConn?.engine, [row], colNames),
+                  "row as INSERT SQL"
+                );
+                setResultMenu(null);
+              }}
+              className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] flex items-center gap-2"
+            >
+              <Copy className="w-3.5 h-3.5 text-zinc-400" />
+              Copy Row as INSERT SQL
+            </button>
+            <div className="my-1 border-t border-[var(--border-subtle)]" />
+            <button
+              onClick={() => {
+                setResultMenu(null);
+                handleExportResult("csv");
+              }}
+              className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] flex items-center gap-2"
+            >
+              <Download className="w-3.5 h-3.5 text-sky-400" />
+              Export All ({filteredSortedRows.length}) as CSV
+            </button>
+            <button
+              onClick={() => {
+                setResultMenu(null);
+                handleExportResult("json");
+              }}
+              className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] flex items-center gap-2"
+            >
+              <Download className="w-3.5 h-3.5 text-amber-400" />
+              Export All ({filteredSortedRows.length}) as JSON
+            </button>
+          </ContextMenu>
+        );
+      })()}
       </div>
 
       <SaveQueryModal

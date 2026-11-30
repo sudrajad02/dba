@@ -340,9 +340,25 @@ export const DataTransferWizard: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => 
               </select>
               <select
                 value={effSrcDb}
-                onChange={(e) => {
-                  setSrcDb(e.target.value);
-                  loadObjects(srcConnId, e.target.value, e.target.value);
+                onChange={async (e) => {
+                  const nextDb = e.target.value;
+                  setSrcDb(nextDb);
+                  setSelectedTables(new Set());
+                  setSelectedObjects(new Set());
+                  if (!srcConnId || !nextDb) return;
+                  if (srcConn?.engine === "postgres" || srcConn?.engine === "mssql") {
+                    const sc = await loadSchemas(srcConnId, nextDb);
+                    const pref = srcConn.engine === "mssql" ? "dbo" : "public";
+                    const chosen = sc.find((s) => s.name === pref)?.name ?? sc[0]?.name ?? pref;
+                    setSrcSchema(chosen);
+                    await loadObjects(srcConnId, nextDb, chosen);
+                  } else if (srcConn?.engine === "mongodb") {
+                    setSrcSchema("");
+                    await loadObjects(srcConnId, nextDb, undefined);
+                  } else {
+                    setSrcSchema(nextDb);
+                    await loadObjects(srcConnId, nextDb, nextDb);
+                  }
                 }}
                 className="h-7 px-2 rounded bg-white dark:bg-[#1e1f22] border border-[var(--border-strong)] font-mono"
               >
@@ -395,7 +411,21 @@ export const DataTransferWizard: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => 
               </select>
               <select
                 value={effTgtDb}
-                onChange={(e) => setTgtDb(e.target.value)}
+                onChange={async (e) => {
+                  const nextDb = e.target.value;
+                  setTgtDb(nextDb);
+                  if (!tgtConnId || !nextDb) return;
+                  if (tgtConn?.engine === "postgres" || tgtConn?.engine === "mssql") {
+                    const sc = await loadSchemas(tgtConnId, nextDb);
+                    const pref = tgtConn.engine === "mssql" ? "dbo" : "public";
+                    const chosen = sc.find((s) => s.name === pref)?.name ?? sc[0]?.name ?? pref;
+                    setTgtSchema(chosen);
+                  } else if (tgtConn?.engine === "mongodb") {
+                    setTgtSchema("");
+                  } else {
+                    setTgtSchema(nextDb);
+                  }
+                }}
                 className="h-7 px-2 rounded bg-white dark:bg-[#1e1f22] border border-[var(--border-strong)] font-mono"
               >
                 {tgtDbs.length === 0 && <option value={effTgtDb}>{effTgtDb || "db"}</option>}
