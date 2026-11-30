@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Braces,
   ChevronDown,
@@ -116,6 +116,7 @@ export const MongoViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
     connectedIds,
     databasesByConn,
     objectsByKey,
+    activeTabId,
     connectTo,
     loadDatabases,
     loadObjects,
@@ -375,16 +376,40 @@ export const MongoViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
     }
   }, [buildChanges, isProd, collection, conn?.name, openSafetyModal, executeApply]);
 
+  const filterInputRef = useRef<HTMLInputElement | null>(null);
+
   useEffect(() => {
+    if (activeTabId !== tab.id) return;
     const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === "f") {
+        e.preventDefault();
+        filterInputRef.current?.focus();
+        filterInputRef.current?.select();
+        return;
+      }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s" && totalStaged > 0) {
         e.preventDefault();
         handleApply();
+        return;
+      }
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (e.key === "F5" || ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "r")) {
+        e.preventDefault();
+        fetchDocs();
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [totalStaged, handleApply]);
+  }, [activeTabId, tab.id, totalStaged, handleApply, fetchDocs]);
 
   const handleSaveEditorModal = async () => {
     if (!editorModal) return;
@@ -606,14 +631,18 @@ export const MongoViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
         <div className="flex items-center gap-1.5 flex-1 min-w-[220px]">
           <span className="text-zinc-500 font-mono">Filter:</span>
           <input
+            ref={filterInputRef}
             value={filterInput}
             onChange={(e) => setFilterInput(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter") {
                 applyFilterAndFind();
+              } else if (e.key === "Escape") {
+                e.preventDefault();
+                e.currentTarget.blur();
               }
             }}
-            placeholder='{ "status": "active" }'
+            placeholder='{ "status": "active" } (Ctrl+F)'
             className="flex-1 h-7 px-2 rounded bg-[var(--surface-canvas)] border border-[var(--border-strong)] font-mono"
           />
         </div>

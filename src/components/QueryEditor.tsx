@@ -288,6 +288,7 @@ export const QueryEditor: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
 
   const splitContainerRef = useRef<HTMLDivElement | null>(null);
   const resultScrollRef = useRef<HTMLDivElement | null>(null);
+  const resultSearchRef = useRef<HTMLInputElement | null>(null);
   const runMenuRef = useRef<HTMLDivElement | null>(null);
   const editorRef = useRef<Parameters<OnMount>[0] | null>(null);
   const modelUriRef = useRef<string | null>(null);
@@ -743,6 +744,14 @@ export const QueryEditor: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
       if (inMonaco) return; // handled directly by Monaco commands below
 
       const mod = e.ctrlKey || e.metaKey;
+      if (mod && !e.shiftKey && e.key.toLowerCase() === "f") {
+        if (resultSearchRef.current) {
+          e.preventDefault();
+          resultSearchRef.current.focus();
+          resultSearchRef.current.select();
+          return;
+        }
+      }
       if (mod && e.shiftKey && e.key === "Enter") {
         e.preventDefault();
         actionsRef.current.handleRunCurrentStatement();
@@ -1350,11 +1359,19 @@ export const QueryEditor: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
               <div className="relative flex items-center">
                 <Search className="w-3 h-3 text-zinc-500 absolute left-2 pointer-events-none" />
                 <input
+                  ref={resultSearchRef}
                   type="text"
                   value={resultSearch}
                   onChange={(e) => setResultSearch(e.target.value)}
-                  placeholder="Filter rows..."
-                  className="h-6 pl-6 pr-6 w-36 rounded bg-[var(--surface-canvas)] border border-[var(--border-strong)] text-[0.75rem] focus:outline-none focus:border-indigo-500"
+                  onKeyDown={(e) => {
+                    if (e.key === "Escape") {
+                      e.preventDefault();
+                      if (resultSearch) setResultSearch("");
+                      else e.currentTarget.blur();
+                    }
+                  }}
+                  placeholder="Filter rows... (Ctrl+F)"
+                  className="h-6 pl-6 pr-6 w-40 rounded bg-[var(--surface-canvas)] border border-[var(--border-strong)] text-[0.75rem] focus:outline-none focus:border-indigo-500"
                 />
                 {resultSearch && (
                   <button

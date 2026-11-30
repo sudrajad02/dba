@@ -96,6 +96,7 @@ export const ObjectsBrowser: React.FC = () => {
     tableName: string;
   } | null>(null);
   const listContainerRef = useRef<HTMLDivElement | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
 
   const conn = connections.find((c) => c.id === browserContext.connectionId);
   const objKey =
@@ -692,6 +693,12 @@ export const ObjectsBrowser: React.FC = () => {
     if (activeTabId !== "objects") return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (queryModal || promptModal) return;
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === "f") {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+        searchInputRef.current?.select();
+        return;
+      }
       const target = e.target as HTMLElement | null;
       if (
         target &&
@@ -1188,9 +1195,17 @@ export const ObjectsBrowser: React.FC = () => {
           <div className="relative">
             <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-2 top-1/2 -translate-y-1/2" />
             <input
+              ref={searchInputRef}
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search objects..."
+              onKeyDown={(e) => {
+                if (e.key === "Escape") {
+                  e.preventDefault();
+                  if (search) setSearch("");
+                  else e.currentTarget.blur();
+                }
+              }}
+              placeholder="Search objects... (Ctrl+F)"
               className="h-7 pl-7 pr-2.5 w-44 rounded border border-[var(--border-strong)] bg-[var(--surface-canvas)] focus:outline-none focus:ring-1 focus:ring-sky-500"
             />
           </div>

@@ -102,7 +102,7 @@ function mapMetaToColumns(meta: TableMetadata): TableDesignColumn[] {
 }
 
 export const TableDesigner: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
-  const { connections, loadObjects, openSafetyModal, addLog, updateTab } =
+  const { connections, activeTabId, loadObjects, openSafetyModal, addLog, updateTab } =
     useWorkbenchStore();
   const conn = connections.find((c) => c.id === tab.connectionId);
   const engine = conn?.engine ?? "postgres";
@@ -349,6 +349,48 @@ export const TableDesigner: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
       executeApply(false);
     }
   };
+
+  // Keyboard shortcuts: Ctrl+S (Apply DDL) & F5/Ctrl+R (Reload existing table metadata)
+  const applyRef = React.useRef(handleApply);
+  applyRef.current = handleApply;
+  useEffect(() => {
+    if (activeTabId !== tab.id) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === "s") {
+        e.preventDefault();
+        applyRef.current();
+        return;
+      }
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (
+        !isNewTable &&
+        tab.table &&
+        (e.key === "F5" || ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "r"))
+      ) {
+        e.preventDefault();
+        loadExistingMetadata(tab.table);
+      }
+    };
+    const onMenuAction = (e: Event) => {
+      const action = (e as CustomEvent<{ action?: string }>).detail?.action;
+      if (action === "save") applyRef.current();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("dba:menu-action", onMenuAction);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("dba:menu-action", onMenuAction);
+    };
+  }, [activeTabId, tab.id, tab.table, isNewTable, loadExistingMetadata]);
 
   const selectedCol =
     selectedColIdx !== null && selectedColIdx >= 0 && selectedColIdx < columns.length

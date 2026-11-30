@@ -583,10 +583,23 @@ export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
     }
   }, [totalStagedCount, tab.dirty, tab.id, updateTab]);
 
-  // Manual refresh (F5 / Ctrl+R) & File -> Save menu action when this tab is active
+  // Manual refresh (F5 / Ctrl+R), Ctrl+F Filter focus & File -> Save menu action when this tab is active
+  const filterInputRef = useRef<HTMLInputElement | null>(null);
   useEffect(() => {
     if (activeTabId !== tab.id) return;
     const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === "f") {
+        e.preventDefault();
+        setShowFilters(true);
+        if (draftFilters.length === 0 && columns.length > 0) {
+          setDraftFilters([{ column: columns[0].name, operator: "=", value: "" }]);
+        }
+        window.requestAnimationFrame(() => {
+          filterInputRef.current?.focus();
+          filterInputRef.current?.select();
+        });
+        return;
+      }
       const target = e.target as HTMLElement | null;
       if (
         target &&
@@ -614,7 +627,7 @@ export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("dba:menu-action", onMenuAction);
     };
-  }, [activeTabId, tab.id, fetchData, totalStagedCount, handleApplyChanges]);
+  }, [activeTabId, tab.id, fetchData, totalStagedCount, handleApplyChanges, draftFilters.length, columns]);
 
   const handlePreviewSql = async () => {
     if (!tab.connectionId || !tab.table) return;
@@ -1699,6 +1712,7 @@ export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
               </select>
               {f.operator !== "IS NULL" && f.operator !== "IS NOT NULL" && (
                 <input
+                  ref={idx === 0 ? filterInputRef : undefined}
                   value={f.value ?? ""}
                   onChange={(e) =>
                     setDraftFilters((prev) =>
@@ -1709,6 +1723,12 @@ export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
                     if (e.key === "Enter") {
                       e.preventDefault();
                       applyDraftFilters();
+                    } else if (e.key === "Escape") {
+                      e.preventDefault();
+                      e.currentTarget.blur();
+                      if (appliedFilters.length === 0) {
+                        setShowFilters(false);
+                      }
                     }
                   }}
                   placeholder={f.operator === "IN" ? "1, 2, 3" : "Value... (Enter to apply)"}

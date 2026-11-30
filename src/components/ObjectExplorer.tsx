@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Braces,
   ChevronDown,
@@ -135,6 +135,16 @@ export const ObjectExplorer: React.FC = () => {
   } = useWorkbenchStore();
 
   const [filter, setFilter] = useState("");
+  const sidebarSearchRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    const onFocusSidebarSearch = () => {
+      sidebarSearchRef.current?.focus();
+      sidebarSearchRef.current?.select();
+    };
+    window.addEventListener("dba:focus-sidebar-search", onFocusSidebarSearch);
+    return () => window.removeEventListener("dba:focus-sidebar-search", onFocusSidebarSearch);
+  }, []);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [selectedNodeKey, setSelectedNodeKey] = useState<string | null>(null);
   const [loadingKeys, setLoadingKeys] = useState<Set<string>>(new Set());
@@ -1300,9 +1310,17 @@ export const ObjectExplorer: React.FC = () => {
         <div className="relative flex-1">
           <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-2 top-1/2 -translate-y-1/2" />
           <input
+            ref={sidebarSearchRef}
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
-            placeholder="Filter objects..."
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                e.preventDefault();
+                if (filter) setFilter("");
+                else e.currentTarget.blur();
+              }
+            }}
+            placeholder="Filter objects... (Ctrl+Shift+E)"
             className="w-full h-7 pl-7 pr-2 text-xs rounded-md bg-[var(--surface-canvas)] border border-[var(--border-strong)] text-zinc-800 dark:text-zinc-200 placeholder:text-zinc-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"
           />
         </div>

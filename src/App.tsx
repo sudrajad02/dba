@@ -44,6 +44,7 @@ import { ObjectsBrowser } from "./components/ObjectsBrowser";
 import { QueryEditor } from "./components/QueryEditor";
 import { RightInspector } from "./components/RightInspector";
 import { SafetyConfirmModal } from "./components/SafetyConfirmModal";
+import { ShortcutsModal } from "./components/ShortcutsModal";
 import { SyncWizard } from "./components/SyncWizard";
 import { TableDesigner } from "./components/TableDesigner";
 import { ToastContainer } from "./components/ToastContainer";
@@ -135,6 +136,9 @@ export function App() {
     leftSidebarOpen,
     rightInspectorOpen,
     bottomDrawerOpen,
+    toggleLeftSidebar,
+    toggleRightInspector,
+    toggleBottomDrawer,
     leftSidebarWidth,
     rightInspectorWidth,
     bottomDrawerHeight,
@@ -167,6 +171,7 @@ export function App() {
   const tabListMenuRef = useRef<HTMLDivElement | null>(null);
   const suppressClickRef = useRef(false);
   const [tabListOpen, setTabListOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [tabScrollState, setTabScrollState] = useState({
     overflowing: false,
     canLeft: false,
@@ -411,13 +416,79 @@ export function App() {
   }, [theme]);
 
   useEffect(() => {
+    const onOpenShortcuts = () => setShortcutsOpen((o) => !o);
+    window.addEventListener("dba:open-shortcuts", onOpenShortcuts);
+    return () => window.removeEventListener("dba:open-shortcuts", onOpenShortcuts);
+  }, []);
+
+  useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (!(e.ctrlKey || e.metaKey)) return;
       const key = e.key.toLowerCase();
+
+      // Ctrl+/ -> Keyboard Shortcuts Cheat Sheet
+      if (e.key === "/" || e.code === "Slash") {
+        e.preventDefault();
+        setShortcutsOpen((o) => !o);
+        return;
+      }
+
+      // Ctrl+Shift+E -> Focus Sidebar Explorer Search (auto-open sidebar if collapsed)
+      if (e.shiftKey && key === "e") {
+        e.preventDefault();
+        if (!leftSidebarOpen) {
+          toggleLeftSidebar();
+        }
+        window.requestAnimationFrame(() => {
+          window.dispatchEvent(new CustomEvent("dba:focus-sidebar-search"));
+        });
+        return;
+      }
+
+      // Ctrl+Tab / Ctrl+Shift+Tab -> Next / Previous Tab
+      if (e.key === "Tab" && tabs.length > 1) {
+        e.preventDefault();
+        const curIdx = tabs.findIndex((t) => t.id === activeTabId);
+        const base = curIdx >= 0 ? curIdx : 0;
+        const nextIdx = e.shiftKey
+          ? (base - 1 + tabs.length) % tabs.length
+          : (base + 1) % tabs.length;
+        setActiveTab(tabs[nextIdx].id);
+        return;
+      }
+
+      // Ctrl+1..9 -> Jump to Tab N (9 = last tab if > 9)
+      if (!e.shiftKey && !e.altKey && e.key >= "1" && e.key <= "9") {
+        e.preventDefault();
+        const num = Number(e.key);
+        const targetIdx = num === 9 && tabs.length > 9 ? tabs.length - 1 : num - 1;
+        if (tabs[targetIdx]) {
+          setActiveTab(tabs[targetIdx].id);
+        }
+        return;
+      }
+
+      // Panel toggles: Ctrl+B (Sidebar), Ctrl+I (Inspector), Ctrl+J / Ctrl+` (Console Drawer)
+      if (!e.shiftKey && !e.altKey && key === "b") {
+        e.preventDefault();
+        toggleLeftSidebar();
+        return;
+      }
+      if (!e.shiftKey && !e.altKey && key === "i") {
+        e.preventDefault();
+        toggleRightInspector();
+        return;
+      }
+      if (!e.shiftKey && !e.altKey && (key === "j" || e.key === "`" || e.code === "Backquote")) {
+        e.preventDefault();
+        toggleBottomDrawer();
+        return;
+      }
+
       if (key === "k") {
         e.preventDefault();
         setCommandPaletteOpen(true);
-      } else if (key === "t") {
+      } else if (!e.shiftKey && key === "t") {
         e.preventDefault();
         openTab({
           kind: "query",
@@ -425,14 +496,30 @@ export function App() {
           connectionId: activeConnectionId ?? undefined,
           sql: "",
         });
-      } else if (key === "w" && activeTabId && activeTabId !== "objects") {
+      } else if (e.shiftKey && key === "w") {
+        e.preventDefault();
+        requestCloseAllTabs();
+      } else if (!e.shiftKey && key === "w" && activeTabId && activeTabId !== "objects") {
         e.preventDefault();
         requestCloseTab(activeTabId);
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [setCommandPaletteOpen, openTab, activeConnectionId, activeTabId, requestCloseTab]);
+  }, [
+    setCommandPaletteOpen,
+    openTab,
+    activeConnectionId,
+    activeTabId,
+    tabs,
+    setActiveTab,
+    requestCloseTab,
+    requestCloseAllTabs,
+    leftSidebarOpen,
+    toggleLeftSidebar,
+    toggleRightInspector,
+    toggleBottomDrawer,
+  ]);
 
   const activeTab = tabs.find((t) => t.id === activeTabId) ?? tabs[0];
   const secondaryTab = tabs.find((t) => t.id === secondaryTabId);
@@ -899,6 +986,7 @@ export function App() {
       <CommandPalette />
       <SafetyConfirmModal />
       <ExecuteRoutineModal />
+      <ShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
       <ToastContainer />
     </div>
   );

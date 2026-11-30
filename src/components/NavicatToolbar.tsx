@@ -835,9 +835,10 @@ export const NavicatToolbar: React.FC = () => {
                   requestCloseAllTabs();
                   setOpenMenu(null);
                 }}
-                className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-between cursor-pointer"
               >
-                Close All Tabs
+                <span>Close All Tabs</span>
+                <span className="text-[0.68rem] text-zinc-500 font-mono">Ctrl+Shift+W</span>
               </button>
               <div className="my-1 border-t border-[var(--border-subtle)]" />
               <button
@@ -922,10 +923,13 @@ export const NavicatToolbar: React.FC = () => {
                   toggleLeftSidebar();
                   setOpenMenu(null);
                 }}
-                className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] flex items-center justify-between cursor-pointer"
+                className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] flex items-center justify-between gap-2 cursor-pointer"
               >
-                <span>Navigation Pane</span>
-                {leftSidebarOpen && <Check className="w-3.5 h-3.5 text-indigo-400" />}
+                <span className="flex items-center gap-1.5">
+                  {leftSidebarOpen && <Check className="w-3.5 h-3.5 text-indigo-400" />}
+                  <span>Navigation Pane</span>
+                </span>
+                <span className="text-[0.68rem] text-zinc-500 font-mono">Ctrl+B</span>
               </button>
               <button
                 type="button"
@@ -933,10 +937,13 @@ export const NavicatToolbar: React.FC = () => {
                   toggleRightInspector();
                   setOpenMenu(null);
                 }}
-                className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] flex items-center justify-between cursor-pointer"
+                className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] flex items-center justify-between gap-2 cursor-pointer"
               >
-                <span>Information Pane</span>
-                {rightInspectorOpen && <Check className="w-3.5 h-3.5 text-indigo-400" />}
+                <span className="flex items-center gap-1.5">
+                  {rightInspectorOpen && <Check className="w-3.5 h-3.5 text-indigo-400" />}
+                  <span>Information Pane</span>
+                </span>
+                <span className="text-[0.68rem] text-zinc-500 font-mono">Ctrl+I</span>
               </button>
               <button
                 type="button"
@@ -944,10 +951,13 @@ export const NavicatToolbar: React.FC = () => {
                   toggleBottomDrawer();
                   setOpenMenu(null);
                 }}
-                className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] flex items-center justify-between cursor-pointer"
+                className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] flex items-center justify-between gap-2 cursor-pointer"
               >
-                <span>Console & History Drawer</span>
-                {bottomDrawerOpen && <Check className="w-3.5 h-3.5 text-indigo-400" />}
+                <span className="flex items-center gap-1.5">
+                  {bottomDrawerOpen && <Check className="w-3.5 h-3.5 text-indigo-400" />}
+                  <span>Console & History Drawer</span>
+                </span>
+                <span className="text-[0.68rem] text-zinc-500 font-mono">Ctrl+J</span>
               </button>
               <div className="my-1 border-t border-[var(--border-subtle)]" />
               <button
@@ -1017,6 +1027,18 @@ export const NavicatToolbar: React.FC = () => {
               >
                 <span>Reset Zoom (14px)</span>
                 <span className="text-[0.68rem] text-zinc-500 font-mono">{uiFontSize}px</span>
+              </button>
+              <div className="my-1 border-t border-[var(--border-subtle)]" />
+              <button
+                type="button"
+                onClick={() => {
+                  window.dispatchEvent(new CustomEvent("dba:open-shortcuts"));
+                  setOpenMenu(null);
+                }}
+                className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] flex items-center justify-between cursor-pointer"
+              >
+                <span>Keyboard Shortcuts</span>
+                <span className="text-[0.68rem] text-zinc-500 font-mono">Ctrl+/</span>
               </button>
             </>
           )}
