@@ -6,15 +6,37 @@ use crate::error::{DbaError, Result};
 use crate::models::*;
 use async_trait::async_trait;
 use chrono::{DateTime, FixedOffset, NaiveDate, NaiveDateTime, NaiveTime};
+use futures::TryStreamExt;
 use regex::Regex;
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::Instant;
-use tiberius::{AuthMethod, Client, ColumnData, Config, EncryptionLevel, Row};
+use tiberius::{AuthMethod, Client, ColumnData, Config, EncryptionLevel, QueryItem, Row};
 use tokio::net::TcpStream;
 use tokio::sync::Mutex;
 use tokio_util::compat::{Compat, TokioAsyncWriteCompatExt};
 
 type MssqlClient = Client<Compat<TcpStream>>;
+
+/// RAII guard that removes a query's SPID from `active_spids` on drop (even on error/cancel).
+struct SpidGuard {
+    spids: Arc<Mutex<HashMap<String, i16>>>,
+    query_id: String,
+}
+
+impl Drop for SpidGuard {
+    fn drop(&mut self) {
+        if let Ok(mut guard) = self.spids.try_lock() {
+            guard.remove(&self.query_id);
+        } else {
+            let spids = self.spids.clone();
+            let qid = self.query_id.clone();
+            tokio::spawn(async move {
+                spids.lock().await.remove(&qid);
+            });
+        }
+    }
+}
 
 pub struct MssqlDriver {
     host: String,
@@ -23,7 +45,7 @@ pub struct MssqlDriver {
     password: Option<String>,
     default_db: Option<String>,
     ssl: SslConfig,
-    active_spids: Mutex<HashMap<String, i16>>,
+    active_spids: Arc<Mutex<HashMap<String, i16>>>,
 }
 
 impl MssqlDriver {
@@ -42,7 +64,7 @@ impl MssqlDriver {
             password,
             default_db: database.filter(|s| !s.trim().is_empty()),
             ssl,
-            active_spids: Mutex::new(HashMap::new()),
+            active_spids: Arc::new(Mutex::new(HashMap::new())),
         };
         // Verify connectivity immediately
         let mut client = driver.open_client(driver.default_db.as_deref()).await?;
@@ -760,11 +782,13 @@ impl SqlDriver for MssqlDriver {
                     is_primary_key: c.is_primary_key,
                     is_auto_increment: c.is_auto_increment,
                     comment: c.comment.clone(),
+                    ..Default::default()
                 })
                 .collect(),
             indexes: indexes.clone(),
             foreign_keys: foreign_keys.clone(),
             checks: checks.clone(),
+            original_meta: None,
         };
         let ddl = Some(generate_table_design_ddl(DbEngine::Mssql, &draft));
 
@@ -860,7 +884,7 @@ impl SqlDriver for MssqlDriver {
         let total_start = Instant::now();
         let mut client = self.open_client(database).await?;
 
-        // Track SPID for cancellation
+        // Track SPID for cancellation with RAII cleanup guard
         if let Ok(stream) = client.simple_query("SELECT CAST(@@SPID AS SMALLINT)").await {
             if let Ok(rows) = stream.into_first_result().await {
                 if let Some(spid) = rows.first().and_then(|r| r.get::<i16, _>(0)) {
@@ -871,6 +895,10 @@ impl SqlDriver for MssqlDriver {
                 }
             }
         }
+        let _spid_guard = SpidGuard {
+            spids: self.active_spids.clone(),
+            query_id: query_id.to_string(),
+        };
 
         let statements = split_mssql_batches(sql);
         let mut result_sets = Vec::new();
@@ -886,15 +914,64 @@ impl SqlDriver for MssqlDriver {
                 || upper.starts_with("DBCC");
 
             if returns_rows {
-                let sets = client
+                let mut stream = client
                     .simple_query(&stmt)
-                    .await
-                    .map_err(map_mssql_error)?
-                    .into_results()
                     .await
                     .map_err(map_mssql_error)?;
 
-                if sets.is_empty() {
+                let mut current_cols: Option<Vec<ResultColumn>> = None;
+                let mut current_rows: Vec<Vec<serde_json::Value>> = Vec::new();
+                let mut pushed_any = false;
+
+                while let Some(item) = stream.try_next().await.map_err(map_mssql_error)? {
+                    match item {
+                        QueryItem::Metadata(meta) => {
+                            if let Some(prev_cols) = current_cols.take() {
+                                result_sets.push(QueryResultSet {
+                                    columns: prev_cols,
+                                    rows: std::mem::take(&mut current_rows),
+                                    rows_affected: None,
+                                    total_count: None,
+                                    execution_ms: st_start.elapsed().as_millis() as u64,
+                                    statement: stmt.clone(),
+                                });
+                                pushed_any = true;
+                            }
+                            let cols = meta
+                                .columns()
+                                .iter()
+                                .map(|c| ResultColumn {
+                                    name: c.name().to_string(),
+                                    data_type: format!("{:?}", c.column_type()),
+                                    is_primary_key: false,
+                                    fk_target: None,
+                                })
+                                .collect();
+                            current_cols = Some(cols);
+                        }
+                        QueryItem::Row(row) => {
+                            let mut vals = Vec::with_capacity(row.len());
+                            for (idx, (_, cell)) in row.cells().enumerate() {
+                                vals.push(mssql_cell_to_json(&row, idx, cell));
+                            }
+                            current_rows.push(vals);
+                        }
+                    }
+                }
+
+                if let Some(cols) = current_cols.take() {
+                    result_sets.push(QueryResultSet {
+                        columns: cols,
+                        rows: current_rows,
+                        rows_affected: None,
+                        total_count: None,
+                        execution_ms: st_start.elapsed().as_millis() as u64,
+                        statement: stmt.clone(),
+                    });
+                    pushed_any = true;
+                }
+
+                if !pushed_any {
                     result_sets.push(QueryResultSet {
                         columns: Vec::new(),
                         rows: Vec::new(),
@@ -903,14 +980,6 @@ impl SqlDriver for MssqlDriver {
                         execution_ms: st_start.elapsed().as_millis() as u64,
                         statement: stmt,
                     });
-                } else {
-                    for s in sets {
-                        result_sets.push(mssql_rows_to_result_set(
-                            &s,
-                            stmt.clone(),
-                            st_start.elapsed().as_millis() as u64,
-                        ));
-                    }
                 }
             } else {
                 let exec_res = client
@@ -927,8 +996,6 @@ impl SqlDriver for MssqlDriver {
                 });
             }
         }
-
-        self.active_spids.lock().await.remove(query_id);
 
         Ok(QueryExecutionResponse {
             query_id: query_id.to_string(),

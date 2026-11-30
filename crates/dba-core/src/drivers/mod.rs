@@ -172,19 +172,67 @@ pub fn qualified_table(engine: DbEngine, schema: Option<&str>, table: &str) -> S
     }
 }
 
-pub fn sql_literal(val: &serde_json::Value) -> String {
+pub fn sql_literal_for_engine(engine: DbEngine, val: &serde_json::Value) -> String {
     match val {
         serde_json::Value::Null => "NULL".to_string(),
-        serde_json::Value::Bool(b) => {
-            if *b {
-                "TRUE".to_string()
+        serde_json::Value::Bool(b) => match engine {
+            DbEngine::Mssql => {
+                if *b {
+                    "1".to_string()
+                } else {
+                    "0".to_string()
+                }
+            }
+            _ => {
+                if *b {
+                    "TRUE".to_string()
+                } else {
+                    "FALSE".to_string()
+                }
+            }
+        },
+        serde_json::Value::Number(n) => n.to_string(),
+        serde_json::Value::String(s) => {
+            if engine == DbEngine::Mysql {
+                format!("'{}'", s.replace('\\', "\\\\").replace('\'', "''"))
             } else {
-                "FALSE".to_string()
+                format!("'{}'", s.replace('\'', "''"))
             }
         }
-        serde_json::Value::Number(n) => n.to_string(),
-        serde_json::Value::String(s) => format!("'{}'", s.replace('\'', "''")),
-        other => format!("'{}'", other.to_string().replace('\'', "''")),
+        other => {
+            let s = other.to_string();
+            if engine == DbEngine::Mysql {
+                format!("'{}'", s.replace('\\', "\\\\").replace('\'', "''"))
+            } else {
+                format!("'{}'", s.replace('\'', "''"))
+            }
+        }
+    }
+}
+
+pub fn sql_literal(val: &serde_json::Value) -> String {
+    sql_literal_for_engine(DbEngine::Postgres, val)
+}
+
+/// Checks if a filter string should be emitted as an unquoted SQL number literal.
+/// Rejects NaN, Inf, and leading-zero codes (like "00123" zip codes or phone numbers).
+fn is_safe_sql_number(s: &str) -> bool {
+    let trimmed = s.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let unsigned = trimmed.strip_prefix('-').or_else(|| trimmed.strip_prefix('+')).unwrap_or(trimmed);
+    if unsigned.len() > 1 && unsigned.starts_with('0') && !unsigned.starts_with("0.") {
+        return false;
+    }
+    matches!(trimmed.parse::<f64>(), Ok(n) if n.is_finite())
+}
+
+fn escape_filter_string(engine: DbEngine, s: &str) -> String {
+    if engine == DbEngine::Mysql {
+        s.replace('\\', "\\\\").replace('\'', "''")
+    } else {
+        s.replace('\'', "''")
     }
 }
 
@@ -213,7 +261,7 @@ pub fn build_staged_change_sql(
                     .join(", ");
                 let val_list = cols
                     .iter()
-                    .map(|c| sql_literal(&values[*c]))
+                    .map(|c| sql_literal_for_engine(engine, &values[*c]))
                     .collect::<Vec<_>>()
                     .join(", ");
                 stmts.push(format!("INSERT INTO {} ({}) VALUES ({});", fq, col_list, val_list));
@@ -229,7 +277,13 @@ pub fn build_staged_change_sql(
                 set_cols.sort();
                 let set_clause = set_cols
                     .iter()
-                    .map(|c| format!("{} = {}", quote_ident(engine, c), sql_literal(&changes[*c])))
+                    .map(|c| {
+                        format!(
+                            "{} = {}",
+                            quote_ident(engine, c),
+                            sql_literal_for_engine(engine, &changes[*c])
+                        )
+                    })
                     .collect::<Vec<_>>()
                     .join(", ");
 
@@ -242,7 +296,11 @@ pub fn build_staged_change_sql(
                         if v.is_null() {
                             format!("{} IS NULL", quote_ident(engine, c))
                         } else {
-                            format!("{} = {}", quote_ident(engine, c), sql_literal(v))
+                            format!(
+                                "{} = {}",
+                                quote_ident(engine, c),
+                                sql_literal_for_engine(engine, v)
+                            )
                         }
                     })
                     .collect::<Vec<_>>()
@@ -263,7 +321,11 @@ pub fn build_staged_change_sql(
                         if v.is_null() {
                             format!("{} IS NULL", quote_ident(engine, c))
                         } else {
-                            format!("{} = {}", quote_ident(engine, c), sql_literal(v))
+                            format!(
+                                "{} = {}",
+                                quote_ident(engine, c),
+                                sql_literal_for_engine(engine, v)
+                            )
                         }
                     })
                     .collect::<Vec<_>>()
@@ -690,10 +752,10 @@ pub fn build_where_clause(engine: DbEngine, filters: &[FilterCondition]) -> Stri
                         .split(',')
                         .map(|s| {
                             let s = s.trim();
-                            if s.parse::<f64>().is_ok() {
+                            if is_safe_sql_number(s) {
                                 s.to_string()
                             } else {
-                                format!("'{}'", s.replace('\'', "''"))
+                                format!("'{}'", escape_filter_string(engine, s))
                             }
                         })
                         .collect();
@@ -708,8 +770,8 @@ pub fn build_where_clause(engine: DbEngine, filters: &[FilterCondition]) -> Stri
                     Some(format!(
                         "{} BETWEEN '{}' AND '{}'",
                         col,
-                        v1.replace('\'', "''"),
-                        v2.replace('\'', "''")
+                        escape_filter_string(engine, v1),
+                        escape_filter_string(engine, v2)
                     ))
                 }
                 "LIKE" | "ILIKE" => {
@@ -719,14 +781,24 @@ pub fn build_where_clause(engine: DbEngine, filters: &[FilterCondition]) -> Stri
                     } else {
                         op.as_str()
                     };
-                    Some(format!("{} {} '{}'", col, effective_op, val.replace('\'', "''")))
+                    Some(format!(
+                        "{} {} '{}'",
+                        col,
+                        effective_op,
+                        escape_filter_string(engine, val)
+                    ))
                 }
                 "=" | "!=" | "<>" | ">" | "<" | ">=" | "<=" => {
                     let val = f.value.as_deref().unwrap_or("");
-                    if val.parse::<f64>().is_ok() {
-                        Some(format!("{} {} {}", col, op, val))
+                    if is_safe_sql_number(val) {
+                        Some(format!("{} {} {}", col, op, val.trim()))
                     } else {
-                        Some(format!("{} {} '{}'", col, op, val.replace('\'', "''")))
+                        Some(format!(
+                            "{} {} '{}'",
+                            col,
+                            op,
+                            escape_filter_string(engine, val)
+                        ))
                     }
                 }
                 _ => None,
@@ -760,101 +832,319 @@ pub fn build_order_clause(engine: DbEngine, sorts: &[SortSpec]) -> String {
     format!(" ORDER BY {}", parts.join(", "))
 }
 
-/// Generates CREATE TABLE or ALTER TABLE DDL preview for GUI Table Designer.
+/// Strips redundant leading `CHECK` keyword and outer balanced parens from a check constraint expression
+/// (e.g. PostgreSQL `pg_get_constraintdef` returns `CHECK ((price >= 0))` -> `(price >= 0)`).
+pub fn normalize_check_expression(expr: &str) -> String {
+    let mut s = expr.trim().to_string();
+    loop {
+        let upper = s.to_ascii_uppercase();
+        if upper.starts_with("CHECK") {
+            let rest = &s[5..];
+            if rest.is_empty()
+                || rest.starts_with(char::is_whitespace)
+                || rest.starts_with('(')
+            {
+                s = rest.trim().to_string();
+                continue;
+            }
+        }
+        // Strip a single outer matching pair of parens if the entire expression is wrapped
+        if s.starts_with('(') && s.ends_with(')') && s.len() >= 2 {
+            let bytes = s.as_bytes();
+            let mut depth = 0i32;
+            let mut wraps_all = true;
+            for (i, &b) in bytes.iter().enumerate() {
+                if b == b'(' {
+                    depth += 1;
+                } else if b == b')' {
+                    depth -= 1;
+                    if depth == 0 && i < bytes.len() - 1 {
+                        wraps_all = false;
+                        break;
+                    }
+                }
+            }
+            if wraps_all && depth == 0 {
+                s = s[1..s.len() - 1].trim().to_string();
+                continue;
+            }
+        }
+        break;
+    }
+    s
+}
+
+fn format_column_type_spec(engine: DbEngine, col: &TableDesignColumn) -> String {
+    let mut spec = col.data_type.trim().to_string();
+    if let Some(len) = col.length.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        if !spec.contains('(') {
+            spec.push_str(&format!("({})", len));
+        }
+    }
+    if engine == DbEngine::Mysql {
+        if col.unsigned && !spec.to_ascii_uppercase().contains("UNSIGNED") {
+            spec.push_str(" UNSIGNED");
+        }
+        if let Some(cs) = col.charset.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            spec.push_str(&format!(" CHARACTER SET {}", cs));
+        }
+        if let Some(coll) = col.collation.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            spec.push_str(&format!(" COLLATE {}", coll));
+        }
+    }
+    spec
+}
+
+fn format_column_definition(engine: DbEngine, col: &TableDesignColumn) -> String {
+    let mut def = format!(
+        "{} {}",
+        quote_ident(engine, &col.name),
+        format_column_type_spec(engine, col)
+    );
+    if col.is_auto_increment {
+        match engine {
+            DbEngine::Mysql => def.push_str(" AUTO_INCREMENT"),
+            DbEngine::Postgres => {
+                if !col.data_type.to_lowercase().contains("serial") {
+                    def.push_str(" GENERATED BY DEFAULT AS IDENTITY");
+                }
+            }
+            DbEngine::Mssql => {
+                if !col.data_type.to_lowercase().contains("identity") {
+                    def.push_str(" IDENTITY(1,1)");
+                }
+            }
+            _ => {}
+        }
+    }
+    if !col.nullable {
+        def.push_str(" NOT NULL");
+    }
+    if let Some(d) = col.default_value.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        def.push_str(&format!(" DEFAULT {}", d));
+    }
+    if engine == DbEngine::Mysql {
+        if let Some(c) = col.comment.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            def.push_str(&format!(" COMMENT '{}'", c.replace('\'', "''")));
+        }
+    }
+    def
+}
+
+fn norm_opt(s: Option<&str>) -> String {
+    s.map(str::trim).unwrap_or("").to_string()
+}
+
+fn orig_col_type_key(col: &ColumnMeta) -> String {
+    let base = col
+        .udt_name
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or(&col.data_type)
+        .trim()
+        .to_ascii_lowercase();
+    let len = col.max_length.map(|l| l.to_string()).unwrap_or_default();
+    if !len.is_empty() && !base.contains('(') {
+        format!("{}({})", base, len)
+    } else {
+        base
+    }
+}
+
+fn draft_col_type_key(col: &TableDesignColumn) -> String {
+    let base = col.data_type.trim().to_ascii_lowercase();
+    let len = col.length.as_deref().map(str::trim).unwrap_or("");
+    if !len.is_empty() && !base.contains('(') {
+        format!("{}({})", base, len)
+    } else {
+        base
+    }
+}
+
+fn fk_signature(fk: &ForeignKeyMeta) -> String {
+    format!(
+        "{}|{}|{}|{}|{}|{}",
+        fk.name.trim().to_ascii_lowercase(),
+        fk.columns
+            .iter()
+            .map(|c| c.trim().to_ascii_lowercase())
+            .collect::<Vec<_>>()
+            .join(","),
+        fk.ref_table.trim().to_ascii_lowercase(),
+        fk.ref_columns
+            .iter()
+            .map(|c| c.trim().to_ascii_lowercase())
+            .collect::<Vec<_>>()
+            .join(","),
+        fk.on_update.trim().to_ascii_uppercase(),
+        fk.on_delete.trim().to_ascii_uppercase()
+    )
+}
+
+fn idx_signature(idx: &IndexMeta) -> String {
+    format!(
+        "{}|{}|{}|{}",
+        idx.name.trim().to_ascii_lowercase(),
+        idx.is_unique,
+        idx.method.trim().to_ascii_lowercase(),
+        idx.columns
+            .iter()
+            .map(|c| c.trim().to_ascii_lowercase())
+            .collect::<Vec<_>>()
+            .join(",")
+    )
+}
+
+fn chk_signature(chk: &CheckConstraintMeta) -> String {
+    format!(
+        "{}|{}",
+        chk.name.trim().to_ascii_lowercase(),
+        normalize_check_expression(&chk.expression)
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .to_ascii_lowercase()
+    )
+}
+
+fn format_create_index(engine: DbEngine, fq: &str, idx: &IndexMeta) -> Option<String> {
+    if idx.is_primary || idx.columns.is_empty() || idx.name.trim().is_empty() {
+        return None;
+    }
+    let unique = if idx.is_unique { "UNIQUE " } else { "" };
+    let cols = idx
+        .columns
+        .iter()
+        .map(|c| quote_ident(engine, c))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let using = if !idx.method.trim().is_empty() && engine == DbEngine::Postgres {
+        format!(" USING {}", idx.method)
+    } else {
+        String::new()
+    };
+    Some(format!(
+        "CREATE {}INDEX {} ON {}{} ({});",
+        unique,
+        quote_ident(engine, &idx.name),
+        fq,
+        using,
+        cols
+    ))
+}
+
+fn format_fk_clause(engine: DbEngine, fk: &ForeignKeyMeta) -> Option<String> {
+    let valid_cols: Vec<&str> = fk
+        .columns
+        .iter()
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .collect();
+    let valid_ref_cols: Vec<&str> = fk
+        .ref_columns
+        .iter()
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .collect();
+    if valid_cols.is_empty() || fk.ref_table.trim().is_empty() || valid_ref_cols.is_empty() {
+        return None;
+    }
+    let cols = valid_cols
+        .iter()
+        .map(|c| quote_ident(engine, c))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let ref_fq = qualified_table(engine, fk.ref_schema.as_deref(), fk.ref_table.trim());
+    let ref_cols = valid_ref_cols
+        .iter()
+        .map(|c| quote_ident(engine, c))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let constraint_prefix = if fk.name.trim().is_empty() {
+        String::new()
+    } else {
+        format!("CONSTRAINT {} ", quote_ident(engine, fk.name.trim()))
+    };
+    let on_upd = if fk.on_update.trim().is_empty() {
+        "NO ACTION"
+    } else {
+        fk.on_update.trim()
+    };
+    let on_del = if fk.on_delete.trim().is_empty() {
+        "NO ACTION"
+    } else {
+        fk.on_delete.trim()
+    };
+    Some(format!(
+        "{}FOREIGN KEY ({}) REFERENCES {} ({}) ON UPDATE {} ON DELETE {}",
+        constraint_prefix, cols, ref_fq, ref_cols, on_upd, on_del
+    ))
+}
+
+/// Generates CREATE TABLE or full diff-based ALTER TABLE DDL preview for GUI Table Designer.
 pub fn generate_table_design_ddl(engine: DbEngine, draft: &TableDesignDraft) -> String {
     let fq = qualified_table(engine, draft.schema.as_deref(), &draft.table_name);
-    let mut lines = Vec::new();
-    let mut pk_cols = Vec::new();
 
-    for col in &draft.columns {
-        let mut def = format!("  {} {}", quote_ident(engine, &col.name), col.data_type);
-        if let Some(len) = col.length.as_deref().filter(|s| !s.trim().is_empty()) {
-            if !col.data_type.contains('(') {
-                def.push_str(&format!("({})", len.trim()));
+    if draft.is_new_table {
+        let mut lines = Vec::new();
+        let mut pk_cols = Vec::new();
+        let mut pg_comments = Vec::new();
+
+        for col in &draft.columns {
+            lines.push(format!("  {}", format_column_definition(engine, col)));
+            if col.is_primary_key {
+                pk_cols.push(quote_ident(engine, &col.name));
             }
-        }
-        if col.is_auto_increment {
-            match engine {
-                DbEngine::Mysql => def.push_str(" AUTO_INCREMENT"),
-                DbEngine::Postgres => {
-                    if !col.data_type.to_lowercase().contains("serial") {
-                        def.push_str(" GENERATED BY DEFAULT AS IDENTITY");
-                    }
+            if engine == DbEngine::Postgres {
+                if let Some(c) = col.comment.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                    pg_comments.push(format!(
+                        "COMMENT ON COLUMN {}.{} IS '{}';",
+                        fq,
+                        quote_ident(engine, &col.name),
+                        c.replace('\'', "''")
+                    ));
                 }
-                DbEngine::Mssql => {
-                    if !col.data_type.to_lowercase().contains("identity") {
-                        def.push_str(" IDENTITY(1,1)");
-                    }
-                }
-                _ => {}
             }
         }
-        if !col.nullable {
-            def.push_str(" NOT NULL");
+
+        if !pk_cols.is_empty() {
+            lines.push(format!("  PRIMARY KEY ({})", pk_cols.join(", ")));
         }
-        if let Some(d) = col.default_value.as_deref().filter(|s| !s.trim().is_empty()) {
-            def.push_str(&format!(" DEFAULT {}", d.trim()));
-        }
-        if engine == DbEngine::Mysql {
-            if let Some(c) = col.comment.as_deref().filter(|s| !s.trim().is_empty()) {
-                def.push_str(&format!(" COMMENT '{}'", c.replace('\'', "''")));
+
+        for fk in &draft.foreign_keys {
+            if let Some(clause) = format_fk_clause(engine, fk) {
+                lines.push(format!("  {}", clause));
             }
         }
-        if col.is_primary_key {
-            pk_cols.push(quote_ident(engine, &col.name));
+
+        for chk in &draft.checks {
+            let norm_expr = normalize_check_expression(&chk.expression);
+            if norm_expr.is_empty() {
+                continue;
+            }
+            let prefix = if chk.name.trim().is_empty() {
+                String::new()
+            } else {
+                format!("CONSTRAINT {} ", quote_ident(engine, chk.name.trim()))
+            };
+            lines.push(format!("  {}CHECK ({})", prefix, norm_expr));
         }
-        lines.push(def);
-    }
 
-    if !pk_cols.is_empty() {
-        lines.push(format!("  PRIMARY KEY ({})", pk_cols.join(", ")));
-    }
-
-    for fk in &draft.foreign_keys {
-        if fk.columns.is_empty() || fk.ref_table.is_empty() || fk.ref_columns.is_empty() {
-            continue;
+        let mut stmts = vec![format!("CREATE TABLE {} (\n{}\n);", fq, lines.join(",\n"))];
+        stmts.extend(pg_comments);
+        for idx in &draft.indexes {
+            if let Some(s) = format_create_index(engine, &fq, idx) {
+                stmts.push(s);
+            }
         }
-        let cols = fk
-            .columns
-            .iter()
-            .map(|c| quote_ident(engine, c))
-            .collect::<Vec<_>>()
-            .join(", ");
-        let ref_fq = qualified_table(engine, fk.ref_schema.as_deref(), &fk.ref_table);
-        let ref_cols = fk
-            .ref_columns
-            .iter()
-            .map(|c| quote_ident(engine, c))
-            .collect::<Vec<_>>()
-            .join(", ");
-        let constraint_prefix = if fk.name.trim().is_empty() {
-            String::new()
-        } else {
-            format!("CONSTRAINT {} ", quote_ident(engine, &fk.name))
-        };
-        lines.push(format!(
-            "  {}FOREIGN KEY ({}) REFERENCES {} ({}) ON UPDATE {} ON DELETE {}",
-            constraint_prefix, cols, ref_fq, ref_cols, fk.on_update, fk.on_delete
-        ));
+        return stmts.join("\n");
     }
 
-    for chk in &draft.checks {
-        if chk.expression.trim().is_empty() {
-            continue;
-        }
-        let prefix = if chk.name.trim().is_empty() {
-            String::new()
-        } else {
-            format!("CONSTRAINT {} ", quote_ident(engine, &chk.name))
-        };
-        lines.push(format!("  {}CHECK ({})", prefix, chk.expression.trim()));
-    }
+    // Existing table: full diff-based ALTER TABLE engine
+    let mut alters: Vec<String> = Vec::new();
 
-    let mut ddl = if draft.is_new_table {
-        format!("CREATE TABLE {} (\n{}\n);", fq, lines.join(",\n"))
-    } else {
-        // For existing table edits, generate ALTER statements for newly added columns & indexes
-        let mut alters = Vec::new();
+    let Some(orig) = draft.original_meta.as_ref() else {
+        // Fallback if original_meta was not supplied: handle newly added & renamed columns only
         for col in &draft.columns {
             if col.original_name.is_none() {
                 let add_kw = if engine == DbEngine::Mssql {
@@ -862,32 +1152,18 @@ pub fn generate_table_design_ddl(engine: DbEngine, draft: &TableDesignDraft) -> 
                 } else {
                     "ADD COLUMN"
                 };
-                let mut def = format!(
-                    "ALTER TABLE {} {} {} {}",
+                alters.push(format!(
+                    "ALTER TABLE {} {} {};",
                     fq,
                     add_kw,
-                    quote_ident(engine, &col.name),
-                    col.data_type
-                );
-                if let Some(len) = col.length.as_deref().filter(|s| !s.trim().is_empty()) {
-                    if !col.data_type.contains('(') {
-                        def.push_str(&format!("({})", len.trim()));
-                    }
-                }
-                if !col.nullable {
-                    def.push_str(" NOT NULL");
-                }
-                if let Some(d) = col.default_value.as_deref().filter(|s| !s.trim().is_empty()) {
-                    def.push_str(&format!(" DEFAULT {}", d.trim()));
-                }
-                def.push(';');
-                alters.push(def);
-            } else if let Some(ref orig) = col.original_name {
-                if orig != &col.name {
+                    format_column_definition(engine, col)
+                ));
+            } else if let Some(ref orig_name) = col.original_name {
+                if orig_name != &col.name {
                     if engine == DbEngine::Mssql {
                         let full_orig = match draft.schema.as_deref().filter(|s| !s.is_empty()) {
-                            Some(s) => format!("{}.{}.{}", s, draft.table_name, orig),
-                            None => format!("{}.{}", draft.table_name, orig),
+                            Some(s) => format!("{}.{}.{}", s, draft.table_name, orig_name),
+                            None => format!("{}.{}", draft.table_name, orig_name),
                         };
                         alters.push(format!(
                             "EXEC sp_rename '{}', '{}', 'COLUMN';",
@@ -898,54 +1174,478 @@ pub fn generate_table_design_ddl(engine: DbEngine, draft: &TableDesignDraft) -> 
                         alters.push(format!(
                             "ALTER TABLE {} RENAME COLUMN {} TO {};",
                             fq,
-                            quote_ident(engine, orig),
+                            quote_ident(engine, orig_name),
                             quote_ident(engine, &col.name)
                         ));
                     }
                 }
             }
         }
-        if alters.is_empty() {
-            format!("-- Table definition preview for {}\nCREATE TABLE {} (\n{}\n);", fq, fq, lines.join(",\n"))
+        return if alters.is_empty() {
+            "-- No changes detected".to_string()
         } else {
             alters.join("\n")
-        }
+        };
     };
 
-    for idx in &draft.indexes {
-        if idx.is_primary || idx.columns.is_empty() || idx.name.trim().is_empty() {
-            continue;
+    // 1. Table rename (if table name changed)
+    let orig_table_name = orig.name.trim();
+    let new_table_name = draft.table_name.trim();
+    if !orig_table_name.is_empty() && !new_table_name.is_empty() && orig_table_name != new_table_name
+    {
+        let orig_fq = qualified_table(engine, draft.schema.as_deref(), orig_table_name);
+        match engine {
+            DbEngine::Postgres => alters.push(format!(
+                "ALTER TABLE {} RENAME TO {};",
+                orig_fq,
+                quote_ident(engine, new_table_name)
+            )),
+            DbEngine::Mysql => alters.push(format!("RENAME TABLE {} TO {};", orig_fq, fq)),
+            DbEngine::Mssql => {
+                let src = match draft.schema.as_deref().filter(|s| !s.is_empty()) {
+                    Some(sc) => format!("{}.{}", sc, orig_table_name),
+                    None => orig_table_name.to_string(),
+                };
+                alters.push(format!(
+                    "EXEC sp_rename '{}', '{}';",
+                    src.replace('\'', "''"),
+                    new_table_name.replace('\'', "''")
+                ));
+            }
+            _ => {}
         }
-        let unique = if idx.is_unique { "UNIQUE " } else { "" };
-        let cols = idx
-            .columns
+    }
+
+    // 2. Drop removed or modified Foreign Keys first
+    let new_fk_sigs: std::collections::HashSet<String> =
+        draft.foreign_keys.iter().map(fk_signature).collect();
+    let orig_fk_sigs: std::collections::HashSet<String> =
+        orig.foreign_keys.iter().map(fk_signature).collect();
+    for fk in &orig.foreign_keys {
+        if !new_fk_sigs.contains(&fk_signature(fk)) && !fk.name.trim().is_empty() {
+            match engine {
+                DbEngine::Mysql => alters.push(format!(
+                    "ALTER TABLE {} DROP FOREIGN KEY {};",
+                    fq,
+                    quote_ident(engine, fk.name.trim())
+                )),
+                _ => alters.push(format!(
+                    "ALTER TABLE {} DROP CONSTRAINT {};",
+                    fq,
+                    quote_ident(engine, fk.name.trim())
+                )),
+            }
+        }
+    }
+
+    // 3. Drop removed or modified Check Constraints
+    let new_chk_sigs: std::collections::HashSet<String> =
+        draft.checks.iter().map(chk_signature).collect();
+    let orig_chk_sigs: std::collections::HashSet<String> =
+        orig.checks.iter().map(chk_signature).collect();
+    for chk in &orig.checks {
+        if !new_chk_sigs.contains(&chk_signature(chk)) && !chk.name.trim().is_empty() {
+            match engine {
+                DbEngine::Mysql => alters.push(format!(
+                    "ALTER TABLE {} DROP CHECK {};",
+                    fq,
+                    quote_ident(engine, chk.name.trim())
+                )),
+                _ => alters.push(format!(
+                    "ALTER TABLE {} DROP CONSTRAINT {};",
+                    fq,
+                    quote_ident(engine, chk.name.trim())
+                )),
+            }
+        }
+    }
+
+    // 4. Drop removed or modified non-primary Indexes
+    let new_idx_sigs: std::collections::HashSet<String> = draft
+        .indexes
+        .iter()
+        .filter(|i| !i.is_primary)
+        .map(idx_signature)
+        .collect();
+    let orig_idx_sigs: std::collections::HashSet<String> = orig
+        .indexes
+        .iter()
+        .filter(|i| !i.is_primary)
+        .map(idx_signature)
+        .collect();
+    for idx in orig.indexes.iter().filter(|i| !i.is_primary) {
+        if !new_idx_sigs.contains(&idx_signature(idx)) && !idx.name.trim().is_empty() {
+            match engine {
+                DbEngine::Postgres => alters.push(format!(
+                    "DROP INDEX IF EXISTS {};",
+                    qualified_table(engine, draft.schema.as_deref(), idx.name.trim())
+                )),
+                DbEngine::Mysql | DbEngine::Mssql => alters.push(format!(
+                    "DROP INDEX {} ON {};",
+                    quote_ident(engine, idx.name.trim()),
+                    fq
+                )),
+                _ => {}
+            }
+        }
+    }
+
+    // 5. Primary Key diff: drop old PK if PK columns changed
+    let orig_pk_cols: Vec<String> = orig
+        .columns
+        .iter()
+        .filter(|c| c.is_primary_key)
+        .map(|c| c.name.clone())
+        .collect();
+    let new_pk_cols: Vec<String> = draft
+        .columns
+        .iter()
+        .filter(|c| c.is_primary_key)
+        .map(|c| c.name.clone())
+        .collect();
+    let pk_changed = orig_pk_cols != new_pk_cols;
+    if pk_changed && !orig_pk_cols.is_empty() {
+        match engine {
+            DbEngine::Mysql => alters.push(format!("ALTER TABLE {} DROP PRIMARY KEY;", fq)),
+            DbEngine::Postgres => {
+                let pk_name = orig
+                    .indexes
+                    .iter()
+                    .find(|i| i.is_primary)
+                    .map(|i| i.name.clone())
+                    .unwrap_or_else(|| format!("{}_pkey", new_table_name));
+                alters.push(format!(
+                    "ALTER TABLE {} DROP CONSTRAINT {};",
+                    fq,
+                    quote_ident(engine, &pk_name)
+                ));
+            }
+            DbEngine::Mssql => {
+                let pk_name = orig
+                    .indexes
+                    .iter()
+                    .find(|i| i.is_primary)
+                    .map(|i| i.name.clone())
+                    .unwrap_or_else(|| format!("PK_{}", new_table_name));
+                alters.push(format!(
+                    "ALTER TABLE {} DROP CONSTRAINT {};",
+                    fq,
+                    quote_ident(engine, &pk_name)
+                ));
+            }
+            _ => {}
+        }
+    }
+
+    // 6. Drop removed columns
+    let kept_orig_names: std::collections::HashSet<&str> = draft
+        .columns
+        .iter()
+        .filter_map(|c| c.original_name.as_deref())
+        .collect();
+    for orig_col in &orig.columns {
+        if !kept_orig_names.contains(orig_col.name.as_str()) {
+            alters.push(format!(
+                "ALTER TABLE {} DROP COLUMN {};",
+                fq,
+                quote_ident(engine, &orig_col.name)
+            ));
+        }
+    }
+
+    // Detect relative order of kept columns for MySQL FIRST / AFTER positioning
+    let orig_kept_order: Vec<&str> = orig
+        .columns
+        .iter()
+        .map(|c| c.name.as_str())
+        .filter(|name| kept_orig_names.contains(*name))
+        .collect();
+    let new_kept_order: Vec<&str> = draft
+        .columns
+        .iter()
+        .filter_map(|c| c.original_name.as_deref())
+        .collect();
+    let order_changed = orig_kept_order != new_kept_order;
+
+    let orig_col_map: std::collections::HashMap<&str, &ColumnMeta> = orig
+        .columns
+        .iter()
+        .map(|c| (c.name.as_str(), c))
+        .collect();
+
+    // 7. Column adds, renames, modifications, comments & MySQL reordering
+    for (idx, col) in draft.columns.iter().enumerate() {
+        let mysql_pos = if engine == DbEngine::Mysql {
+            if idx == 0 {
+                " FIRST".to_string()
+            } else {
+                format!(" AFTER {}", quote_ident(engine, &draft.columns[idx - 1].name))
+            }
+        } else {
+            String::new()
+        };
+
+        let Some(orig_name) = col.original_name.as_deref() else {
+            // Newly added column
+            let add_kw = if engine == DbEngine::Mssql {
+                "ADD"
+            } else {
+                "ADD COLUMN"
+            };
+            let pos_clause = if engine == DbEngine::Mysql && idx < draft.columns.len() - 1 {
+                mysql_pos.as_str()
+            } else {
+                ""
+            };
+            alters.push(format!(
+                "ALTER TABLE {} {} {}{};",
+                fq,
+                add_kw,
+                format_column_definition(engine, col),
+                pos_clause
+            ));
+            if engine == DbEngine::Postgres {
+                if let Some(c) = col.comment.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                    alters.push(format!(
+                        "COMMENT ON COLUMN {}.{} IS '{}';",
+                        fq,
+                        quote_ident(engine, &col.name),
+                        c.replace('\'', "''")
+                    ));
+                }
+            }
+            continue;
+        };
+
+        let Some(orig_col) = orig_col_map.get(orig_name).copied() else {
+            continue;
+        };
+
+        let renamed = orig_name != col.name;
+        let type_changed = orig_col_type_key(orig_col) != draft_col_type_key(col);
+        let nullable_changed = orig_col.nullable != col.nullable;
+        let default_changed = norm_opt(orig_col.default_value.as_deref())
+            != norm_opt(col.default_value.as_deref());
+        let auto_inc_changed = orig_col.is_auto_increment != col.is_auto_increment;
+        let comment_changed =
+            norm_opt(orig_col.comment.as_deref()) != norm_opt(col.comment.as_deref());
+        let mysql_extras_set = engine == DbEngine::Mysql
+            && (col.unsigned
+                || col.charset.as_deref().map(str::trim).is_some_and(|s| !s.is_empty())
+                || col.collation.as_deref().map(str::trim).is_some_and(|s| !s.is_empty()));
+        let moved_in_mysql = engine == DbEngine::Mysql
+            && order_changed
+            && orig_kept_order
+                .iter()
+                .position(|&n| n == orig_name)
+                != new_kept_order.iter().position(|&n| n == orig_name);
+
+        let any_attr_changed = type_changed
+            || nullable_changed
+            || default_changed
+            || auto_inc_changed
+            || comment_changed
+            || mysql_extras_set;
+
+        match engine {
+            DbEngine::Mysql => {
+                if renamed && (any_attr_changed || moved_in_mysql) {
+                    let pos = if moved_in_mysql {
+                        mysql_pos.as_str()
+                    } else {
+                        ""
+                    };
+                    alters.push(format!(
+                        "ALTER TABLE {} CHANGE COLUMN {} {}{};",
+                        fq,
+                        quote_ident(engine, orig_name),
+                        format_column_definition(engine, col),
+                        pos
+                    ));
+                } else if renamed {
+                    alters.push(format!(
+                        "ALTER TABLE {} RENAME COLUMN {} TO {};",
+                        fq,
+                        quote_ident(engine, orig_name),
+                        quote_ident(engine, &col.name)
+                    ));
+                } else if any_attr_changed || moved_in_mysql {
+                    let pos = if moved_in_mysql {
+                        mysql_pos.as_str()
+                    } else {
+                        ""
+                    };
+                    alters.push(format!(
+                        "ALTER TABLE {} MODIFY COLUMN {}{};",
+                        fq,
+                        format_column_definition(engine, col),
+                        pos
+                    ));
+                }
+            }
+            DbEngine::Postgres => {
+                if renamed {
+                    alters.push(format!(
+                        "ALTER TABLE {} RENAME COLUMN {} TO {};",
+                        fq,
+                        quote_ident(engine, orig_name),
+                        quote_ident(engine, &col.name)
+                    ));
+                }
+                let qcol = quote_ident(engine, &col.name);
+                if type_changed {
+                    alters.push(format!(
+                        "ALTER TABLE {} ALTER COLUMN {} TYPE {};",
+                        fq,
+                        qcol,
+                        format_column_type_spec(engine, col)
+                    ));
+                }
+                if nullable_changed {
+                    let action = if col.nullable {
+                        "DROP NOT NULL"
+                    } else {
+                        "SET NOT NULL"
+                    };
+                    alters.push(format!(
+                        "ALTER TABLE {} ALTER COLUMN {} {};",
+                        fq, qcol, action
+                    ));
+                }
+                if default_changed {
+                    let d = norm_opt(col.default_value.as_deref());
+                    if d.is_empty() {
+                        alters.push(format!(
+                            "ALTER TABLE {} ALTER COLUMN {} DROP DEFAULT;",
+                            fq, qcol
+                        ));
+                    } else {
+                        alters.push(format!(
+                            "ALTER TABLE {} ALTER COLUMN {} SET DEFAULT {};",
+                            fq, qcol, d
+                        ));
+                    }
+                }
+                if auto_inc_changed {
+                    if col.is_auto_increment {
+                        alters.push(format!(
+                            "ALTER TABLE {} ALTER COLUMN {} ADD GENERATED BY DEFAULT AS IDENTITY;",
+                            fq, qcol
+                        ));
+                    } else {
+                        alters.push(format!(
+                            "ALTER TABLE {} ALTER COLUMN {} DROP IDENTITY IF EXISTS;",
+                            fq, qcol
+                        ));
+                    }
+                }
+                if comment_changed {
+                    let c = norm_opt(col.comment.as_deref());
+                    if c.is_empty() {
+                        alters.push(format!("COMMENT ON COLUMN {}.{} IS NULL;", fq, qcol));
+                    } else {
+                        alters.push(format!(
+                            "COMMENT ON COLUMN {}.{} IS '{}';",
+                            fq,
+                            qcol,
+                            c.replace('\'', "''")
+                        ));
+                    }
+                }
+            }
+            DbEngine::Mssql => {
+                if renamed {
+                    let full_orig = match draft.schema.as_deref().filter(|s| !s.is_empty()) {
+                        Some(s) => format!("{}.{}.{}", s, new_table_name, orig_name),
+                        None => format!("{}.{}", new_table_name, orig_name),
+                    };
+                    alters.push(format!(
+                        "EXEC sp_rename '{}', '{}', 'COLUMN';",
+                        full_orig.replace('\'', "''"),
+                        col.name.replace('\'', "''")
+                    ));
+                }
+                let qcol = quote_ident(engine, &col.name);
+                if type_changed || nullable_changed {
+                    alters.push(format!(
+                        "ALTER TABLE {} ALTER COLUMN {} {} {};",
+                        fq,
+                        qcol,
+                        format_column_type_spec(engine, col),
+                        if col.nullable { "NULL" } else { "NOT NULL" }
+                    ));
+                }
+                if default_changed {
+                    let d = norm_opt(col.default_value.as_deref());
+                    if !d.is_empty() {
+                        alters.push(format!(
+                            "ALTER TABLE {} ADD DEFAULT {} FOR {};",
+                            fq, d, qcol
+                        ));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    // 8. Add new Primary Key if changed
+    if pk_changed && !new_pk_cols.is_empty() {
+        let pk_list = new_pk_cols
             .iter()
             .map(|c| quote_ident(engine, c))
             .collect::<Vec<_>>()
             .join(", ");
-        let using = if !idx.method.trim().is_empty() && engine == DbEngine::Postgres {
-            format!(" USING {}", idx.method)
-        } else {
-            String::new()
-        };
-        ddl.push_str(&format!(
-            "\nCREATE {}INDEX {} ON {}{} ({});",
-            unique,
-            quote_ident(engine, &idx.name),
-            fq,
-            using,
-            cols
-        ));
+        alters.push(format!("ALTER TABLE {} ADD PRIMARY KEY ({});", fq, pk_list));
     }
 
-    ddl
+    // 9. Add new or modified Foreign Keys
+    for fk in &draft.foreign_keys {
+        if !orig_fk_sigs.contains(&fk_signature(fk)) {
+            if let Some(clause) = format_fk_clause(engine, fk) {
+                alters.push(format!("ALTER TABLE {} ADD {};", fq, clause));
+            }
+        }
+    }
+
+    // 10. Add new or modified Check Constraints
+    for chk in &draft.checks {
+        if !orig_chk_sigs.contains(&chk_signature(chk)) {
+            let norm_expr = normalize_check_expression(&chk.expression);
+            if norm_expr.is_empty() {
+                continue;
+            }
+            let prefix = if chk.name.trim().is_empty() {
+                String::new()
+            } else {
+                format!("CONSTRAINT {} ", quote_ident(engine, chk.name.trim()))
+            };
+            alters.push(format!(
+                "ALTER TABLE {} ADD {}CHECK ({});",
+                fq, prefix, norm_expr
+            ));
+        }
+    }
+
+    // 11. Add new or modified non-primary Indexes ONLY
+    for idx in draft.indexes.iter().filter(|i| !i.is_primary) {
+        if !orig_idx_sigs.contains(&idx_signature(idx)) {
+            if let Some(s) = format_create_index(engine, &fq, idx) {
+                alters.push(s);
+            }
+        }
+    }
+
+    if alters.is_empty() {
+        "-- No changes detected".to_string()
+    } else {
+        alters.join("\n")
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        is_compound_ddl, split_mssql_batches, split_mysql_statements, split_sql_statements,
-    };
+    use super::*;
     use crate::drivers::postgres::parse_pg_function_arguments;
 
     #[test]
@@ -1022,5 +1722,176 @@ mod tests {
         assert_eq!(args[2].name, "total");
         assert_eq!(args[2].mode, "OUT");
         assert_eq!(args[2].data_type, "numeric(10, 2)");
+    }
+
+    #[test]
+    fn normalizes_pg_check_expression_without_double_wrapping() {
+        assert_eq!(normalize_check_expression("CHECK ((price >= 0))"), "price >= 0");
+        assert_eq!(normalize_check_expression("check(status in ('a','b'))"), "status in ('a','b')");
+        assert_eq!(normalize_check_expression("(a > 0) AND (b > 0)"), "(a > 0) AND (b > 0)");
+    }
+
+    #[test]
+    fn diff_table_design_ddl_detects_no_changes_and_full_alters() {
+        let orig = TableMetadata {
+            schema: Some("public".into()),
+            name: "products".into(),
+            columns: vec![
+                ColumnMeta {
+                    name: "id".into(),
+                    data_type: "bigint".into(),
+                    udt_name: Some("int8".into()),
+                    max_length: None,
+                    numeric_precision: None,
+                    numeric_scale: None,
+                    nullable: false,
+                    default_value: None,
+                    is_primary_key: true,
+                    is_auto_increment: true,
+                    comment: None,
+                },
+                ColumnMeta {
+                    name: "title".into(),
+                    data_type: "character varying".into(),
+                    udt_name: Some("varchar".into()),
+                    max_length: Some(100),
+                    numeric_precision: None,
+                    numeric_scale: None,
+                    nullable: true,
+                    default_value: None,
+                    is_primary_key: false,
+                    is_auto_increment: false,
+                    comment: None,
+                },
+                ColumnMeta {
+                    name: "legacy_code".into(),
+                    data_type: "text".into(),
+                    udt_name: Some("text".into()),
+                    max_length: None,
+                    numeric_precision: None,
+                    numeric_scale: None,
+                    nullable: true,
+                    default_value: None,
+                    is_primary_key: false,
+                    is_auto_increment: false,
+                    comment: None,
+                },
+            ],
+            indexes: vec![
+                IndexMeta {
+                    name: "products_pkey".into(),
+                    columns: vec!["id".into()],
+                    is_unique: true,
+                    is_primary: true,
+                    method: "btree".into(),
+                    definition: None,
+                },
+                IndexMeta {
+                    name: "idx_products_title".into(),
+                    columns: vec!["title".into()],
+                    is_unique: false,
+                    is_primary: false,
+                    method: "btree".into(),
+                    definition: None,
+                },
+            ],
+            foreign_keys: vec![],
+            checks: vec![CheckConstraintMeta {
+                name: "chk_title".into(),
+                expression: "CHECK ((length(title) > 0))".into(),
+            }],
+            row_estimate: None,
+            ddl: None,
+        };
+
+        // 1. Clean draft -> "-- No changes detected" (and no duplicate CREATE INDEX)
+        let clean_draft = TableDesignDraft {
+            is_new_table: false,
+            schema: Some("public".into()),
+            table_name: "products".into(),
+            columns: vec![
+                TableDesignColumn {
+                    name: "id".into(),
+                    original_name: Some("id".into()),
+                    data_type: "int8".into(),
+                    nullable: false,
+                    is_primary_key: true,
+                    is_auto_increment: true,
+                    ..Default::default()
+                },
+                TableDesignColumn {
+                    name: "title".into(),
+                    original_name: Some("title".into()),
+                    data_type: "varchar".into(),
+                    length: Some("100".into()),
+                    nullable: true,
+                    ..Default::default()
+                },
+                TableDesignColumn {
+                    name: "legacy_code".into(),
+                    original_name: Some("legacy_code".into()),
+                    data_type: "text".into(),
+                    nullable: true,
+                    ..Default::default()
+                },
+            ],
+            indexes: orig.indexes.clone(),
+            foreign_keys: vec![],
+            checks: vec![CheckConstraintMeta {
+                name: "chk_title".into(),
+                expression: "length(title) > 0".into(),
+            }],
+            original_meta: Some(orig.clone()),
+        };
+        assert_eq!(
+            generate_table_design_ddl(DbEngine::Postgres, &clean_draft),
+            "-- No changes detected"
+        );
+
+        // 2. Modified PG draft: drop legacy_code, widen title + NOT NULL + comment, add price + new index
+        let mut mod_draft = clean_draft.clone();
+        mod_draft.columns.remove(2); // drop legacy_code
+        mod_draft.columns[1].length = Some("255".into());
+        mod_draft.columns[1].nullable = false;
+        mod_draft.columns[1].comment = Some("Product title".into());
+        mod_draft.columns.push(TableDesignColumn {
+            name: "price".into(),
+            original_name: None,
+            data_type: "numeric".into(),
+            length: Some("10,2".into()),
+            nullable: false,
+            default_value: Some("0".into()),
+            ..Default::default()
+        });
+        mod_draft.indexes.push(IndexMeta {
+            name: "idx_products_price".into(),
+            columns: vec!["price".into()],
+            is_unique: false,
+            is_primary: false,
+            method: "btree".into(),
+            definition: None,
+        });
+
+        let pg_ddl = generate_table_design_ddl(DbEngine::Postgres, &mod_draft);
+        assert!(pg_ddl.contains("DROP COLUMN \"legacy_code\""));
+        assert!(pg_ddl.contains("ALTER COLUMN \"title\" TYPE varchar(255)"));
+        assert!(pg_ddl.contains("ALTER COLUMN \"title\" SET NOT NULL"));
+        assert!(pg_ddl.contains("COMMENT ON COLUMN \"public\".\"products\".\"title\" IS 'Product title'"));
+        assert!(pg_ddl.contains("ADD COLUMN \"price\" numeric(10,2) NOT NULL DEFAULT 0"));
+        assert!(pg_ddl.contains("CREATE INDEX \"idx_products_price\""));
+        // Unchanged index must NOT be re-emitted
+        assert!(!pg_ddl.contains("idx_products_title"));
+
+        // 3. MySQL reorder + UNSIGNED + CHARSET/COLLATION
+        let mut mysql_draft = clean_draft.clone();
+        mysql_draft.schema = Some("shop".into());
+        mysql_draft.columns.swap(1, 2); // move legacy_code before title
+        mysql_draft.columns[0].unsigned = true;
+        mysql_draft.columns[1].charset = Some("utf8mb4".into());
+        mysql_draft.columns[1].collation = Some("utf8mb4_unicode_ci".into());
+        let mysql_ddl = generate_table_design_ddl(DbEngine::Mysql, &mysql_draft);
+        assert!(mysql_ddl.contains("UNSIGNED"));
+        assert!(mysql_ddl.contains("CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"));
+        assert!(mysql_ddl.contains("AFTER `id`"));
     }
 }

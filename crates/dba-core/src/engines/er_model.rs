@@ -128,6 +128,7 @@ pub async fn reverse_engineer_schema(
                 is_primary_key: c.is_primary_key,
                 is_auto_increment: c.is_auto_increment,
                 comment: c.comment.clone(),
+                ..Default::default()
             })
             .collect();
 
@@ -149,19 +150,25 @@ pub async fn reverse_engineer_schema(
         if let Some(src_id) = table_name_to_id.get(&meta.name.to_lowercase()) {
             for fk in &meta.foreign_keys {
                 if let Some(tgt_id) = table_name_to_id.get(&fk.ref_table.to_lowercase()) {
-                    let src_col = fk.columns.first().cloned().unwrap_or_default();
-                    let tgt_col = fk.ref_columns.first().cloned().unwrap_or_default();
-                    let is_src_pk_only = meta
-                        .columns
-                        .iter()
-                        .any(|c| c.name == src_col && c.is_primary_key);
+                    let src_cols = fk.columns.clone();
+                    let tgt_cols = fk.ref_columns.clone();
+                    let src_col = src_cols.join(", ");
+                    let tgt_col = tgt_cols.join(", ");
+                    let is_src_pk_only = !src_cols.is_empty()
+                        && src_cols.iter().all(|sc| {
+                            meta.columns
+                                .iter()
+                                .any(|c| c.name == *sc && c.is_primary_key)
+                        });
                     relationships.push(ErRelationship {
                         id: Uuid::new_v4().to_string(),
                         name: fk.name.clone(),
                         source_table_id: src_id.clone(),
                         source_column: src_col,
+                        source_columns: src_cols,
                         target_table_id: tgt_id.clone(),
                         target_column: tgt_col,
+                        target_columns: tgt_cols,
                         cardinality: if is_src_pk_only {
                             ErCardinality::OneToOne
                         } else {
@@ -204,6 +211,66 @@ pub async fn reverse_engineer_schema(
     Ok(model)
 }
 
+/// Computes topological ordering of tables (referenced parent tables before referencing child tables).
+/// Cycles are broken deterministically in original table order.
+fn topological_table_indices(model: &ErModel) -> Vec<usize> {
+    let n = model.tables.len();
+    if n == 0 {
+        return Vec::new();
+    }
+    let id_to_idx: HashMap<&str, usize> = model
+        .tables
+        .iter()
+        .enumerate()
+        .map(|(i, t)| (t.id.as_str(), i))
+        .collect();
+
+    // edge parent -> child (parent must be created before child; child must be dropped before parent)
+    let mut children: Vec<Vec<usize>> = vec![Vec::new(); n];
+    let mut in_degree: Vec<usize> = vec![0; n];
+    let mut seen_edges: HashSet<(usize, usize)> = HashSet::new();
+
+    for rel in &model.relationships {
+        if let (Some(&child), Some(&parent)) = (
+            id_to_idx.get(rel.source_table_id.as_str()),
+            id_to_idx.get(rel.target_table_id.as_str()),
+        ) {
+            if child != parent && seen_edges.insert((parent, child)) {
+                children[parent].push(child);
+                in_degree[child] += 1;
+            }
+        }
+    }
+
+    let mut queue: std::collections::VecDeque<usize> = (0..n)
+        .filter(|&i| in_degree[i] == 0)
+        .collect();
+    let mut order = Vec::with_capacity(n);
+    let mut visited = vec![false; n];
+
+    while let Some(u) = queue.pop_front() {
+        if visited[u] {
+            continue;
+        }
+        visited[u] = true;
+        order.push(u);
+        for &v in &children[u] {
+            in_degree[v] = in_degree[v].saturating_sub(1);
+            if in_degree[v] == 0 {
+                queue.push_back(v);
+            }
+        }
+    }
+
+    // Append any remaining nodes involved in cycles in their original order
+    for i in 0..n {
+        if !visited[i] {
+            order.push(i);
+        }
+    }
+    order
+}
+
 /// Forward-engineers an ErModel into executable CREATE TABLE / INDEX / FOREIGN KEY SQL statements.
 pub fn forward_engineer_model(req: &ForwardEngineerRequest) -> ForwardEngineerResult {
     let engine = req.target_engine;
@@ -214,16 +281,21 @@ pub fn forward_engineer_model(req: &ForwardEngineerRequest) -> ForwardEngineerRe
         .map(|t| (t.id.as_str(), t))
         .collect();
 
+    let topo = topological_table_indices(&req.model);
     let mut statements = Vec::new();
 
+    // Reverse topological order for DROP TABLE (children before parents)
     if req.include_drops {
-        for tbl in req.model.tables.iter().rev() {
+        for &idx in topo.iter().rev() {
+            let tbl = &req.model.tables[idx];
             let fq = qualified_table(engine, tbl.schema.as_deref().or(req.model.schema.as_deref()), &tbl.name);
             statements.push(format!("DROP TABLE IF EXISTS {};", fq));
         }
     }
 
-    for tbl in &req.model.tables {
+    // Topological order for CREATE TABLE (parents before children)
+    for &idx in &topo {
+        let tbl = &req.model.tables[idx];
         let draft = TableDesignDraft {
             is_new_table: true,
             schema: tbl.schema.clone().or_else(|| req.model.schema.clone()),
@@ -232,6 +304,7 @@ pub fn forward_engineer_model(req: &ForwardEngineerRequest) -> ForwardEngineerRe
             indexes: tbl.indexes.clone(),
             foreign_keys: Vec::new(),
             checks: Vec::new(),
+            original_meta: None,
         };
         let ddl_blob = generate_table_design_ddl(engine, &draft);
         for s in ddl_blob.split(';').map(str::trim).filter(|s| !s.is_empty()) {
@@ -239,29 +312,41 @@ pub fn forward_engineer_model(req: &ForwardEngineerRequest) -> ForwardEngineerRe
         }
     }
 
-    // Add Foreign Key constraints after all tables exist (handles circular or out-of-order refs)
+    // Add Foreign Key constraints after all tables exist (handles circular refs & composite FKs)
     for rel in &req.model.relationships {
         if let (Some(src), Some(tgt)) = (
             id_to_table.get(rel.source_table_id.as_str()),
             id_to_table.get(rel.target_table_id.as_str()),
         ) {
-            if rel.source_column.trim().is_empty() || rel.target_column.trim().is_empty() {
+            let src_cols = rel.effective_source_columns();
+            let tgt_cols = rel.effective_target_columns();
+            if src_cols.is_empty() || tgt_cols.is_empty() {
                 continue;
             }
             let src_fq = qualified_table(engine, src.schema.as_deref().or(req.model.schema.as_deref()), &src.name);
             let tgt_fq = qualified_table(engine, tgt.schema.as_deref().or(req.model.schema.as_deref()), &tgt.name);
             let fk_name = if rel.name.trim().is_empty() {
-                format!("fk_{}_{}", src.name, rel.source_column)
+                format!("fk_{}_{}", src.name, src_cols.join("_"))
             } else {
                 rel.name.clone()
             };
+            let quoted_src_cols = src_cols
+                .iter()
+                .map(|c| quote_ident(engine, c))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let quoted_tgt_cols = tgt_cols
+                .iter()
+                .map(|c| quote_ident(engine, c))
+                .collect::<Vec<_>>()
+                .join(", ");
             let mut stmt = format!(
                 "ALTER TABLE {} ADD CONSTRAINT {} FOREIGN KEY ({}) REFERENCES {} ({})",
                 src_fq,
                 quote_ident(engine, &fk_name),
-                quote_ident(engine, &rel.source_column),
+                quoted_src_cols,
                 tgt_fq,
-                quote_ident(engine, &rel.target_column),
+                quoted_tgt_cols,
             );
             if !rel.on_update.trim().is_empty() {
                 stmt.push_str(&format!(" ON UPDATE {}", rel.on_update));
@@ -303,16 +388,21 @@ pub async fn diff_er_model_to_db(
                 .filter(|r| r.source_table_id == t.id)
                 .filter_map(|r| {
                     let tgt = id_to_table.get(r.target_table_id.as_str())?;
+                    let src_cols = r.effective_source_columns();
+                    let tgt_cols = r.effective_target_columns();
+                    if src_cols.is_empty() || tgt_cols.is_empty() {
+                        return None;
+                    }
                     Some(ForeignKeyMeta {
                         name: if r.name.trim().is_empty() {
-                            format!("fk_{}_{}", t.name, r.source_column)
+                            format!("fk_{}_{}", t.name, src_cols.join("_"))
                         } else {
                             r.name.clone()
                         },
-                        columns: vec![r.source_column.clone()],
+                        columns: src_cols,
                         ref_schema: tgt.schema.clone().or_else(|| req.target_schema.clone()),
                         ref_table: tgt.name.clone(),
-                        ref_columns: vec![r.target_column.clone()],
+                        ref_columns: tgt_cols,
                         on_update: r.on_update.clone(),
                         on_delete: r.on_delete.clone(),
                     })
@@ -594,6 +684,7 @@ mod tests {
                         is_primary_key: true,
                         is_auto_increment: true,
                         comment: None,
+                        ..Default::default()
                     }],
                     indexes: vec![],
                 },
@@ -616,6 +707,7 @@ mod tests {
                             is_primary_key: true,
                             is_auto_increment: true,
                             comment: None,
+                            ..Default::default()
                         },
                         TableDesignColumn {
                             name: "user_id".into(),
@@ -627,6 +719,7 @@ mod tests {
                             is_primary_key: false,
                             is_auto_increment: false,
                             comment: None,
+                            ..Default::default()
                         },
                     ],
                     indexes: vec![],
@@ -637,8 +730,10 @@ mod tests {
                 name: "fk_orders_user".into(),
                 source_table_id: "t_orders".into(),
                 source_column: "user_id".into(),
+                source_columns: vec!["user_id".into()],
                 target_table_id: "t_users".into(),
                 target_column: "id".into(),
+                target_columns: vec!["id".into()],
                 cardinality: ErCardinality::OneToMany,
                 on_update: "CASCADE".into(),
                 on_delete: "RESTRICT".into(),
@@ -661,6 +756,127 @@ mod tests {
         assert!(res.ddl.contains("DROP TABLE IF EXISTS"));
         assert!(res.ddl.contains("CREATE TABLE \"public\".\"users\""));
         assert!(res.ddl.contains("ADD CONSTRAINT \"fk_orders_user\" FOREIGN KEY"));
+    }
+
+    #[test]
+    fn forward_engineers_composite_fk_and_reverse_topological_drops() {
+        // Put child BEFORE parent in model.tables to prove topological sort handles ordering
+        let model = ErModel {
+            id: "m2".into(),
+            name: "tenant_app".into(),
+            engine: DbEngine::Postgres,
+            database: Some("app".into()),
+            schema: Some("public".into()),
+            tables: vec![
+                ErTableNode {
+                    id: "t_invoices".into(),
+                    name: "invoices".into(),
+                    schema: Some("public".into()),
+                    x: 0.0,
+                    y: 0.0,
+                    color: None,
+                    group: None,
+                    columns: vec![
+                        TableDesignColumn {
+                            name: "tenant_id".into(),
+                            original_name: None,
+                            data_type: "BIGINT".into(),
+                            length: None,
+                            nullable: false,
+                            default_value: None,
+                            is_primary_key: true,
+                            is_auto_increment: false,
+                            comment: None,
+                            ..Default::default()
+                        },
+                        TableDesignColumn {
+                            name: "account_id".into(),
+                            original_name: None,
+                            data_type: "BIGINT".into(),
+                            length: None,
+                            nullable: false,
+                            default_value: None,
+                            is_primary_key: true,
+                            is_auto_increment: false,
+                            comment: None,
+                            ..Default::default()
+                        },
+                    ],
+                    indexes: vec![],
+                },
+                ErTableNode {
+                    id: "t_accounts".into(),
+                    name: "accounts".into(),
+                    schema: Some("public".into()),
+                    x: 0.0,
+                    y: 0.0,
+                    color: None,
+                    group: None,
+                    columns: vec![
+                        TableDesignColumn {
+                            name: "tenant_id".into(),
+                            original_name: None,
+                            data_type: "BIGINT".into(),
+                            length: None,
+                            nullable: false,
+                            default_value: None,
+                            is_primary_key: true,
+                            is_auto_increment: false,
+                            comment: None,
+                            ..Default::default()
+                        },
+                        TableDesignColumn {
+                            name: "id".into(),
+                            original_name: None,
+                            data_type: "BIGINT".into(),
+                            length: None,
+                            nullable: false,
+                            default_value: None,
+                            is_primary_key: true,
+                            is_auto_increment: false,
+                            comment: None,
+                            ..Default::default()
+                        },
+                    ],
+                    indexes: vec![],
+                },
+            ],
+            relationships: vec![ErRelationship {
+                id: "r_comp".into(),
+                name: "fk_invoices_account".into(),
+                source_table_id: "t_invoices".into(),
+                source_column: "tenant_id, account_id".into(),
+                source_columns: vec!["tenant_id".into(), "account_id".into()],
+                target_table_id: "t_accounts".into(),
+                target_column: "tenant_id, id".into(),
+                target_columns: vec!["tenant_id".into(), "id".into()],
+                cardinality: ErCardinality::OneToMany,
+                on_update: "CASCADE".into(),
+                on_delete: "RESTRICT".into(),
+            }],
+            updated_at: "2026-01-01T00:00:00Z".into(),
+        };
+
+        let res = forward_engineer_model(&ForwardEngineerRequest {
+            model,
+            target_engine: DbEngine::Postgres,
+            include_drops: true,
+        });
+
+        // Child (invoices) must be dropped BEFORE parent (accounts)
+        let drop_inv = res.ddl.find("DROP TABLE IF EXISTS \"public\".\"invoices\"").unwrap();
+        let drop_acc = res.ddl.find("DROP TABLE IF EXISTS \"public\".\"accounts\"").unwrap();
+        assert!(drop_inv < drop_acc, "invoices should be dropped before accounts");
+
+        // Parent (accounts) must be created BEFORE child (invoices)
+        let create_acc = res.ddl.find("CREATE TABLE \"public\".\"accounts\"").unwrap();
+        let create_inv = res.ddl.find("CREATE TABLE \"public\".\"invoices\"").unwrap();
+        assert!(create_acc < create_inv, "accounts should be created before invoices");
+
+        // Composite FK must contain both columns on both sides
+        assert!(res.ddl.contains(
+            "FOREIGN KEY (\"tenant_id\", \"account_id\") REFERENCES \"public\".\"accounts\" (\"tenant_id\", \"id\")"
+        ));
     }
 
     #[test]

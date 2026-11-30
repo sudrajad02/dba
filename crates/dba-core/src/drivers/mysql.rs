@@ -418,6 +418,27 @@ impl SqlDriver for MysqlDriver {
         }
         let foreign_keys: Vec<ForeignKeyMeta> = fk_map.into_values().collect();
 
+        // Check constraints (MySQL 8.0.16+ / MariaDB 10.2+; gracefully returns empty on older servers)
+        let checks: Vec<CheckConstraintMeta> = conn
+            .exec::<(String, String), _, _>(
+                "SELECT tc.CONSTRAINT_NAME, cc.CHECK_CLAUSE
+                 FROM information_schema.TABLE_CONSTRAINTS tc
+                 JOIN information_schema.CHECK_CONSTRAINTS cc
+                   ON tc.CONSTRAINT_SCHEMA = cc.CONSTRAINT_SCHEMA
+                  AND tc.CONSTRAINT_NAME = cc.CONSTRAINT_NAME
+                 WHERE tc.TABLE_SCHEMA = ? AND tc.TABLE_NAME = ? AND tc.CONSTRAINT_TYPE = 'CHECK'
+                 ORDER BY tc.CONSTRAINT_NAME",
+                (db, table),
+            )
+            .await
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(name, expr)| CheckConstraintMeta {
+                name,
+                expression: crate::drivers::normalize_check_expression(&expr),
+            })
+            .collect();
+
         // SHOW CREATE TABLE
         let ddl: Option<String> = conn
             .query_first::<(String, String), _>(format!(
@@ -435,7 +456,7 @@ impl SqlDriver for MysqlDriver {
             columns,
             indexes,
             foreign_keys,
-            checks: Vec::new(),
+            checks,
             row_estimate: None,
             ddl,
         })
@@ -630,13 +651,12 @@ impl SqlDriver for MysqlDriver {
                     }
                 }
             } else if expects_rows {
-                match conn.query::<Row, _>(&stmt_sql).await {
-                    Ok(rows) => {
-                        let columns: Vec<ResultColumn> = rows
-                            .first()
-                            .map(|r| {
-                                r.columns_ref()
-                                    .iter()
+                match conn.query_iter(&stmt_sql).await {
+                    Ok(mut result) => {
+                        let columns: Vec<ResultColumn> = result
+                            .columns()
+                            .map(|cols| {
+                                cols.iter()
                                     .map(|c| ResultColumn {
                                         name: c.name_str().to_string(),
                                         data_type: format!("{:?}", c.column_type()),
@@ -646,6 +666,14 @@ impl SqlDriver for MysqlDriver {
                                     .collect()
                             })
                             .unwrap_or_default();
+                        let rows: Vec<Row> = match result.collect().await {
+                            Ok(r) => r,
+                            Err(e) => {
+                                let mut active = self.active_conn_ids.lock().await;
+                                active.remove(query_id);
+                                return Err(map_mysql_error(e));
+                            }
+                        };
                         let data_rows: Vec<Vec<serde_json::Value>> =
                             rows.into_iter().map(mysql_row_to_json).collect();
                         result_sets.push(QueryResultSet {

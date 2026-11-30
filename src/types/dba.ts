@@ -317,6 +317,9 @@ export interface TableDesignColumn {
   isPrimaryKey: boolean;
   isAutoIncrement: boolean;
   comment?: string | null;
+  unsigned?: boolean;
+  charset?: string | null;
+  collation?: string | null;
 }
 
 export interface TableDesignDraft {
@@ -327,6 +330,7 @@ export interface TableDesignDraft {
   indexes: IndexMeta[];
   foreignKeys: ForeignKeyMeta[];
   checks: CheckConstraintMeta[];
+  originalMeta?: TableMetadata | null;
 }
 
 export interface AutocompleteSchema {
@@ -459,6 +463,7 @@ export interface MongoCreateIndexRequest {
   sparse: boolean;
   ttlSeconds?: number | null;
   partialFilterJson?: string | null;
+  confirmedProduction?: boolean;
 }
 
 export interface MongoValidationUpdateRequest {
@@ -828,8 +833,10 @@ export interface ErRelationship {
   name: string;
   sourceTableId: string;
   sourceColumn: string;
+  sourceColumns?: string[];
   targetTableId: string;
   targetColumn: string;
+  targetColumns?: string[];
   cardinality: ErCardinality;
   onUpdate: string;
   onDelete: string;

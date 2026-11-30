@@ -30,8 +30,8 @@ Setelah iterasi v1 (`PRD-improvement.md`) menyelesaikan dasar ergonomi tab, grid
 | **Phase 1** | Navicat Visual System, Top Chrome/Ribbon, Keep-Alive Tabs, Smart Context Menu, Resizable & Unsaved Guard | ✅ Selesai |
 | **Phase 2** | Navicat 3-Pane Navigation, Halaman Trigger, Always-Visible Sidebar, Information Pane & Unified Right-Click | ✅ Selesai |
 | **Phase 3** | Hybrid Routine, Trigger & View Designer + Parameterized Execution Engine | ✅ Selesai |
-| **Phase 4** | 60fps Native ER Diagram Optimization & Table Designer Full `ALTER TABLE` + Navicat Field UX | ⬜ Belum Dimulai |
-| **Phase 5** | Navicat Grid & Query Studio Polish, Driver Data Integrity, Wizard Fixes & Security Hardening | ⬜ Belum Dimulai |
+| **Phase 4** | 60fps Native ER Diagram Optimization & Table Designer Full `ALTER TABLE` + Navicat Field UX | ✅ Selesai |
+| **Phase 5** | Navicat Grid & Query Studio Polish, Driver Data Integrity, Wizard Fixes & Security Hardening | ✅ Selesai |
 
 ### Pemetaan Kebutuhan `improvement-v2.md` & Navicat UI/UX → Phase
 
@@ -40,7 +40,7 @@ Setelah iterasi v1 (`PRD-improvement.md`) menyelesaikan dasar ergonomi tab, grid
 | 1 | Tidak perlu refresh setiap ganti menu/tab; refresh manual oleh user *(v2 #1)* | `App.tsx`, `useWorkbenchStore.ts`, `DataViewer.tsx`, `QueryEditor.tsx`, `ObjectsBrowser.tsx` | **Phase 1** | ✅ |
 | 2 | Hilangkan scrollbar vertikal di bagian tab *(v2 #2)* | `App.tsx`, `NavicatToolbar.tsx`, `index.css` | **Phase 1** | ✅ |
 | 3 | Klik kanan di object sidebar ala Navicat *(v2 #3)* | `ObjectExplorer.tsx`, `ContextMenu.tsx`, `dba-core` (`rename_table`, `create_schema`) | **Phase 2** | ✅ |
-| 4 | Optimasi performa ER Diagram agar geser/zoom tidak patah-patah *(v2 #4)* | `ErDiagramDesigner.tsx` | **Phase 4** | ⬜ |
+| 4 | Optimasi performa ER Diagram agar geser/zoom tidak patah-patah *(v2 #4)* | `ErDiagramDesigner.tsx` | **Phase 4** | ✅ |
 | 5 | Klik kanan di halaman Objects ala Navicat *(v2 #5)* | `ObjectsBrowser.tsx`, `ContextMenu.tsx` | **Phase 2** | ✅ |
 | 6 | Tambah, Edit, dan Execution untuk Function, Procedure, Trigger (+ View) *(v2 #6)* | `ObjectScriptDesigner.tsx`, `ExecuteRoutineModal.tsx`, `dba-core` drivers | **Phase 3** | ✅ |
 | 7 | Halaman Trigger belum ada *(v2 #7)* | `NavicatToolbar.tsx`, `ObjectsBrowser.tsx`, `ObjectExplorer.tsx`, `useWorkbenchStore.ts` | **Phase 2** | ✅ |
@@ -48,7 +48,7 @@ Setelah iterasi v1 (`PRD-improvement.md`) menyelesaikan dasar ergonomi tab, grid
 | 9 | Kategori kiri (`Tables`, `Views`, `Functions`, `Triggers`, `Queries`) tetap tampil walau kosong *(v2 #9)* | `ObjectExplorer.tsx` | **Phase 2** | ✅ |
 | 10 | Navicat Authentic Visual System (palet charcoal terpadu, default `14px`, Menu Bar + Clean Ribbon) | `index.css`, `NavicatToolbar.tsx`, semua panel utama | **Phase 1** | ✅ |
 | 11 | Navicat 3-Pane Polish (engine/category icons, dynamic ObjectsBrowser toolbar, full Information Pane + Snippet Insert) | `ObjectExplorer.tsx`, `ObjectsBrowser.tsx`, `RightInspector.tsx` | **Phase 2** | ✅ |
-| 12 | Navicat Workbench Signatures (DataViewer sticky `#`/zebra/bool/pagination/SQL bar, QueryEditor Message tab & Run Current Statement, TableDesigner Move Field & property pane) | `DataViewer.tsx`, `QueryEditor.tsx`, `TableDesigner.tsx` | **Phase 4 & 5** | ⬜ |
+| 12 | Navicat Workbench Signatures (DataViewer sticky `#`/zebra/bool/pagination/SQL bar, QueryEditor Message tab & Run Current Statement, TableDesigner Move Field & property pane) | `DataViewer.tsx`, `QueryEditor.tsx`, `TableDesigner.tsx` | **Phase 4 & 5** | ✅ |
 
 ### Non-Goals (Di Luar Scope Iterasi v2 Ini)
 - **User, Role & Privilege Manager** (`CREATE USER`, `GRANT`/`REVOKE` GUI) — dijadwalkan untuk iterasi v3.
@@ -477,14 +477,14 @@ flowchart TD
 ### Phase 4 — 60fps Native ER Diagram Optimization & Table Designer Full `ALTER TABLE` + Navicat Field UX
 *Target: Canvas ER Diagram mulus 60fps pada skema besar, dan Table Designer mampu mengubah struktur tabel eksisting secara penuh dengan ergonomi ala Navicat.*
 
-- [ ] **High-FPS ER Diagram Canvas (`ErDiagramDesigner.tsx`, `er_model.rs`):**
-  - [ ] Direct DOM `translate3d + scale` dalam `requestAnimationFrame` untuk pan & zoom (0 React re-render saat gerak aktif; commit state saat selesai/debounced).
-  - [ ] Pecah `<ErTableCard>` & `<ErRelationshipLayer>` dengan `React.memo`, precompute `fkColsByTable` via `useMemo`, drag kartu tabel via `window` Pointer Events + direct DOM transform + update selektif garis relasi, dynamic SVG bounding box, dan hentikan repaint `radial-gradient`.
-  - [ ] Migrasi Export SVG/PNG (`ErDiagramDesigner` & `ChartDashboardBuilder`) ke Tauri native save dialog (`plugin-dialog` + `plugin-fs`), serta dukung composite FK & urutan `DROP TABLE` topologis di `er_model.rs`.
-- [ ] **Table Designer Full `ALTER TABLE` Engine & Navicat Field UX (`drivers/mod.rs`, `postgres.rs`, `mysql.rs`, `TableDesigner.tsx`):**
-  - [ ] Implementasikan diff-based `ALTER TABLE` penuh terhadap snapshot `originalMeta` (rename tabel, add/drop/rename/modify kolom, PK, FK, CHECK, hanya emit index yang berubah).
-  - [ ] Auto-switch `isNewTable: false` setelah create tabel, fix double `CHECK (CHECK (...))` PG, tambah `CHECK_CONSTRAINTS` MySQL 8+, dan tampilkan `"-- No changes detected"` saat bersih.
-  - [ ] Tambah tombol **Insert Field** & **Move Field Up/Down** serta panel properti detail kolom di bawah (*Comment*, *Default*, *Auto-Increment*, *Unsigned/Charset/Collation* MySQL).
+- [x] **High-FPS ER Diagram Canvas (`ErDiagramDesigner.tsx`, `er_model.rs`):**
+  - [x] Direct DOM `translate3d + scale` dalam `requestAnimationFrame` untuk pan & zoom (0 React re-render saat gerak aktif; commit state saat selesai/debounced).
+  - [x] Pecah `<ErTableCard>` & `<ErRelationshipLayer>` dengan `React.memo`, precompute `fkColsByTable` via `useMemo`, drag kartu tabel via `window` Pointer Events + direct DOM transform + update selektif garis relasi, dynamic SVG bounding box, dan hentikan repaint `radial-gradient`.
+  - [x] Migrasi Export SVG/PNG (`ErDiagramDesigner` & `ChartDashboardBuilder`) ke Tauri native save dialog (`plugin-dialog` + `plugin-fs`), serta dukung composite FK & urutan `DROP TABLE` topologis di `er_model.rs`.
+- [x] **Table Designer Full `ALTER TABLE` Engine & Navicat Field UX (`drivers/mod.rs`, `postgres.rs`, `mysql.rs`, `TableDesigner.tsx`):**
+  - [x] Implementasikan diff-based `ALTER TABLE` penuh terhadap snapshot `originalMeta` (rename tabel, add/drop/rename/modify kolom, PK, FK, CHECK, hanya emit index yang berubah).
+  - [x] Auto-switch `isNewTable: false` setelah create tabel, fix double `CHECK (CHECK (...))` PG, tambah `CHECK_CONSTRAINTS` MySQL 8+, dan tampilkan `"-- No changes detected"` saat bersih.
+  - [x] Tambah tombol **Insert Field** & **Move Field Up/Down** serta panel properti detail kolom di bawah (*Comment*, *Default*, *Auto-Increment*, *Unsigned/Charset/Collation* MySQL).
 
 **Kriteria Selesai (Acceptance Criteria) Phase 4:**
 - Pan, zoom, dan drag kartu pada ER Diagram 40+ tabel berjalan mulus 60fps tanpa patah-patah; Export SVG/PNG memakai dialog simpan native OS.
@@ -495,21 +495,21 @@ flowchart TD
 ### Phase 5 — Navicat Grid & Query Studio Polish, Driver Data Integrity, Wizard Fixes & Security Hardening
 *Target: Menyempurnakan detail khas Navicat di DataViewer & QueryEditor, menuntaskan seluruh bug kritis driver/wizard, dan menutup seluruh celah keamanan/safety.*
 
-- [ ] **Navicat Grid & Query Studio Signatures (`DataViewer.tsx`, `QueryEditor.tsx`):**
-  - [ ] `DataViewer`: sticky `#` row-number gutter, zebra striping halus, right-align angka, checkbox inline `boolean`, badge `(Null)`, pagination lengkap (`|<`, `<`, input nomor halaman, `>`, `>|`), tombol **Export** di toolbar, dan bar **Last Executed SQL** di footer.
-  - [ ] `QueryEditor`: fix dark hover putih, filter SQL-only connections + reset DB on switch, virtualisasi hasil (`@tanstack/react-virtual`), tab **`Message` / `Summary`**, split Run button + **`Run Current Statement`** (`Ctrl+Shift+Enter`), serta Copy/Export (CSV/JSON/TSV/INSERT SQL) & quick search/sort hasil.
-- [ ] **Driver Integrity & SSH Tunnel (`crates/dba-core/src/drivers/**`, `engines/**`):**
-  - [ ] PG: decoding `NUMERIC`/array/`INET`/`INTERVAL`/enum; `EXPLAIN` safe rolled-back (`BEGIN; ...; ROLLBACK;` + `checkSqlSafety`); isolasi transaksi & evict client pada `DROP DATABASE`.
-  - [ ] PG/MySQL/MSSQL: strip leading comments sebelum `expects_rows`; column headers untuk 0-row `SELECT`; cleanup RAII `active_spids` MSSQL.
-  - [ ] Fix `sql_literal` (MSSQL `BIT` `1`/`0`, MySQL backslash `\\`), `build_where_clause` (`NaN`/`inf`/leading-zero), `uri.rs` UTF-8 `percent_decode`, `preview_staged_changes` schema resolution, dan SSH Tunnel password/passphrase (`SSH_ASKPASS` + stderr).
-  - [ ] Fix `dump.rs` (MySQL trailing `;` + FK checks), `transfer.rs` (pertahankan length/defaults/indexes/FKs + cap 1000 rows MSSQL), `native_cli.rs` (hapus/fix `bcp` + SSH tunnel), `xlsx.rs` (bounds safety), dan `data_gen.rs` (MongoDB `truncate_before`).
-- [ ] **Wizards, MongoDB, Command Palette & Async IPC (`src/components/**`, `src-tauri/src/lib.rs`):**
-  - [ ] `MongoViewer` manual Enter/Find filter + cache key fix; `MongoCollectionDesigner` drop index confirmation; `AutomationWorkbench` `dropExisting` + table selector + editable JSON step; fix DB dropdown di 5 wizard; `CommandPalette` Mongo saved query + aksi hilang.
-  - [ ] Fix Monaco `theme === "system"`, `Escape` close modal (`SafetyConfirmModal`/`ConnectionModal`), dan jadikan blocking Tauri commands `async` (`spawn_blocking`).
-- [ ] **Security & Safety Hardening (`manager.rs`, `safety.rs`, `keyring.rs`, `native_cli.rs`, `automation.rs`):**
-  - [ ] Live-sync `readOnly`/`environment` ke `ConnectionManager.active`.
-  - [ ] Perketat `safety.rs` (CTE multi-baris, `MERGE`/`SELECT INTO`, `WHERE` di luar string literal) & wajibkan konfirmasi Production pada `duplicate_table`, `create_database`, `mongo_create_index`, `mongo_drop_index`, dan interactive Automation Run Now.
-  - [ ] Permission `0600` atomik `.vault.local`, hilangkan plaintext password dari CLI args & injeksi `mysql -e "source ..."`, serta quote/sanitasi systemd `ExecStart`/`OnCalendar`.
+- [x] **Navicat Grid & Query Studio Signatures (`DataViewer.tsx`, `QueryEditor.tsx`):**
+  - [x] `DataViewer`: sticky `#` row-number gutter, zebra striping halus, right-align angka, checkbox inline `boolean`, badge `(Null)`, pagination lengkap (`|<`, `<`, input nomor halaman, `>`, `>|`), tombol **Export** di toolbar, dan bar **Last Executed SQL** di footer.
+  - [x] `QueryEditor`: fix dark hover putih, filter SQL-only connections + reset DB on switch, virtualisasi hasil (`@tanstack/react-virtual`), tab **`Message` / `Summary`**, split Run button + **`Run Current Statement`** (`Ctrl+Shift+Enter`), serta Copy/Export (CSV/JSON/TSV/INSERT SQL) & quick search/sort hasil.
+- [x] **Driver Integrity & SSH Tunnel (`crates/dba-core/src/drivers/**`, `engines/**`):**
+  - [x] PG: decoding `NUMERIC`/array/`INET`/`INTERVAL`/enum; `EXPLAIN` safe rolled-back (`BEGIN; ...; ROLLBACK;` + `checkSqlSafety`); isolasi transaksi & evict client pada `DROP DATABASE`.
+  - [x] PG/MySQL/MSSQL: strip leading comments sebelum `expects_rows`; column headers untuk 0-row `SELECT`; cleanup RAII `active_spids` MSSQL.
+  - [x] Fix `sql_literal` (MSSQL `BIT` `1`/`0`, MySQL backslash `\\`), `build_where_clause` (`NaN`/`inf`/leading-zero), `uri.rs` UTF-8 `percent_decode`, `preview_staged_changes` schema resolution, dan SSH Tunnel password/passphrase (`SSH_ASKPASS` + stderr).
+  - [x] Fix `dump.rs` (MySQL trailing `;` + FK checks), `transfer.rs` (pertahankan length/defaults/indexes/FKs + cap 1000 rows MSSQL), `native_cli.rs` (hapus/fix `bcp` + SSH tunnel), `xlsx.rs` (bounds safety), dan `data_gen.rs` (MongoDB `truncate_before`).
+- [x] **Wizards, MongoDB, Command Palette & Async IPC (`src/components/**`, `src-tauri/src/lib.rs`):**
+  - [x] `MongoViewer` manual Enter/Find filter + cache key fix; `MongoCollectionDesigner` drop index confirmation; `AutomationWorkbench` `dropExisting` + table selector + editable JSON step; fix DB dropdown di 5 wizard; `CommandPalette` Mongo saved query + aksi hilang.
+  - [x] Fix Monaco `theme === "system"`, `Escape` close modal (`SafetyConfirmModal`/`ConnectionModal`), dan jadikan blocking Tauri commands `async` (`spawn_blocking`).
+- [x] **Security & Safety Hardening (`manager.rs`, `safety.rs`, `keyring.rs`, `native_cli.rs`, `automation.rs`):**
+  - [x] Live-sync `readOnly`/`environment` ke `ConnectionManager.active`.
+  - [x] Perketat `safety.rs` (CTE multi-baris, `MERGE`/`SELECT INTO`, `WHERE` di luar string literal) & wajibkan konfirmasi Production pada `duplicate_table`, `create_database`, `mongo_create_index`, `mongo_drop_index`, dan interactive Automation Run Now.
+  - [x] Permission `0600` atomik `.vault.local`, hilangkan plaintext password dari CLI args & injeksi `mysql -e "source ..."`, serta quote/sanitasi systemd `ExecStart`/`OnCalendar`.
 
 **Kriteria Selesai (Acceptance Criteria) Phase 5:**
 - `DataViewer` menampilkan sticky `#`, zebra striping, checkbox boolean inline, lompat halaman langsung, dan Last Executed SQL; `QueryEditor` memiliki tab `Message`, `Run Current Statement`, scroll lancar 20.000+ baris, dan Export hasil.

@@ -13,6 +13,7 @@ import {
   X,
 } from "lucide-react";
 import { api, formatApiError } from "../lib/tauri";
+import { exportPngNative, exportSvgNative } from "../lib/nativeExport";
 import { useWorkbenchStore, type WorkbenchTab } from "../store/useWorkbenchStore";
 import type {
   ChartCardConfig,
@@ -371,42 +372,32 @@ export const ChartDashboardBuilder: React.FC<{ tab: WorkbenchTab }> = ({ tab }) 
     }
   };
 
-  const exportChartSvg = (chart: ChartCardConfig) => {
+  const exportChartSvg = async (chart: ChartCardConfig) => {
     const rs = resultsByChart[chart.id];
     if (!rs) return;
-    const svg = buildChartSvgString(chart, rs);
-    const blob = new Blob([svg], { type: "image/svg+xml;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `${chart.title.replace(/\s+/g, "_")}.svg`;
-    a.click();
-    URL.revokeObjectURL(url);
+    try {
+      const svg = buildChartSvgString(chart, rs);
+      const savedPath = await exportSvgNative(svg, chart.title || "chart");
+      if (savedPath) {
+        addLog("success", `Exported chart SVG to ${savedPath}`);
+      }
+    } catch (e) {
+      addLog("error", formatApiError(e));
+    }
   };
 
-  const exportChartPng = (chart: ChartCardConfig) => {
+  const exportChartPng = async (chart: ChartCardConfig) => {
     const rs = resultsByChart[chart.id];
     if (!rs) return;
-    const svg = buildChartSvgString(chart, rs);
-    const blob = new Blob([svg], { type: "image/svg+xml;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const img = new Image();
-    img.onload = () => {
-      const canvas = document.createElement("canvas");
-      canvas.width = img.width * 2;
-      canvas.height = img.height * 2;
-      const ctx = canvas.getContext("2d");
-      if (ctx) {
-        ctx.scale(2, 2);
-        ctx.drawImage(img, 0, 0);
-        const a = document.createElement("a");
-        a.href = canvas.toDataURL("image/png");
-        a.download = `${chart.title.replace(/\s+/g, "_")}.png`;
-        a.click();
+    try {
+      const svg = buildChartSvgString(chart, rs);
+      const savedPath = await exportPngNative(svg, chart.title || "chart");
+      if (savedPath) {
+        addLog("success", `Exported chart PNG to ${savedPath}`);
       }
-      URL.revokeObjectURL(url);
-    };
-    img.src = url;
+    } catch (e) {
+      addLog("error", formatApiError(e));
+    }
   };
 
   const editingChart =

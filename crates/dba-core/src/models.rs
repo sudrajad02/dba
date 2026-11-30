@@ -453,7 +453,7 @@ pub struct CodeSnippet {
     pub body: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TableDesignColumn {
     pub name: String,
@@ -465,9 +465,15 @@ pub struct TableDesignColumn {
     pub is_primary_key: bool,
     pub is_auto_increment: bool,
     pub comment: Option<String>,
+    #[serde(default)]
+    pub unsigned: bool,
+    #[serde(default)]
+    pub charset: Option<String>,
+    #[serde(default)]
+    pub collation: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TableDesignDraft {
     pub is_new_table: bool,
@@ -477,6 +483,8 @@ pub struct TableDesignDraft {
     pub indexes: Vec<IndexMeta>,
     pub foreign_keys: Vec<ForeignKeyMeta>,
     pub checks: Vec<CheckConstraintMeta>,
+    #[serde(default)]
+    pub original_meta: Option<TableMetadata>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -629,6 +637,8 @@ pub struct MongoCreateIndexRequest {
     pub sparse: bool,
     pub ttl_seconds: Option<u64>,
     pub partial_filter_json: Option<String>,
+    #[serde(default)]
+    pub confirmed_production: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1188,14 +1198,58 @@ pub struct ErRelationship {
     pub name: String,
     pub source_table_id: String,
     pub source_column: String,
+    #[serde(default)]
+    pub source_columns: Vec<String>,
     pub target_table_id: String,
     pub target_column: String,
+    #[serde(default)]
+    pub target_columns: Vec<String>,
     #[serde(default)]
     pub cardinality: ErCardinality,
     #[serde(default)]
     pub on_update: String,
     #[serde(default)]
     pub on_delete: String,
+}
+
+impl ErRelationship {
+    pub fn effective_source_columns(&self) -> Vec<String> {
+        if !self.source_columns.is_empty() {
+            let cols: Vec<String> = self
+                .source_columns
+                .iter()
+                .map(|c| c.trim().to_string())
+                .filter(|c| !c.is_empty())
+                .collect();
+            if !cols.is_empty() {
+                return cols;
+            }
+        }
+        self.source_column
+            .split(',')
+            .map(|c| c.trim().to_string())
+            .filter(|c| !c.is_empty())
+            .collect()
+    }
+
+    pub fn effective_target_columns(&self) -> Vec<String> {
+        if !self.target_columns.is_empty() {
+            let cols: Vec<String> = self
+                .target_columns
+                .iter()
+                .map(|c| c.trim().to_string())
+                .filter(|c| !c.is_empty())
+                .collect();
+            if !cols.is_empty() {
+                return cols;
+            }
+        }
+        self.target_column
+            .split(',')
+            .map(|c| c.trim().to_string())
+            .filter(|c| !c.is_empty())
+            .collect()
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

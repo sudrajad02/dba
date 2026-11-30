@@ -1,6 +1,6 @@
 use crate::drivers::{
     build_order_clause, build_staged_change_sql, build_where_clause, qualified_table, quote_ident,
-    split_sql_statements, SqlDriver,
+    split_sql_statements, strip_leading_sql_comments, SqlDriver,
 };
 use crate::error::{DbaError, Result};
 use crate::models::*;
@@ -19,11 +19,228 @@ use uuid::Uuid;
 
 struct PgAnyText(String);
 
+fn decode_pg_numeric(raw: &[u8]) -> Option<String> {
+    if raw.len() < 8 {
+        return None;
+    }
+    let ndigits = u16::from_be_bytes([raw[0], raw[1]]) as usize;
+    let weight = i16::from_be_bytes([raw[2], raw[3]]) as i32;
+    let sign = u16::from_be_bytes([raw[4], raw[5]]);
+    let dscale = u16::from_be_bytes([raw[6], raw[7]]) as usize;
+
+    match sign {
+        0xC000 => return Some("NaN".to_string()),
+        0xD000 => return Some("Infinity".to_string()),
+        0xF000 => return Some("-Infinity".to_string()),
+        0x0000 | 0x4000 => {}
+        _ => return None,
+    }
+    if raw.len() < 8 + ndigits * 2 {
+        return None;
+    }
+
+    let neg = sign == 0x4000;
+    let mut digits = Vec::with_capacity(ndigits);
+    for i in 0..ndigits {
+        let off = 8 + i * 2;
+        digits.push(u16::from_be_bytes([raw[off], raw[off + 1]]));
+    }
+
+    let mut out = String::new();
+    if neg {
+        out.push('-');
+    }
+
+    if ndigits == 0 {
+        out.push('0');
+        if dscale > 0 {
+            out.push('.');
+            for _ in 0..dscale {
+                out.push('0');
+            }
+        }
+        return Some(out);
+    }
+
+    // Integer part
+    if weight < 0 {
+        out.push('0');
+    } else {
+        for i in 0..=(weight as usize) {
+            let d = digits.get(i).copied().unwrap_or(0);
+            if i == 0 {
+                out.push_str(&d.to_string());
+            } else {
+                out.push_str(&format!("{:04}", d));
+            }
+        }
+    }
+
+    // Fractional part
+    if dscale > 0 {
+        out.push('.');
+        let mut frac = String::new();
+        if weight < -1 {
+            let leading_zero_groups = (-weight - 1) as usize;
+            for _ in 0..leading_zero_groups {
+                frac.push_str("0000");
+                if frac.len() >= dscale {
+                    break;
+                }
+            }
+        }
+        let start_idx = if weight < 0 { 0 } else { (weight + 1) as usize };
+        for d in digits.iter().skip(start_idx) {
+            frac.push_str(&format!("{:04}", d));
+            if frac.len() >= dscale {
+                break;
+            }
+        }
+        while frac.len() < dscale {
+            frac.push('0');
+        }
+        frac.truncate(dscale);
+        out.push_str(&frac);
+    }
+
+    Some(out)
+}
+
+fn decode_pg_inet(raw: &[u8]) -> Option<String> {
+    if raw.len() < 4 {
+        return None;
+    }
+    let family = raw[0];
+    let bits = raw[1];
+    let is_cidr = raw[2] != 0;
+    let addr_len = raw[3] as usize;
+    if raw.len() < 4 + addr_len {
+        return None;
+    }
+    let addr = &raw[4..4 + addr_len];
+    match (family, addr_len) {
+        (2, 4) => {
+            let ip = std::net::Ipv4Addr::new(addr[0], addr[1], addr[2], addr[3]);
+            if is_cidr || bits != 32 {
+                Some(format!("{}/{}", ip, bits))
+            } else {
+                Some(ip.to_string())
+            }
+        }
+        (3, 16) => {
+            let mut octets = [0u8; 16];
+            octets.copy_from_slice(addr);
+            let ip = std::net::Ipv6Addr::from(octets);
+            if is_cidr || bits != 128 {
+                Some(format!("{}/{}", ip, bits))
+            } else {
+                Some(ip.to_string())
+            }
+        }
+        _ => None,
+    }
+}
+
+fn decode_pg_interval(raw: &[u8]) -> Option<String> {
+    if raw.len() != 16 {
+        return None;
+    }
+    let micros = i64::from_be_bytes(raw[0..8].try_into().ok()?);
+    let days = i32::from_be_bytes(raw[8..12].try_into().ok()?);
+    let months = i32::from_be_bytes(raw[12..16].try_into().ok()?);
+    let mut parts = Vec::new();
+    let years = months / 12;
+    let rem_months = months % 12;
+    if years != 0 {
+        parts.push(format!("{} year{}", years, if years.abs() == 1 { "" } else { "s" }));
+    }
+    if rem_months != 0 {
+        parts.push(format!(
+            "{} mon{}",
+            rem_months,
+            if rem_months.abs() == 1 { "" } else { "s" }
+        ));
+    }
+    if days != 0 {
+        parts.push(format!("{} day{}", days, if days.abs() == 1 { "" } else { "s" }));
+    }
+    if micros != 0 || parts.is_empty() {
+        let neg = micros < 0;
+        let abs_us = micros.unsigned_abs();
+        let total_secs = abs_us / 1_000_000;
+        let rem_us = abs_us % 1_000_000;
+        let hrs = total_secs / 3600;
+        let mins = (total_secs % 3600) / 60;
+        let secs = total_secs % 60;
+        let sign = if neg { "-" } else { "" };
+        if rem_us > 0 {
+            parts.push(format!("{}{:02}:{:02}:{:02}.{:06}", sign, hrs, mins, secs, rem_us));
+        } else {
+            parts.push(format!("{}{:02}:{:02}:{:02}", sign, hrs, mins, secs));
+        }
+    }
+    Some(parts.join(" "))
+}
+
+fn decode_pg_bit(raw: &[u8]) -> Option<String> {
+    if raw.len() < 4 {
+        return None;
+    }
+    let bit_len = i32::from_be_bytes([raw[0], raw[1], raw[2], raw[3]]);
+    if bit_len < 0 {
+        return None;
+    }
+    let bit_len = bit_len as usize;
+    let data = &raw[4..];
+    if data.len() * 8 < bit_len {
+        return None;
+    }
+    let mut out = String::with_capacity(bit_len);
+    for i in 0..bit_len {
+        let byte = data[i / 8];
+        let bit = (byte >> (7 - (i % 8))) & 1;
+        out.push(if bit == 1 { '1' } else { '0' });
+    }
+    Some(out)
+}
+
+fn decode_pg_money(raw: &[u8]) -> Option<String> {
+    if raw.len() != 8 {
+        return None;
+    }
+    let cents = i64::from_be_bytes(raw.try_into().ok()?);
+    let neg = cents < 0;
+    let abs = cents.unsigned_abs();
+    Some(format!("{}{}.{:02}", if neg { "-" } else { "" }, abs / 100, abs % 100))
+}
+
 impl<'a> FromSql<'a> for PgAnyText {
     fn from_sql(
-        _ty: &Type,
+        ty: &Type,
         raw: &'a [u8],
     ) -> std::result::Result<Self, Box<dyn std::error::Error + Sync + Send>> {
+        if *ty == Type::NUMERIC {
+            if let Some(s) = decode_pg_numeric(raw) {
+                return Ok(PgAnyText(s));
+            }
+        } else if *ty == Type::INET || *ty == Type::CIDR {
+            if let Some(s) = decode_pg_inet(raw) {
+                return Ok(PgAnyText(s));
+            }
+        } else if *ty == Type::INTERVAL {
+            if let Some(s) = decode_pg_interval(raw) {
+                return Ok(PgAnyText(s));
+            }
+        } else if *ty == Type::BIT || *ty == Type::VARBIT {
+            if let Some(s) = decode_pg_bit(raw) {
+                return Ok(PgAnyText(s));
+            }
+        } else if *ty == Type::MONEY {
+            if let Some(s) = decode_pg_money(raw) {
+                return Ok(PgAnyText(s));
+            }
+        }
+
         match std::str::from_utf8(raw) {
             Ok(s) => Ok(PgAnyText(s.to_string())),
             Err(_) => {
@@ -266,6 +483,131 @@ fn pg_cell_to_json(row: &Row, idx: usize) -> serde_json::Value {
             .ok()
             .flatten()
             .map(serde_json::Value::String)
+            .unwrap_or(serde_json::Value::Null),
+        Type::OID => row
+            .try_get::<_, Option<u32>>(idx)
+            .ok()
+            .flatten()
+            .map(serde_json::Value::from)
+            .unwrap_or(serde_json::Value::Null),
+        Type::TEXT_ARRAY | Type::VARCHAR_ARRAY | Type::BPCHAR_ARRAY | Type::NAME_ARRAY => row
+            .try_get::<_, Option<Vec<Option<String>>>>(idx)
+            .ok()
+            .flatten()
+            .map(|arr| {
+                serde_json::Value::Array(
+                    arr.into_iter()
+                        .map(|v| v.map(serde_json::Value::String).unwrap_or(serde_json::Value::Null))
+                        .collect(),
+                )
+            })
+            .unwrap_or(serde_json::Value::Null),
+        Type::INT2_ARRAY => row
+            .try_get::<_, Option<Vec<Option<i16>>>>(idx)
+            .ok()
+            .flatten()
+            .map(|arr| {
+                serde_json::Value::Array(
+                    arr.into_iter()
+                        .map(|v| v.map(serde_json::Value::from).unwrap_or(serde_json::Value::Null))
+                        .collect(),
+                )
+            })
+            .unwrap_or(serde_json::Value::Null),
+        Type::INT4_ARRAY => row
+            .try_get::<_, Option<Vec<Option<i32>>>>(idx)
+            .ok()
+            .flatten()
+            .map(|arr| {
+                serde_json::Value::Array(
+                    arr.into_iter()
+                        .map(|v| v.map(serde_json::Value::from).unwrap_or(serde_json::Value::Null))
+                        .collect(),
+                )
+            })
+            .unwrap_or(serde_json::Value::Null),
+        Type::INT8_ARRAY => row
+            .try_get::<_, Option<Vec<Option<i64>>>>(idx)
+            .ok()
+            .flatten()
+            .map(|arr| {
+                serde_json::Value::Array(
+                    arr.into_iter()
+                        .map(|v| v.map(serde_json::Value::from).unwrap_or(serde_json::Value::Null))
+                        .collect(),
+                )
+            })
+            .unwrap_or(serde_json::Value::Null),
+        Type::FLOAT4_ARRAY => row
+            .try_get::<_, Option<Vec<Option<f32>>>>(idx)
+            .ok()
+            .flatten()
+            .map(|arr| {
+                serde_json::Value::Array(
+                    arr.into_iter()
+                        .map(|v| {
+                            v.and_then(|n| serde_json::Number::from_f64(n as f64))
+                                .map(serde_json::Value::Number)
+                                .unwrap_or(serde_json::Value::Null)
+                        })
+                        .collect(),
+                )
+            })
+            .unwrap_or(serde_json::Value::Null),
+        Type::FLOAT8_ARRAY => row
+            .try_get::<_, Option<Vec<Option<f64>>>>(idx)
+            .ok()
+            .flatten()
+            .map(|arr| {
+                serde_json::Value::Array(
+                    arr.into_iter()
+                        .map(|v| {
+                            v.and_then(serde_json::Number::from_f64)
+                                .map(serde_json::Value::Number)
+                                .unwrap_or(serde_json::Value::Null)
+                        })
+                        .collect(),
+                )
+            })
+            .unwrap_or(serde_json::Value::Null),
+        Type::BOOL_ARRAY => row
+            .try_get::<_, Option<Vec<Option<bool>>>>(idx)
+            .ok()
+            .flatten()
+            .map(|arr| {
+                serde_json::Value::Array(
+                    arr.into_iter()
+                        .map(|v| v.map(serde_json::Value::Bool).unwrap_or(serde_json::Value::Null))
+                        .collect(),
+                )
+            })
+            .unwrap_or(serde_json::Value::Null),
+        Type::UUID_ARRAY => row
+            .try_get::<_, Option<Vec<Option<Uuid>>>>(idx)
+            .ok()
+            .flatten()
+            .map(|arr| {
+                serde_json::Value::Array(
+                    arr.into_iter()
+                        .map(|v| {
+                            v.map(|u| serde_json::Value::String(u.to_string()))
+                                .unwrap_or(serde_json::Value::Null)
+                        })
+                        .collect(),
+                )
+            })
+            .unwrap_or(serde_json::Value::Null),
+        Type::JSON_ARRAY | Type::JSONB_ARRAY => row
+            .try_get::<_, Option<Vec<Option<serde_json::Value>>>>(idx)
+            .ok()
+            .flatten()
+            .map(|arr| {
+                serde_json::Value::Array(
+                    arr.into_iter()
+                        .map(|v| v.unwrap_or(serde_json::Value::Null))
+                        .collect(),
+                )
+            })
             .unwrap_or(serde_json::Value::Null),
         _ => row
             .try_get::<_, Option<PgAnyText>>(idx)
@@ -667,7 +1009,7 @@ impl SqlDriver for PostgresDriver {
             .into_iter()
             .map(|r| CheckConstraintMeta {
                 name: r.get(0),
-                expression: r.get(1),
+                expression: crate::drivers::normalize_check_expression(&r.get::<_, String>(1)),
             })
             .collect();
 
@@ -687,11 +1029,13 @@ impl SqlDriver for PostgresDriver {
                     is_primary_key: c.is_primary_key,
                     is_auto_increment: c.is_auto_increment,
                     comment: c.comment.clone(),
+                    ..Default::default()
                 })
                 .collect(),
             indexes: indexes.clone(),
             foreign_keys: foreign_keys.clone(),
             checks: checks.clone(),
+            original_meta: None,
         };
         let ddl = Some(crate::drivers::generate_table_design_ddl(
             DbEngine::Postgres,
@@ -819,12 +1163,13 @@ impl SqlDriver for PostgresDriver {
 
         for stmt_sql in statements {
             let stmt_start = Instant::now();
-            let upper = stmt_sql.trim_start().to_uppercase();
+            let upper = strip_leading_sql_comments(&stmt_sql).to_uppercase();
             let expects_rows = upper.starts_with("SELECT")
                 || upper.starts_with("WITH")
                 || upper.starts_with("SHOW")
                 || upper.starts_with("EXPLAIN")
                 || upper.starts_with("VALUES")
+                || upper.starts_with("TABLE")
                 || upper.contains(" RETURNING ");
 
             if expects_rows {
@@ -930,13 +1275,37 @@ impl SqlDriver for PostgresDriver {
 
     async fn explain_query(&self, database: Option<&str>, sql: &str) -> Result<ExplainPlanResult> {
         let start = Instant::now();
-        let client = self.get_client(database).await?;
+        let db = database
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or(&self.default_db);
+        // Use an isolated connection wrapped in BEGIN ... ROLLBACK so EXPLAIN ANALYZE
+        // can never commit mutations or interfere with concurrent queries.
+        let client = self.open_client(db).await?;
         let trimmed = sql.trim().trim_end_matches(';');
-        let explain_sql = format!("EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) {}", trimmed);
-        let row = client
-            .query_one(&explain_sql, &[])
-            .await
-            .map_err(map_pg_error)?;
+        let upper = strip_leading_sql_comments(trimmed).to_uppercase();
+        let is_read_only = upper.starts_with("SELECT")
+            || upper.starts_with("VALUES")
+            || upper.starts_with("TABLE");
+        let explain_sql = if is_read_only {
+            format!("EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) {}", trimmed)
+        } else {
+            // For DML/CTE/unknown statements, still wrap in rolled-back tx and skip ANALYZE on DDL
+            let is_ddl = upper.starts_with("CREATE")
+                || upper.starts_with("ALTER")
+                || upper.starts_with("DROP")
+                || upper.starts_with("TRUNCATE");
+            if is_ddl {
+                format!("EXPLAIN (FORMAT JSON) {}", trimmed)
+            } else {
+                format!("EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) {}", trimmed)
+            }
+        };
+
+        client.batch_execute("BEGIN;").await.map_err(map_pg_error)?;
+        let query_res = client.query_one(&explain_sql, &[]).await;
+        let _ = client.batch_execute("ROLLBACK;").await;
+
+        let row = query_res.map_err(map_pg_error)?;
         let raw_json: serde_json::Value = row.try_get(0).map_err(map_pg_error)?;
         let root = raw_json
             .as_array()
@@ -952,7 +1321,13 @@ impl SqlDriver for PostgresDriver {
     }
 
     async fn apply_staged_changes(&self, req: &ApplyChangesRequest) -> Result<u64> {
-        let client = self.get_client(req.database.as_deref()).await?;
+        let db = req
+            .database
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or(&self.default_db);
+        // Use an isolated connection so BEGIN...COMMIT cannot interleave with concurrent queries
+        let client = self.open_client(db).await?;
         let statements = build_staged_change_sql(
             DbEngine::Postgres,
             req.schema.as_deref(),
@@ -1181,7 +1556,21 @@ impl SqlDriver for PostgresDriver {
     }
 
     async fn drop_database(&self, name: &str) -> Result<()> {
-        let client = self.get_client(None).await?;
+        // Evict any cached client connected to the target database before dropping it
+        {
+            let mut guard = self.clients.lock().await;
+            guard.remove(name);
+        }
+        let admin_db = if self.default_db.eq_ignore_ascii_case(name) {
+            if name.eq_ignore_ascii_case("postgres") {
+                "template1"
+            } else {
+                "postgres"
+            }
+        } else {
+            &self.default_db
+        };
+        let client = self.open_client(admin_db).await?;
         client
             .execute(
                 &format!("DROP DATABASE {}", quote_ident(DbEngine::Postgres, name)),

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Code2,
   Database,
@@ -20,6 +20,7 @@ import {
   ZoomOut,
 } from "lucide-react";
 import { api, formatApiError } from "../lib/tauri";
+import { exportPngNative, exportSvgNative } from "../lib/nativeExport";
 import { useWorkbenchStore, type WorkbenchTab } from "../store/useWorkbenchStore";
 import type {
   DbEngine,
@@ -54,16 +55,72 @@ function tableHeight(t: ErTableNode) {
   return HEADER_H + Math.max(t.columns.length, 1) * ROW_H + 10;
 }
 
+function getRelSourceCols(rel: ErRelationship): string[] {
+  if (rel.sourceColumns && rel.sourceColumns.length > 0) {
+    return rel.sourceColumns.map((c) => c.trim()).filter(Boolean);
+  }
+  return rel.sourceColumn
+    .split(",")
+    .map((c) => c.trim())
+    .filter(Boolean);
+}
+
+function getRelTargetCols(rel: ErRelationship): string[] {
+  if (rel.targetColumns && rel.targetColumns.length > 0) {
+    return rel.targetColumns.map((c) => c.trim()).filter(Boolean);
+  }
+  return rel.targetColumn
+    .split(",")
+    .map((c) => c.trim())
+    .filter(Boolean);
+}
+
+interface RelGeometry {
+  d: string;
+  rectX: number;
+  rectY: number;
+  textX: number;
+  textY: number;
+}
+
+function computeRelationshipGeometry(
+  sX: number,
+  sY: number,
+  sColIdx: number,
+  tX: number,
+  tY: number,
+  tColIdx: number
+): RelGeometry {
+  const sRight = sX + CARD_WIDTH;
+  const tRight = tX + CARD_WIDTH;
+  const x1 = sX < tX ? sRight : sX;
+  const x2 = sX < tX ? tX : tRight;
+  const y1 = sY + HEADER_H + 14 + sColIdx * ROW_H;
+  const y2 = tY + HEADER_H + 14 + tColIdx * ROW_H;
+  const cx = (x1 + x2) / 2;
+  const midY = (y1 + y2) / 2;
+  return {
+    d: `M ${x1} ${y1} C ${cx} ${y1}, ${cx} ${y2}, ${x2} ${y2}`,
+    rectX: cx - 22,
+    rectY: midY - 10,
+    textX: cx,
+    textY: midY + 3,
+  };
+}
+
 function buildExportSvg(model: ErModel): string {
   if (model.tables.length === 0) {
     return `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="200"><rect width="100%" height="100%" fill="#18191c"/><text x="30" y="100" fill="#a1a1aa" font-family="sans-serif" font-size="14">Empty ER Model</text></svg>`;
   }
-  const maxX =
-    Math.max(...model.tables.map((t) => t.x + CARD_WIDTH)) + 80;
-  const maxY =
-    Math.max(...model.tables.map((t) => t.y + tableHeight(t))) + 80;
-  const w = Math.max(800, Math.ceil(maxX));
-  const h = Math.max(500, Math.ceil(maxY));
+  const pad = 60;
+  const minX = Math.min(...model.tables.map((t) => t.x));
+  const minY = Math.min(...model.tables.map((t) => t.y));
+  const maxX = Math.max(...model.tables.map((t) => t.x + CARD_WIDTH));
+  const maxY = Math.max(...model.tables.map((t) => t.y + tableHeight(t)));
+  const offsetX = pad - minX;
+  const offsetY = pad - minY;
+  const w = Math.max(800, Math.ceil(maxX - minX + pad * 2));
+  const h = Math.max(500, Math.ceil(maxY - minY + pad * 2));
 
   const esc = (s: string) =>
     s
@@ -78,38 +135,47 @@ function buildExportSvg(model: ErModel): string {
       const s = tableMap.get(r.sourceTableId);
       const t = tableMap.get(r.targetTableId);
       if (!s || !t) return "";
-      const x1 = s.x + CARD_WIDTH / 2;
-      const y1 = s.y + HEADER_H + ROW_H;
-      const x2 = t.x + CARD_WIDTH / 2;
-      const y2 = t.y + HEADER_H + ROW_H;
-      const mx = (x1 + x2) / 2;
+      const sFirst = getRelSourceCols(r)[0] ?? "";
+      const tFirst = getRelTargetCols(r)[0] ?? "";
+      const sColIdx = Math.max(0, s.columns.findIndex((c) => c.name === sFirst));
+      const tColIdx = Math.max(0, t.columns.findIndex((c) => c.name === tFirst));
+      const geom = computeRelationshipGeometry(
+        s.x + offsetX,
+        s.y + offsetY,
+        sColIdx,
+        t.x + offsetX,
+        t.y + offsetY,
+        tColIdx
+      );
       const label =
         r.cardinality === "one_to_one"
           ? "1:1"
           : r.cardinality === "many_to_many"
           ? "N:M"
           : "N:1";
-      return `<path d="M ${x1} ${y1} C ${mx} ${y1}, ${mx} ${y2}, ${x2} ${y2}" fill="none" stroke="#818cf8" stroke-width="2" />
-      <text x="${mx}" y="${(y1 + y2) / 2 - 4}" fill="#c7d2fe" font-family="monospace" font-size="11" text-anchor="middle">${esc(label)}</text>`;
+      return `<path d="${geom.d}" fill="none" stroke="#818cf8" stroke-width="2" />
+      <text x="${geom.textX}" y="${geom.textY - 4}" fill="#c7d2fe" font-family="monospace" font-size="11" text-anchor="middle">${esc(label)}</text>`;
     })
     .join("\n");
 
   const nodes = model.tables
     .map((t) => {
+      const tx = t.x + offsetX;
+      const ty = t.y + offsetY;
       const th = tableHeight(t);
       const colColor = t.color || "#3b82f6";
       const rows = t.columns
         .map((c, idx) => {
-          const ry = t.y + HEADER_H + 16 + idx * ROW_H;
+          const ry = ty + HEADER_H + 16 + idx * ROW_H;
           const prefix = c.isPrimaryKey ? "PK " : "";
-          return `<text x="${t.x + 10}" y="${ry}" fill="${c.isPrimaryKey ? "#fbbf24" : "#e4e4e7"}" font-family="monospace" font-size="11">${esc(prefix + c.name)}</text>
-          <text x="${t.x + CARD_WIDTH - 10}" y="${ry}" fill="#a1a1aa" font-family="monospace" font-size="10" text-anchor="end">${esc(c.dataType)}${c.nullable ? "?" : ""}</text>`;
+          return `<text x="${tx + 10}" y="${ry}" fill="${c.isPrimaryKey ? "#fbbf24" : "#e4e4e7"}" font-family="monospace" font-size="11">${esc(prefix + c.name)}</text>
+          <text x="${tx + CARD_WIDTH - 10}" y="${ry}" fill="#a1a1aa" font-family="monospace" font-size="10" text-anchor="end">${esc(c.dataType)}${c.nullable ? "?" : ""}</text>`;
         })
         .join("\n");
       return `<g>
-        <rect x="${t.x}" y="${t.y}" width="${CARD_WIDTH}" height="${th}" rx="6" fill="#23252a" stroke="#3f4149" stroke-width="1.5"/>
-        <rect x="${t.x}" y="${t.y}" width="${CARD_WIDTH}" height="${HEADER_H}" rx="6" fill="${esc(colColor)}"/>
-        <text x="${t.x + 10}" y="${t.y + 21}" fill="#ffffff" font-family="sans-serif" font-weight="bold" font-size="12">${esc(t.name)}</text>
+        <rect x="${tx}" y="${ty}" width="${CARD_WIDTH}" height="${th}" rx="6" fill="#23252a" stroke="#3f4149" stroke-width="1.5"/>
+        <rect x="${tx}" y="${ty}" width="${CARD_WIDTH}" height="${HEADER_H}" rx="6" fill="${esc(colColor)}"/>
+        <text x="${tx + 10}" y="${ty + 21}" fill="#ffffff" font-family="sans-serif" font-weight="bold" font-size="12">${esc(t.name)}</text>
         ${rows}
       </g>`;
     })
@@ -121,6 +187,278 @@ function buildExportSvg(model: ErModel): string {
     ${nodes}
   </svg>`;
 }
+
+interface RelDomEntry {
+  path: SVGPathElement | null;
+  rect: SVGRectElement | null;
+  text: SVGTextElement | null;
+}
+
+interface ErTableCardProps {
+  table: ErTableNode;
+  isSelected: boolean;
+  fkCols: Set<string> | undefined;
+  registerCardNode: (id: string, el: HTMLDivElement | null) => void;
+  onCardPointerDown: (e: React.PointerEvent<HTMLDivElement>, table: ErTableNode) => void;
+}
+
+const ErTableCard = React.memo<ErTableCardProps>(
+  ({ table, isSelected, fkCols, registerCardNode, onCardPointerDown }) => {
+    const refCb = useCallback(
+      (el: HTMLDivElement | null) => {
+        registerCardNode(table.id, el);
+      },
+      [registerCardNode, table.id]
+    );
+
+    const handlePointerDown = useCallback(
+      (e: React.PointerEvent<HTMLDivElement>) => {
+        onCardPointerDown(e, table);
+      },
+      [onCardPointerDown, table]
+    );
+
+    return (
+      <div
+        ref={refCb}
+        style={{
+          left: 0,
+          top: 0,
+          width: CARD_WIDTH,
+          transform: `translate3d(${table.x}px, ${table.y}px, 0)`,
+          willChange: "transform",
+          contain: "layout style",
+        }}
+        onPointerDown={handlePointerDown}
+        className={`absolute rounded-md overflow-hidden bg-[#23252a] shadow-lg border ${
+          isSelected
+            ? "border-pink-500 ring-2 ring-pink-500/40 z-20"
+            : "border-[#3a3c44] z-10"
+        }`}
+      >
+        <div
+          style={{ backgroundColor: table.color || "#3b82f6" }}
+          className="h-[34px] px-2.5 flex items-center justify-between text-white font-semibold cursor-move"
+        >
+          <span className="truncate font-mono text-[0.78rem]">{table.name}</span>
+          {table.group && (
+            <span className="text-[0.6rem] bg-black/25 px-1.5 py-0.5 rounded">
+              {table.group}
+            </span>
+          )}
+        </div>
+        <div className="py-1 divide-y divide-zinc-800/70">
+          {table.columns.map((c, idx) => (
+            <div
+              key={`${c.name}-${idx}`}
+              className="h-[24px] px-2.5 flex items-center justify-between gap-2 text-[0.72rem]"
+            >
+              <div className="flex items-center gap-1.5 min-w-0">
+                {c.isPrimaryKey ? (
+                  <KeyRound className="w-3 h-3 text-amber-400 shrink-0" />
+                ) : fkCols?.has(c.name) ? (
+                  <Link2 className="w-3 h-3 text-indigo-400 shrink-0" />
+                ) : (
+                  <span className="w-3 inline-block shrink-0" />
+                )}
+                <span
+                  className={`font-mono truncate ${
+                    c.isPrimaryKey ? "text-amber-200 font-semibold" : "text-zinc-200"
+                  }`}
+                >
+                  {c.name}
+                </span>
+              </div>
+              <span className="font-mono text-[0.66rem] text-zinc-400 shrink-0">
+                {c.dataType}
+                {c.length ? `(${c.length})` : ""}
+                {c.nullable ? "?" : ""}
+              </span>
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  }
+);
+ErTableCard.displayName = "ErTableCard";
+
+interface ErRelationshipLayerProps {
+  relationships: ErRelationship[];
+  tableMap: Map<string, ErTableNode>;
+  selectedRelId: string | null;
+  svgBounds: { minX: number; minY: number; width: number; height: number };
+  patternId: string;
+  relNodesRef: React.MutableRefObject<Map<string, RelDomEntry>>;
+  onSelectRel: (relId: string) => void;
+}
+
+const ErRelationshipLayer = React.memo<ErRelationshipLayerProps>(
+  ({
+    relationships,
+    tableMap,
+    selectedRelId,
+    svgBounds,
+    patternId,
+    relNodesRef,
+    onSelectRel,
+  }) => {
+    const getOrCreateEntry = (id: string): RelDomEntry => {
+      let entry = relNodesRef.current.get(id);
+      if (!entry) {
+        entry = { path: null, rect: null, text: null };
+        relNodesRef.current.set(id, entry);
+      }
+      return entry;
+    };
+
+    return (
+      <svg
+        className="absolute overflow-visible pointer-events-none"
+        style={{
+          left: svgBounds.minX,
+          top: svgBounds.minY,
+          width: svgBounds.width,
+          height: svgBounds.height,
+        }}
+        viewBox={`${svgBounds.minX} ${svgBounds.minY} ${svgBounds.width} ${svgBounds.height}`}
+      >
+        <defs>
+          <pattern
+            id={patternId}
+            width="20"
+            height="20"
+            patternUnits="userSpaceOnUse"
+          >
+            <circle cx="1" cy="1" r="1" fill="rgba(255,255,255,0.08)" />
+          </pattern>
+          <marker
+            id={`${patternId}-crow-many`}
+            viewBox="0 0 12 12"
+            refX="10"
+            refY="6"
+            markerWidth="10"
+            markerHeight="10"
+            orient="auto-start-reverse"
+          >
+            <path
+              d="M 0 6 L 12 1 M 0 6 L 12 6 M 0 6 L 12 11"
+              stroke="#818cf8"
+              strokeWidth="1.5"
+              fill="none"
+            />
+          </marker>
+          <marker
+            id={`${patternId}-crow-one`}
+            viewBox="0 0 10 12"
+            refX="6"
+            refY="6"
+            markerWidth="8"
+            markerHeight="10"
+            orient="auto-start-reverse"
+          >
+            <path
+              d="M 5 1 L 5 11 M 8 1 L 8 11"
+              stroke="#818cf8"
+              strokeWidth="1.5"
+              fill="none"
+            />
+          </marker>
+        </defs>
+
+        {/* Lightweight GPU-composited SVG dot grid (moves/scales with stage, 0 CSS repaint) */}
+        <rect
+          x={svgBounds.minX}
+          y={svgBounds.minY}
+          width={svgBounds.width}
+          height={svgBounds.height}
+          fill={`url(#${patternId})`}
+        />
+
+        {relationships.map((rel) => {
+          const s = tableMap.get(rel.sourceTableId);
+          const t = tableMap.get(rel.targetTableId);
+          if (!s || !t) return null;
+
+          const sFirst = getRelSourceCols(rel)[0] ?? "";
+          const tFirst = getRelTargetCols(rel)[0] ?? "";
+          const sColIdx = Math.max(0, s.columns.findIndex((c) => c.name === sFirst));
+          const tColIdx = Math.max(0, t.columns.findIndex((c) => c.name === tFirst));
+          const geom = computeRelationshipGeometry(s.x, s.y, sColIdx, t.x, t.y, tColIdx);
+          const isSel = rel.id === selectedRelId;
+          const startMarker =
+            rel.cardinality === "one_to_one"
+              ? `url(#${patternId}-crow-one)`
+              : `url(#${patternId}-crow-many)`;
+          const endMarker =
+            rel.cardinality === "many_to_many"
+              ? `url(#${patternId}-crow-many)`
+              : `url(#${patternId}-crow-one)`;
+          const cardLabel =
+            rel.cardinality === "one_to_one"
+              ? "1 : 1"
+              : rel.cardinality === "many_to_many"
+              ? "N : M"
+              : "N : 1";
+
+          return (
+            <g
+              key={rel.id}
+              className="pointer-events-auto cursor-pointer"
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation();
+                onSelectRel(rel.id);
+              }}
+            >
+              <path
+                ref={(el) => {
+                  const entry = getOrCreateEntry(rel.id);
+                  entry.path = el;
+                }}
+                d={geom.d}
+                fill="none"
+                stroke={isSel ? "#f472b6" : "#818cf8"}
+                strokeWidth={isSel ? 3 : 2}
+                markerStart={startMarker}
+                markerEnd={endMarker}
+              />
+              <rect
+                ref={(el) => {
+                  const entry = getOrCreateEntry(rel.id);
+                  entry.rect = el;
+                }}
+                x={geom.rectX}
+                y={geom.rectY}
+                width="44"
+                height="18"
+                rx="4"
+                fill="#1e1f22"
+                stroke={isSel ? "#f472b6" : "#4f46e5"}
+                strokeWidth="1"
+              />
+              <text
+                ref={(el) => {
+                  const entry = getOrCreateEntry(rel.id);
+                  entry.text = el;
+                }}
+                x={geom.textX}
+                y={geom.textY}
+                textAnchor="middle"
+                fill="#e0e7ff"
+                fontSize="10"
+                fontFamily="monospace"
+              >
+                {cardLabel}
+              </text>
+            </g>
+          );
+        })}
+      </svg>
+    );
+  }
+);
+ErRelationshipLayer.displayName = "ErRelationshipLayer";
 
 export const ErDiagramDesigner: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
   const {
@@ -138,7 +476,10 @@ export const ErDiagramDesigner: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
     updateTab,
   } = useWorkbenchStore();
 
-  const sqlConns = connections.filter((c) => c.engine !== "mongodb");
+  const sqlConns = useMemo(
+    () => connections.filter((c) => c.engine !== "mongodb"),
+    [connections]
+  );
 
   const [connId, setConnId] = useState(tab.connectionId ?? sqlConns[0]?.id ?? "");
   const [database, setDatabase] = useState(tab.database ?? "");
@@ -162,12 +503,27 @@ export const ErDiagramDesigner: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
   const [selectedRelId, setSelectedRelId] = useState<string | null>(null);
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
-  const canvasRef = useRef<HTMLDivElement | null>(null);
-  const zoomRef = useRef(1);
-  const panRef = useRef({ x: 0, y: 0 });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // Refs for zero-React-re-render 60fps pan, zoom, and table dragging
+  const canvasRef = useRef<HTMLDivElement | null>(null);
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const zoomLabelRef = useRef<HTMLButtonElement | null>(null);
+  const zoomRef = useRef(1);
+  const panRef = useRef({ x: 0, y: 0 });
+  const stageRafRef = useRef<number | null>(null);
+  const wheelCommitTimerRef = useRef<number | null>(null);
+  const cardNodesRef = useRef<Map<string, HTMLDivElement>>(new Map());
+  const relNodesRef = useRef<Map<string, RelDomEntry>>(new Map());
+  const modelRef = useRef<ErModel>(model);
+  modelRef.current = model;
+
   const cleanModelSigRef = useRef<string | null>(null);
+  const patternId = useMemo(
+    () => `er-grid-${tab.id.replace(/[^a-zA-Z0-9_-]/g, "")}`,
+    [tab.id]
+  );
 
   useEffect(() => {
     const sig = JSON.stringify({
@@ -185,39 +541,82 @@ export const ErDiagramDesigner: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
     }
   }, [model.name, model.tables, model.relationships, tab.dirty, tab.id, updateTab]);
 
+  // Direct DOM transform writer coalesced via requestAnimationFrame
+  const scheduleStageTransform = useCallback(() => {
+    if (stageRafRef.current !== null) return;
+    stageRafRef.current = window.requestAnimationFrame(() => {
+      stageRafRef.current = null;
+      const stage = stageRef.current;
+      if (stage) {
+        const { x, y } = panRef.current;
+        const z = zoomRef.current;
+        stage.style.transform = `translate3d(${x}px, ${y}px, 0) scale(${z})`;
+      }
+      if (zoomLabelRef.current) {
+        zoomLabelRef.current.textContent = `${Math.round(zoomRef.current * 100)}%`;
+      }
+    });
+  }, []);
+
+  const scheduleWheelCommit = useCallback(() => {
+    if (wheelCommitTimerRef.current !== null) {
+      window.clearTimeout(wheelCommitTimerRef.current);
+    }
+    wheelCommitTimerRef.current = window.setTimeout(() => {
+      wheelCommitTimerRef.current = null;
+      setZoom(zoomRef.current);
+      setPan({ ...panRef.current });
+    }, 120);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (stageRafRef.current !== null) window.cancelAnimationFrame(stageRafRef.current);
+      if (wheelCommitTimerRef.current !== null) window.clearTimeout(wheelCommitTimerRef.current);
+    };
+  }, []);
+
+  // Sync stage DOM whenever React state pan/zoom is committed programmatically
   useEffect(() => {
     zoomRef.current = zoom;
-  }, [zoom]);
-
-  useEffect(() => {
     panRef.current = pan;
-  }, [pan]);
-
-  const zoomAtPoint = useCallback((nextZoomRaw: number, clientX?: number, clientY?: number) => {
-    const el = canvasRef.current;
-    const oldZoom = zoomRef.current;
-    const newZoom = Math.min(3.0, Math.max(0.25, +nextZoomRaw.toFixed(4)));
-    if (newZoom === oldZoom) return;
-    if (el) {
-      const rect = el.getBoundingClientRect();
-      const mouseX = clientX !== undefined ? clientX - rect.left : rect.width / 2;
-      const mouseY = clientY !== undefined ? clientY - rect.top : rect.height / 2;
-      const oldPan = panRef.current;
-      const worldX = (mouseX - oldPan.x) / oldZoom;
-      const worldY = (mouseY - oldPan.y) / oldZoom;
-      const nextPan = {
-        x: mouseX - worldX * newZoom,
-        y: mouseY - worldY * newZoom,
-      };
-      zoomRef.current = newZoom;
-      panRef.current = nextPan;
-      setZoom(newZoom);
-      setPan(nextPan);
-    } else {
-      zoomRef.current = newZoom;
-      setZoom(newZoom);
+    if (stageRef.current) {
+      stageRef.current.style.transform = `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`;
     }
-  }, []);
+    if (zoomLabelRef.current) {
+      zoomLabelRef.current.textContent = `${Math.round(zoom * 100)}%`;
+    }
+  }, [pan, zoom]);
+
+  const zoomAtPoint = useCallback(
+    (nextZoomRaw: number, clientX?: number, clientY?: number, immediateCommit = true) => {
+      const el = canvasRef.current;
+      const oldZoom = zoomRef.current;
+      const newZoom = Math.min(3.0, Math.max(0.25, +nextZoomRaw.toFixed(4)));
+      if (newZoom === oldZoom) return;
+      if (el) {
+        const rect = el.getBoundingClientRect();
+        const mouseX = clientX !== undefined ? clientX - rect.left : rect.width / 2;
+        const mouseY = clientY !== undefined ? clientY - rect.top : rect.height / 2;
+        const oldPan = panRef.current;
+        const worldX = (mouseX - oldPan.x) / oldZoom;
+        const worldY = (mouseY - oldPan.y) / oldZoom;
+        panRef.current = {
+          x: mouseX - worldX * newZoom,
+          y: mouseY - worldY * newZoom,
+        };
+      }
+      zoomRef.current = newZoom;
+      scheduleStageTransform();
+      if (immediateCommit) {
+        setZoom(newZoom);
+        setPan({ ...panRef.current });
+      } else {
+        scheduleWheelCommit();
+      }
+    },
+    [scheduleStageTransform, scheduleWheelCommit]
+  );
 
   const handleFitToView = useCallback(() => {
     const el = canvasRef.current;
@@ -249,7 +648,7 @@ export const ErDiagramDesigner: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
     setPan(nextPan);
   }, [model.tables]);
 
-  // Native wheel listener with passive: false for Ctrl/Cmd+Wheel & trackpad pinch zoom-to-cursor + scroll-to-pan
+  // Native wheel listener (passive: false) -> direct DOM rAF + 120ms debounced commit (0 React re-renders during scroll/pinch)
   useEffect(() => {
     const el = canvasRef.current;
     if (!el) return;
@@ -257,21 +656,21 @@ export const ErDiagramDesigner: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
       e.preventDefault();
       if (e.ctrlKey || e.metaKey) {
         const factor = Math.exp(-e.deltaY * 0.0025);
-        zoomAtPoint(zoomRef.current * factor, e.clientX, e.clientY);
+        zoomAtPoint(zoomRef.current * factor, e.clientX, e.clientY, false);
       } else {
         const dx = e.shiftKey && e.deltaX === 0 ? e.deltaY : e.deltaX;
         const dy = e.shiftKey && e.deltaX === 0 ? 0 : e.deltaY;
-        const nextPan = {
+        panRef.current = {
           x: panRef.current.x - dx,
           y: panRef.current.y - dy,
         };
-        panRef.current = nextPan;
-        setPan(nextPan);
+        scheduleStageTransform();
+        scheduleWheelCommit();
       }
     };
     el.addEventListener("wheel", onWheel, { passive: false });
     return () => el.removeEventListener("wheel", onWheel);
-  }, [zoomAtPoint]);
+  }, [zoomAtPoint, scheduleStageTransform, scheduleWheelCommit]);
 
   // Keyboard shortcuts when ER Diagram tab is active: Ctrl/Cmd + =/+, -, 0
   useEffect(() => {
@@ -290,13 +689,13 @@ export const ErDiagramDesigner: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
       }
       if (e.key === "=" || e.key === "+") {
         e.preventDefault();
-        zoomAtPoint(zoomRef.current + 0.15);
+        zoomAtPoint(zoomRef.current + 0.15, undefined, undefined, true);
       } else if (e.key === "-") {
         e.preventDefault();
-        zoomAtPoint(zoomRef.current - 0.15);
+        zoomAtPoint(zoomRef.current - 0.15, undefined, undefined, true);
       } else if (e.key === "0") {
         e.preventDefault();
-        zoomAtPoint(1);
+        zoomAtPoint(1, undefined, undefined, true);
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -308,15 +707,182 @@ export const ErDiagramDesigner: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
   const [syncPlan, setSyncPlan] = useState<StructureSyncPlan | null>(null);
   const [showModelsDrawer, setShowModelsDrawer] = useState(false);
 
-  // Dragging state
-  const dragRef = useRef<{
-    kind: "table" | "pan";
-    tableId?: string;
-    startX: number;
-    startY: number;
-    origX: number;
-    origY: number;
-  } | null>(null);
+  const registerCardNode = useCallback((id: string, el: HTMLDivElement | null) => {
+    if (el) {
+      cardNodesRef.current.set(id, el);
+    } else {
+      cardNodesRef.current.delete(id);
+    }
+  }, []);
+
+  // Start window Pointer Events pan drag (0 React re-renders during drag)
+  const handleCanvasPointerDown = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      if (document.activeElement instanceof HTMLElement) {
+        document.activeElement.blur();
+      }
+      window.getSelection()?.removeAllRanges();
+      setSelectedTableId(null);
+      setSelectedRelId(null);
+
+      const startX = e.clientX;
+      const startY = e.clientY;
+      const origX = panRef.current.x;
+      const origY = panRef.current.y;
+      let moved = false;
+
+      const prevUserSelect = document.body.style.userSelect;
+      document.body.style.userSelect = "none";
+
+      const onPointerMove = (ev: PointerEvent) => {
+        ev.preventDefault();
+        moved = true;
+        panRef.current = {
+          x: origX + (ev.clientX - startX),
+          y: origY + (ev.clientY - startY),
+        };
+        scheduleStageTransform();
+      };
+
+      const onPointerUp = () => {
+        document.body.style.userSelect = prevUserSelect;
+        window.removeEventListener("pointermove", onPointerMove);
+        window.removeEventListener("pointerup", onPointerUp);
+        window.removeEventListener("pointercancel", onPointerUp);
+        if (moved) {
+          setPan({ ...panRef.current });
+        }
+      };
+
+      window.addEventListener("pointermove", onPointerMove);
+      window.addEventListener("pointerup", onPointerUp);
+      window.addEventListener("pointercancel", onPointerUp);
+    },
+    [scheduleStageTransform]
+  );
+
+  // Start window Pointer Events table card drag with direct DOM transform + selective connected SVG line updates
+  const handleCardPointerDown = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>, table: ErTableNode) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (document.activeElement instanceof HTMLElement) {
+        document.activeElement.blur();
+      }
+      window.getSelection()?.removeAllRanges();
+      setSelectedTableId(table.id);
+      setSelectedRelId(null);
+
+      const startX = e.clientX;
+      const startY = e.clientY;
+      const origX = table.x;
+      const origY = table.y;
+      let curX = origX;
+      let curY = origY;
+      let moved = false;
+      let dragRaf: number | null = null;
+
+      const prevUserSelect = document.body.style.userSelect;
+      document.body.style.userSelect = "none";
+
+      // Precompute only relationships connected to this dragged table
+      const curModel = modelRef.current;
+      const tblLookup = new Map(curModel.tables.map((t) => [t.id, t]));
+      const connectedRels = curModel.relationships
+        .filter((r) => r.sourceTableId === table.id || r.targetTableId === table.id)
+        .map((r) => {
+          const s = tblLookup.get(r.sourceTableId);
+          const t = tblLookup.get(r.targetTableId);
+          if (!s || !t) return null;
+          const sFirst = getRelSourceCols(r)[0] ?? "";
+          const tFirst = getRelTargetCols(r)[0] ?? "";
+          return {
+            id: r.id,
+            isSource: r.sourceTableId === table.id,
+            isTarget: r.targetTableId === table.id,
+            sX: s.x,
+            sY: s.y,
+            sColIdx: Math.max(0, s.columns.findIndex((c) => c.name === sFirst)),
+            tX: t.x,
+            tY: t.y,
+            tColIdx: Math.max(0, t.columns.findIndex((c) => c.name === tFirst)),
+          };
+        })
+        .filter((x): x is NonNullable<typeof x> => x !== null);
+
+      const applyCardFrame = () => {
+        dragRaf = null;
+        const cardEl = cardNodesRef.current.get(table.id);
+        if (cardEl) {
+          cardEl.style.transform = `translate3d(${curX}px, ${curY}px, 0)`;
+        }
+        for (const cr of connectedRels) {
+          const dom = relNodesRef.current.get(cr.id);
+          if (!dom) continue;
+          const sX = cr.isSource ? curX : cr.sX;
+          const sY = cr.isSource ? curY : cr.sY;
+          const tX = cr.isTarget ? curX : cr.tX;
+          const tY = cr.isTarget ? curY : cr.tY;
+          const geom = computeRelationshipGeometry(sX, sY, cr.sColIdx, tX, tY, cr.tColIdx);
+          if (dom.path) dom.path.setAttribute("d", geom.d);
+          if (dom.rect) {
+            dom.rect.setAttribute("x", String(geom.rectX));
+            dom.rect.setAttribute("y", String(geom.rectY));
+          }
+          if (dom.text) {
+            dom.text.setAttribute("x", String(geom.textX));
+            dom.text.setAttribute("y", String(geom.textY));
+          }
+        }
+      };
+
+      const onPointerMove = (ev: PointerEvent) => {
+        ev.preventDefault();
+        const z = zoomRef.current || 1;
+        const nx = Math.round(origX + (ev.clientX - startX) / z);
+        const ny = Math.round(origY + (ev.clientY - startY) / z);
+        if (nx === curX && ny === curY) return;
+        curX = nx;
+        curY = ny;
+        moved = true;
+        if (dragRaf === null) {
+          dragRaf = window.requestAnimationFrame(applyCardFrame);
+        }
+      };
+
+      const onPointerUp = () => {
+        document.body.style.userSelect = prevUserSelect;
+        window.removeEventListener("pointermove", onPointerMove);
+        window.removeEventListener("pointerup", onPointerUp);
+        window.removeEventListener("pointercancel", onPointerUp);
+        if (dragRaf !== null) {
+          window.cancelAnimationFrame(dragRaf);
+          dragRaf = null;
+        }
+        if (moved) {
+          setModel((m) => ({
+            ...m,
+            tables: m.tables.map((t) =>
+              t.id === table.id ? { ...t, x: curX, y: curY } : t
+            ),
+          }));
+        }
+      };
+
+      window.addEventListener("pointermove", onPointerMove);
+      window.addEventListener("pointerup", onPointerUp);
+      window.addEventListener("pointercancel", onPointerUp);
+    },
+    []
+  );
+
+  const handleSelectRel = useCallback((relId: string) => {
+    setSelectedRelId(relId);
+    setSelectedTableId(null);
+  }, []);
 
   const conn = sqlConns.find((c) => c.id === connId);
   const dbs = databasesByConn[connId] ?? [];
@@ -511,13 +1077,18 @@ export const ErDiagramDesigner: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
     const src =
       model.tables.find((t) => t.id === selectedTableId) ?? model.tables[0];
     const tgt = model.tables.find((t) => t.id !== src.id) ?? model.tables[1];
+    const srcCol = src.columns[0]?.name ?? "id";
+    const tgtCol =
+      tgt.columns.find((c) => c.isPrimaryKey)?.name ?? tgt.columns[0]?.name ?? "id";
     const rel: ErRelationship = {
       id: makeId(),
       name: `fk_${src.name}_${tgt.name}`,
       sourceTableId: src.id,
-      sourceColumn: src.columns[0]?.name ?? "id",
+      sourceColumn: srcCol,
+      sourceColumns: [srcCol],
       targetTableId: tgt.id,
-      targetColumn: tgt.columns.find((c) => c.isPrimaryKey)?.name ?? tgt.columns[0]?.name ?? "id",
+      targetColumn: tgtCol,
+      targetColumns: [tgtCol],
       cardinality: "one_to_many",
       onUpdate: "CASCADE",
       onDelete: "RESTRICT",
@@ -527,39 +1098,28 @@ export const ErDiagramDesigner: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
     setSelectedTableId(null);
   };
 
-  const handleExportSvg = () => {
-    const svg = buildExportSvg(model);
-    const blob = new Blob([svg], { type: "image/svg+xml;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `${model.name.replace(/\s+/g, "_")}.svg`;
-    a.click();
-    URL.revokeObjectURL(url);
+  const handleExportSvg = async () => {
+    try {
+      const svg = buildExportSvg(model);
+      const savedPath = await exportSvgNative(svg, model.name || "er_diagram");
+      if (savedPath) {
+        addLog("success", `Exported ER Diagram SVG to ${savedPath}`);
+      }
+    } catch (e) {
+      setError(formatApiError(e));
+    }
   };
 
-  const handleExportPng = () => {
-    const svg = buildExportSvg(model);
-    const img = new Image();
-    const blob = new Blob([svg], { type: "image/svg+xml;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    img.onload = () => {
-      const canvas = document.createElement("canvas");
-      canvas.width = img.width * 2;
-      canvas.height = img.height * 2;
-      const ctx = canvas.getContext("2d");
-      if (ctx) {
-        ctx.scale(2, 2);
-        ctx.drawImage(img, 0, 0);
-        const pngUrl = canvas.toDataURL("image/png");
-        const a = document.createElement("a");
-        a.href = pngUrl;
-        a.download = `${model.name.replace(/\s+/g, "_")}.png`;
-        a.click();
+  const handleExportPng = async () => {
+    try {
+      const svg = buildExportSvg(model);
+      const savedPath = await exportPngNative(svg, model.name || "er_diagram");
+      if (savedPath) {
+        addLog("success", `Exported ER Diagram PNG to ${savedPath}`);
       }
-      URL.revokeObjectURL(url);
-    };
-    img.src = url;
+    } catch (e) {
+      setError(formatApiError(e));
+    }
   };
 
   const handleExportPdf = () => {
@@ -572,34 +1132,14 @@ export const ErDiagramDesigner: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
     win.document.close();
   };
 
-  const onCanvasMouseMove = (e: React.MouseEvent) => {
-    const d = dragRef.current;
-    if (!d) return;
-    if (d.kind === "pan") {
-      setPan({
-        x: d.origX + (e.clientX - d.startX),
-        y: d.origY + (e.clientY - d.startY),
-      });
-    } else if (d.kind === "table" && d.tableId) {
-      const dx = (e.clientX - d.startX) / zoom;
-      const dy = (e.clientY - d.startY) / zoom;
-      setModel((m) => ({
-        ...m,
-        tables: m.tables.map((t) =>
-          t.id === d.tableId
-            ? { ...t, x: Math.max(0, Math.round(d.origX + dx)), y: Math.max(0, Math.round(d.origY + dy)) }
-            : t
-        ),
-      }));
-    }
-  };
-
-  const onCanvasMouseUp = () => {
-    dragRef.current = null;
-  };
-
-  const selectedTable = model.tables.find((t) => t.id === selectedTableId) ?? null;
-  const selectedRel = model.relationships.find((r) => r.id === selectedRelId) ?? null;
+  const selectedTable = useMemo(
+    () => model.tables.find((t) => t.id === selectedTableId) ?? null,
+    [model.tables, selectedTableId]
+  );
+  const selectedRel = useMemo(
+    () => model.relationships.find((r) => r.id === selectedRelId) ?? null,
+    [model.relationships, selectedRelId]
+  );
 
   const updateSelectedTable = (patch: Partial<ErTableNode>) => {
     if (!selectedTableId) return;
@@ -621,7 +1161,53 @@ export const ErDiagramDesigner: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
     }));
   };
 
-  const tableMap = new Map(model.tables.map((t) => [t.id, t]));
+  // Memoized lookups (O(1) per table card, no O(T*R) recomputation per render)
+  const tableMap = useMemo(
+    () => new Map(model.tables.map((t) => [t.id, t])),
+    [model.tables]
+  );
+
+  const fkColsByTable = useMemo(() => {
+    const map = new Map<string, Set<string>>();
+    for (const rel of model.relationships) {
+      let set = map.get(rel.sourceTableId);
+      if (!set) {
+        set = new Set<string>();
+        map.set(rel.sourceTableId, set);
+      }
+      for (const col of getRelSourceCols(rel)) {
+        set.add(col);
+      }
+    }
+    return map;
+  }, [model.relationships]);
+
+  // Dynamic SVG bounding box sized to model with generous margin (replaces hardcoded 4000x4000)
+  const svgBounds = useMemo(() => {
+    if (model.tables.length === 0) {
+      return { minX: -1200, minY: -800, width: 3200, height: 2200 };
+    }
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (const t of model.tables) {
+      if (t.x < minX) minX = t.x;
+      if (t.y < minY) minY = t.y;
+      if (t.x + CARD_WIDTH > maxX) maxX = t.x + CARD_WIDTH;
+      const bottom = t.y + tableHeight(t);
+      if (bottom > maxY) maxY = bottom;
+    }
+    const pad = 1200;
+    const x0 = Math.floor(minX - pad);
+    const y0 = Math.floor(minY - pad);
+    return {
+      minX: x0,
+      minY: y0,
+      width: Math.max(2400, Math.ceil(maxX + pad - x0)),
+      height: Math.max(1800, Math.ceil(maxY + pad - y0)),
+    };
+  }, [model.tables]);
 
   return (
     <div className="h-full flex flex-col bg-white dark:bg-[#1e1f22] text-xs overflow-hidden">
@@ -754,21 +1340,22 @@ export const ErDiagramDesigner: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
           </div>
           <div className="flex items-center rounded border border-zinc-300 dark:border-[#3b3d44] overflow-hidden">
             <button
-              onClick={() => zoomAtPoint(zoomRef.current - 0.15)}
+              onClick={() => zoomAtPoint(zoomRef.current - 0.15, undefined, undefined, true)}
               title="Zoom Out (Ctrl+-)"
               className="h-7 px-1.5 hover:bg-zinc-200 dark:hover:bg-[#32343a] cursor-pointer"
             >
               <ZoomOut className="w-3.5 h-3.5" />
             </button>
             <button
-              onClick={() => zoomAtPoint(1)}
+              ref={zoomLabelRef}
+              onClick={() => zoomAtPoint(1, undefined, undefined, true)}
               title="Reset zoom to 100% (Ctrl+0)"
               className="h-7 px-1.5 font-mono text-[0.7rem] hover:bg-zinc-200 dark:hover:bg-[#32343a] cursor-pointer"
             >
               {Math.round(zoom * 100)}%
             </button>
             <button
-              onClick={() => zoomAtPoint(zoomRef.current + 0.15)}
+              onClick={() => zoomAtPoint(zoomRef.current + 0.15, undefined, undefined, true)}
               title="Zoom In (Ctrl++)"
               className="h-7 px-1.5 hover:bg-zinc-200 dark:hover:bg-[#32343a] cursor-pointer"
             >
@@ -842,35 +1429,14 @@ export const ErDiagramDesigner: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
           </div>
         )}
 
-        {/* Interactive Canvas */}
+        {/* Interactive 60fps Canvas */}
         <div
           ref={canvasRef}
-          className="flex-1 relative overflow-hidden bg-[#16171a] select-none cursor-grab active:cursor-grabbing"
-          style={{
-            backgroundImage:
-              "radial-gradient(rgba(255,255,255,0.08) 1px, transparent 1px)",
-            backgroundSize: `${20 * zoom}px ${20 * zoom}px`,
-            backgroundPosition: `${pan.x}px ${pan.y}px`,
-          }}
-          onMouseDown={(e) => {
-            if (e.target === e.currentTarget) {
-              setSelectedTableId(null);
-              setSelectedRelId(null);
-              dragRef.current = {
-                kind: "pan",
-                startX: e.clientX,
-                startY: e.clientY,
-                origX: pan.x,
-                origY: pan.y,
-              };
-            }
-          }}
-          onMouseMove={onCanvasMouseMove}
-          onMouseUp={onCanvasMouseUp}
-          onMouseLeave={onCanvasMouseUp}
+          className="flex-1 relative overflow-hidden bg-[#16171a] select-none cursor-grab active:cursor-grabbing touch-none"
+          onPointerDown={handleCanvasPointerDown}
         >
           {model.tables.length === 0 && (
-            <div className="absolute inset-0 flex flex-col items-center justify-center text-zinc-500 gap-2 pointer-events-none">
+            <div className="absolute inset-0 flex flex-col items-center justify-center text-zinc-500 gap-2 pointer-events-none z-10">
               <Network className="w-10 h-10 opacity-30" />
               <p className="text-sm font-medium text-zinc-400">
                 Visual ER Diagram Canvas
@@ -883,209 +1449,37 @@ export const ErDiagramDesigner: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
           )}
 
           <div
+            ref={stageRef}
             style={{
-              transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
+              transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
               transformOrigin: "0 0",
+              willChange: "transform",
+              contain: "layout style",
             }}
             className="absolute inset-0"
           >
-            {/* Crow's Foot Relationship SVG Layer */}
-            <svg
-              className="absolute inset-0 overflow-visible pointer-events-none"
-              width="4000"
-              height="4000"
-            >
-              <defs>
-                <marker
-                  id="crow-many"
-                  viewBox="0 0 12 12"
-                  refX="10"
-                  refY="6"
-                  markerWidth="10"
-                  markerHeight="10"
-                  orient="auto-start-reverse"
-                >
-                  <path
-                    d="M 0 6 L 12 1 M 0 6 L 12 6 M 0 6 L 12 11"
-                    stroke="#818cf8"
-                    strokeWidth="1.5"
-                    fill="none"
-                  />
-                </marker>
-                <marker
-                  id="crow-one"
-                  viewBox="0 0 10 12"
-                  refX="6"
-                  refY="6"
-                  markerWidth="8"
-                  markerHeight="10"
-                  orient="auto-start-reverse"
-                >
-                  <path
-                    d="M 5 1 L 5 11 M 8 1 L 8 11"
-                    stroke="#818cf8"
-                    strokeWidth="1.5"
-                    fill="none"
-                  />
-                </marker>
-              </defs>
-              {model.relationships.map((rel) => {
-                const s = tableMap.get(rel.sourceTableId);
-                const t = tableMap.get(rel.targetTableId);
-                if (!s || !t) return null;
-                const sColIdx = Math.max(
-                  0,
-                  s.columns.findIndex((c) => c.name === rel.sourceColumn)
-                );
-                const tColIdx = Math.max(
-                  0,
-                  t.columns.findIndex((c) => c.name === rel.targetColumn)
-                );
-                const sRight = s.x + CARD_WIDTH;
-                const tRight = t.x + CARD_WIDTH;
-                const x1 = s.x < t.x ? sRight : s.x;
-                const x2 = s.x < t.x ? t.x : tRight;
-                const y1 = s.y + HEADER_H + 14 + sColIdx * ROW_H;
-                const y2 = t.y + HEADER_H + 14 + tColIdx * ROW_H;
-                const cx = (x1 + x2) / 2;
-                const isSel = rel.id === selectedRelId;
-                const startMarker =
-                  rel.cardinality === "one_to_one"
-                    ? "url(#crow-one)"
-                    : "url(#crow-many)";
-                const endMarker =
-                  rel.cardinality === "many_to_many"
-                    ? "url(#crow-many)"
-                    : "url(#crow-one)";
-                const cardLabel =
-                  rel.cardinality === "one_to_one"
-                    ? "1 : 1"
-                    : rel.cardinality === "many_to_many"
-                    ? "N : M"
-                    : "N : 1";
+            {/* Memoized Crow's Foot Relationship & SVG Grid Layer */}
+            <ErRelationshipLayer
+              relationships={model.relationships}
+              tableMap={tableMap}
+              selectedRelId={selectedRelId}
+              svgBounds={svgBounds}
+              patternId={patternId}
+              relNodesRef={relNodesRef}
+              onSelectRel={handleSelectRel}
+            />
 
-                return (
-                  <g
-                    key={rel.id}
-                    className="pointer-events-auto cursor-pointer"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setSelectedRelId(rel.id);
-                      setSelectedTableId(null);
-                    }}
-                  >
-                    <path
-                      d={`M ${x1} ${y1} C ${cx} ${y1}, ${cx} ${y2}, ${x2} ${y2}`}
-                      fill="none"
-                      stroke={isSel ? "#f472b6" : "#818cf8"}
-                      strokeWidth={isSel ? 3 : 2}
-                      markerStart={startMarker}
-                      markerEnd={endMarker}
-                    />
-                    <rect
-                      x={cx - 22}
-                      y={(y1 + y2) / 2 - 10}
-                      width="44"
-                      height="18"
-                      rx="4"
-                      fill="#1e1f22"
-                      stroke={isSel ? "#f472b6" : "#4f46e5"}
-                      strokeWidth="1"
-                    />
-                    <text
-                      x={cx}
-                      y={(y1 + y2) / 2 + 3}
-                      textAnchor="middle"
-                      fill="#e0e7ff"
-                      fontSize="10"
-                      fontFamily="monospace"
-                    >
-                      {cardLabel}
-                    </text>
-                  </g>
-                );
-              })}
-            </svg>
-
-            {/* Draggable Table Entity Cards */}
-            {model.tables.map((t) => {
-              const isSel = t.id === selectedTableId;
-              const fkCols = new Set(
-                model.relationships
-                  .filter((r) => r.sourceTableId === t.id)
-                  .map((r) => r.sourceColumn)
-              );
-              return (
-                <div
-                  key={t.id}
-                  style={{ left: t.x, top: t.y, width: CARD_WIDTH }}
-                  onMouseDown={(e) => {
-                    e.stopPropagation();
-                    setSelectedTableId(t.id);
-                    setSelectedRelId(null);
-                    dragRef.current = {
-                      kind: "table",
-                      tableId: t.id,
-                      startX: e.clientX,
-                      startY: e.clientY,
-                      origX: t.x,
-                      origY: t.y,
-                    };
-                  }}
-                  className={`absolute rounded-md overflow-hidden bg-[#23252a] shadow-lg border transition-shadow ${
-                    isSel
-                      ? "border-pink-500 ring-2 ring-pink-500/40 z-20"
-                      : "border-[#3a3c44] z-10"
-                  }`}
-                >
-                  <div
-                    style={{ backgroundColor: t.color || "#3b82f6" }}
-                    className="h-[34px] px-2.5 flex items-center justify-between text-white font-semibold cursor-move"
-                  >
-                    <span className="truncate font-mono text-[0.78rem]">
-                      {t.name}
-                    </span>
-                    {t.group && (
-                      <span className="text-[0.6rem] bg-black/25 px-1.5 py-0.5 rounded">
-                        {t.group}
-                      </span>
-                    )}
-                  </div>
-                  <div className="py-1 divide-y divide-zinc-800/70">
-                    {t.columns.map((c, idx) => (
-                      <div
-                        key={idx}
-                        className="h-[24px] px-2.5 flex items-center justify-between gap-2 text-[0.72rem]"
-                      >
-                        <div className="flex items-center gap-1.5 min-w-0">
-                          {c.isPrimaryKey ? (
-                            <KeyRound className="w-3 h-3 text-amber-400 shrink-0" />
-                          ) : fkCols.has(c.name) ? (
-                            <Link2 className="w-3 h-3 text-indigo-400 shrink-0" />
-                          ) : (
-                            <span className="w-3 inline-block shrink-0" />
-                          )}
-                          <span
-                            className={`font-mono truncate ${
-                              c.isPrimaryKey
-                                ? "text-amber-200 font-semibold"
-                                : "text-zinc-200"
-                            }`}
-                          >
-                            {c.name}
-                          </span>
-                        </div>
-                        <span className="font-mono text-[0.66rem] text-zinc-400 shrink-0">
-                          {c.dataType}
-                          {c.length ? `(${c.length})` : ""}
-                          {c.nullable ? "?" : ""}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              );
-            })}
+            {/* Memoized Draggable Table Entity Cards */}
+            {model.tables.map((t) => (
+              <ErTableCard
+                key={t.id}
+                table={t}
+                isSelected={t.id === selectedTableId}
+                fkCols={fkColsByTable.get(t.id)}
+                registerCardNode={registerCardNode}
+                onCardPointerDown={handleCardPointerDown}
+              />
+            ))}
           </div>
         </div>
 
@@ -1313,12 +1707,23 @@ export const ErDiagramDesigner: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
                     </select>
                   </label>
                   <label className="block">
-                    <span className="text-zinc-400 text-[0.68rem]">Source Column</span>
+                    <span className="text-zinc-400 text-[0.68rem]">
+                      Source Column(s)
+                    </span>
                     <input
                       value={selectedRel.sourceColumn}
-                      onChange={(e) =>
-                        updateSelectedRel({ sourceColumn: e.target.value })
-                      }
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        const cols = raw
+                          .split(",")
+                          .map((c) => c.trim())
+                          .filter(Boolean);
+                        updateSelectedRel({
+                          sourceColumn: raw,
+                          sourceColumns: cols,
+                        });
+                      }}
+                      placeholder="col1, col2"
                       className="mt-0.5 w-full h-7 px-1.5 rounded border border-zinc-300 dark:border-[#3b3d44] bg-white dark:bg-[#1e1f22] font-mono"
                     />
                   </label>
@@ -1342,12 +1747,23 @@ export const ErDiagramDesigner: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
                     </select>
                   </label>
                   <label className="block">
-                    <span className="text-zinc-400 text-[0.68rem]">Target Column</span>
+                    <span className="text-zinc-400 text-[0.68rem]">
+                      Target Column(s)
+                    </span>
                     <input
                       value={selectedRel.targetColumn}
-                      onChange={(e) =>
-                        updateSelectedRel({ targetColumn: e.target.value })
-                      }
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        const cols = raw
+                          .split(",")
+                          .map((c) => c.trim())
+                          .filter(Boolean);
+                        updateSelectedRel({
+                          targetColumn: raw,
+                          targetColumns: cols,
+                        });
+                      }}
+                      placeholder="col1, col2"
                       className="mt-0.5 w-full h-7 px-1.5 rounded border border-zinc-300 dark:border-[#3b3d44] bg-white dark:bg-[#1e1f22] font-mono"
                     />
                   </label>

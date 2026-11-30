@@ -43,6 +43,7 @@ fn col_meta_to_design(
         is_primary_key: c.is_primary_key,
         is_auto_increment: c.is_auto_increment,
         comment: c.comment.clone(),
+        ..Default::default()
     }
 }
 
@@ -121,6 +122,7 @@ pub fn diff_table_metadata(
                     indexes: src.indexes.clone(),
                     foreign_keys: src.foreign_keys.clone(),
                     checks: src.checks.clone(),
+                    original_meta: None,
                 };
                 let ddl_blob = generate_table_design_ddl(target_engine, &draft);
                 let stmts: Vec<String> = ddl_blob

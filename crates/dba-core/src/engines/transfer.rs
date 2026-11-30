@@ -1,6 +1,6 @@
 use crate::drivers::mongodb::MongoDriver;
 use crate::drivers::{
-    generate_table_design_ddl, qualified_table, quote_ident, sql_literal, SqlDriver,
+    generate_table_design_ddl, qualified_table, quote_ident, sql_literal_for_engine, SqlDriver,
 };
 use crate::error::Result;
 use crate::models::*;
@@ -521,16 +521,37 @@ async fn transfer_single_table(
                     } else {
                         map_column_type(&c.data_type, tgt_engine, type_rules)
                     };
+                    let has_parens = mapped_type.contains('(');
+                    let length = if has_parens {
+                        None
+                    } else if let Some(max_len) = c.max_length.filter(|&n| n > 0) {
+                        Some(max_len.to_string())
+                    } else if tgt_engine == DbEngine::Mssql
+                        && matches!(
+                            mapped_type.to_uppercase().as_str(),
+                            "NVARCHAR" | "VARCHAR" | "NCHAR" | "CHAR" | "VARBINARY"
+                        )
+                    {
+                        // Avoid MSSQL bare NVARCHAR defaulting to NVARCHAR(1)
+                        Some("MAX".to_string())
+                    } else {
+                        None
+                    };
                     TableDesignColumn {
                         name: c.name.clone(),
                         original_name: None,
                         data_type: mapped_type,
-                        length: None,
+                        length,
                         nullable: c.nullable,
-                        default_value: None,
+                        default_value: if src_engine == tgt_engine {
+                            c.default_value.clone()
+                        } else {
+                            None
+                        },
                         is_primary_key: c.is_primary_key,
-                        is_auto_increment: false,
-                        comment: None,
+                        is_auto_increment: c.is_auto_increment,
+                        comment: c.comment.clone(),
+                        ..Default::default()
                     }
                 })
                 .collect();
@@ -541,9 +562,19 @@ async fn transfer_single_table(
                     schema: req.target_schema.clone(),
                     table_name: target_table.to_string(),
                     columns,
-                    indexes: Vec::new(),
-                    foreign_keys: Vec::new(),
-                    checks: Vec::new(),
+                    indexes: meta
+                        .indexes
+                        .iter()
+                        .filter(|ix| !ix.is_primary)
+                        .cloned()
+                        .collect(),
+                    foreign_keys: meta.foreign_keys.clone(),
+                    checks: if src_engine == tgt_engine {
+                        meta.checks.clone()
+                    } else {
+                        Vec::new()
+                    },
+                    original_meta: None,
                 };
                 let ddl = generate_table_design_ddl(tgt_engine, &draft);
                 let create_res = tgt_driver
@@ -629,14 +660,24 @@ async fn transfer_single_table(
                 .collect::<Vec<_>>()
                 .join(", ");
 
-            for chunk in rs.rows.chunks(batch_size) {
+            // MSSQL caps multi-row INSERT ... VALUES at 1000 rows per statement
+            let effective_batch = if tgt_engine == DbEngine::Mssql {
+                batch_size.min(1000)
+            } else {
+                batch_size
+            };
+            for chunk in rs.rows.chunks(effective_batch) {
                 if cancel.load(Ordering::SeqCst) {
                     break;
                 }
                 let tuples: Vec<String> = chunk
                     .iter()
                     .map(|r| {
-                        let vals = r.iter().map(sql_literal).collect::<Vec<_>>().join(", ");
+                        let vals = r
+                            .iter()
+                            .map(|v| sql_literal_for_engine(tgt_engine, v))
+                            .collect::<Vec<_>>()
+                            .join(", ");
                         format!("({})", vals)
                     })
                     .collect();
