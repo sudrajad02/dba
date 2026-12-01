@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useLayoutEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -200,10 +200,9 @@ export const ExecuteRoutineModal: React.FC = () => {
     [executeRoutineModal, connections]
   );
 
-  // Introspect parameters when modal opens
-  useEffect(() => {
+  // Synchronously reset stale routine state before paint
+  useLayoutEffect(() => {
     if (!executeRoutineModal) return;
-    let cancelled = false;
     setLoadingSig(true);
     setSigError(null);
     setSignature(null);
@@ -211,6 +210,12 @@ export const ExecuteRoutineModal: React.FC = () => {
     setExecResult(null);
     setExecError(null);
     setActiveResultIdx(0);
+  }, [executeRoutineModal]);
+
+  // Introspect parameters when modal opens
+  useEffect(() => {
+    if (!executeRoutineModal) return;
+    let cancelled = false;
 
     api
       .getRoutineParameters(

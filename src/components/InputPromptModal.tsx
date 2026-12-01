@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useLayoutEffect, useState } from "react";
 import {
   Button,
   Checkbox,
@@ -45,7 +45,7 @@ export const InputPromptModal: React.FC<InputPromptModalProps> = ({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (open) {
       setValue(initialValue);
       setChecked(initialCheckbox);

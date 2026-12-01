@@ -33,7 +33,7 @@ export const ToastContainer: React.FC = () => {
           <div
             key={t.id}
             role="status"
-            className={`pointer-events-auto relative overflow-hidden flex items-start gap-2.5 pl-3.5 pr-3 py-2.5 rounded-[var(--radius-lg)] border shadow-[var(--shadow-popover)] text-xs text-[var(--text-primary)] animate-in fade-in-0 slide-in-from-bottom-2 duration-150 ${tone}`}
+            className={`pointer-events-auto relative overflow-hidden flex items-start gap-2.5 pl-3.5 pr-3 py-2.5 rounded-[var(--radius-lg)] border shadow-[var(--shadow-popover)] text-xs text-[var(--text-primary)] dba-toast-in ${tone}`}
           >
             <div className={`absolute inset-y-0 left-0 w-1 ${strip}`} />
             {t.level === "error" ? (

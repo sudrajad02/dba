@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useLayoutEffect, useMemo, useState } from "react";
 import { CornerDownLeft, Database, FileCode2, Plus, Search, Table2 } from "lucide-react";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui";
 import { buildTabFromSavedQuery, formatSavedQueryFilename } from "../lib/savedQueries";
@@ -28,7 +28,7 @@ export const CommandPalette: React.FC = () => {
   const [query, setQuery] = useState("");
   const [selectedIdx, setSelectedIdx] = useState(0);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (commandPaletteOpen) {
       setQuery("");
       setSelectedIdx(0);

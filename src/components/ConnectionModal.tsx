@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useLayoutEffect, useState } from "react";
 import {
   CheckCircle2,
   Eye,
@@ -126,7 +126,7 @@ export const ConnectionModal: React.FC = () => {
     setLoadingSshSecret(false);
   };
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     resetSecrets();
     if (!connectionModalOpen) return;
     setTab("general");

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, FileCode2, Folder, Save } from "lucide-react";
 import {
   Button,
@@ -44,7 +44,7 @@ export const SaveQueryModal: React.FC<SaveQueryModalProps> = ({
   const [confirmOverwrite, setConfirmOverwrite] = useState(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!open) return;
     const stripped = initialName
       .replace(/\.mongodb\.json$/i, "")

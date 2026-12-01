@@ -121,7 +121,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
         visibility: pos.ready ? "visible" : "hidden",
       }}
       onContextMenu={(e) => e.preventDefault()}
-      className={`fixed z-50 p-1 rounded-[var(--radius-lg)] shadow-[var(--shadow-popover)] border border-[var(--border-default)] bg-[var(--surface-card)] text-[var(--text-primary)] text-xs max-h-[calc(100vh-16px)] overflow-y-auto select-none animate-in fade-in-0 zoom-in-95 duration-100 [&_button]:rounded-[var(--radius-xs)] [&_button:focus-visible]:outline-none [&_button:focus-visible]:bg-[var(--surface-hover)] ${className}`}
+      className={`fixed z-50 p-1 rounded-[var(--radius-lg)] shadow-[var(--shadow-popover)] border border-[var(--border-default)] bg-[var(--surface-card)] text-[var(--text-primary)] text-xs max-h-[calc(100vh-16px)] overflow-y-auto select-none ${pos.ready ? "dba-popover-enter" : ""} [&_button]:rounded-[var(--radius-xs)] [&_button:focus-visible]:outline-none [&_button:focus-visible]:bg-[var(--surface-hover)] ${className}`}
     >
       {children}
     </div>,

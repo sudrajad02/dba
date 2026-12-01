@@ -264,3 +264,19 @@
 .tab-bar-scroll:hover::-webkit-scrollbar-thumb {
   background: rgba(113, 113, 122, 0.55);
 }
+
+/*
+ * WebKitGTK (Linux Tauri) compositor note:
+ * CSS @keyframes animations on opacity/transform (even with fill-mode: both)
+ * trigger a 1-frame flash/blink on the exact frame the accelerated animation
+ * ends and hands off back to main-thread painting. Keep modal/popover/tooltip/
+ * toast enter transitions instant (native desktop IDE feel, zero flicker).
+ */
+.dba-dialog-overlay,
+.dba-dialog-content,
+.dba-popover-in,
+.dba-popover-enter,
+.dba-tooltip-in,
+.dba-toast-in {
+  animation: none;
+}
