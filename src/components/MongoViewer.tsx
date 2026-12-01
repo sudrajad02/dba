@@ -27,6 +27,25 @@ import {
   formatTsv,
 } from "../lib/gridFormatters";
 import { api, formatApiError } from "../lib/tauri";
+import {
+  Badge,
+  Button,
+  CodePreview,
+  Dialog,
+  DialogBody,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  Input,
+  SegmentedControl,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  Textarea,
+} from "@/components/ui";
 import { useTableRangeSelection } from "../hooks/useTableRangeSelection";
 import { useWorkbenchStore, type WorkbenchTab } from "../store/useWorkbenchStore";
 import { ContextMenu } from "./ContextMenu";
@@ -43,18 +62,18 @@ const JsonTreeNode: React.FC<{
   const isArray = Array.isArray(value);
 
   if (!isObject) {
-    let colorClass = "text-zinc-200";
-    if (value === null || value === undefined) colorClass = "text-zinc-500 italic";
-    else if (typeof value === "string") colorClass = "text-emerald-400";
-    else if (typeof value === "number") colorClass = "text-sky-400";
-    else if (typeof value === "boolean") colorClass = "text-amber-400";
+    let colorClass = "text-[var(--text-primary)]";
+    if (value === null || value === undefined) colorClass = "text-[var(--text-muted)] italic";
+    else if (typeof value === "string") colorClass = "text-[var(--status-success-text)]";
+    else if (typeof value === "number") colorClass = "text-[var(--status-info-text)]";
+    else if (typeof value === "boolean") colorClass = "text-[var(--status-warning-text)]";
 
     return (
       <div
         style={{ paddingLeft: depth * 14 }}
         className="py-0.5 font-mono text-xs flex items-baseline gap-1.5"
       >
-        <span className="text-indigo-400 shrink-0">{label}:</span>
+        <span className="text-[var(--accent-text)] shrink-0">{label}:</span>
         <span className={`${colorClass} break-all`}>
           {typeof value === "string" ? `"${value}"` : String(value)}
         </span>
@@ -246,73 +265,13 @@ export const MongoViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
     }
   }, [tab.connectionId, connectedIds, databasesByConn, loadDatabases]);
 
-  // Load collections list when there is an error or empty result after switching DB
+  // Load collections list when there is an error or empty result
   useEffect(() => {
     if (!tab.connectionId || !database || !connectedIds.has(tab.connectionId)) return;
     if (error && availableCollections.length === 0) {
       loadObjects(tab.connectionId, database);
     }
   }, [error, tab.connectionId, database, connectedIds, availableCollections.length, loadObjects]);
-
-  const handleSwitchConnection = async (newConnId: string) => {
-    if (!newConnId || newConnId === tab.connectionId) return;
-    if (
-      totalStaged > 0 &&
-      !window.confirm("Discard unsaved changes and switch connection?")
-    ) {
-      return;
-    }
-    setSwitchingDb(true);
-    try {
-      if (!connectedIds.has(newConnId)) {
-        const ok = await connectTo(newConnId);
-        if (!ok) return;
-      }
-      const targetConn = connections.find((c) => c.id === newConnId);
-      const dbList =
-        databasesByConn[newConnId] && databasesByConn[newConnId].length > 0
-          ? databasesByConn[newConnId]
-          : await loadDatabases(newConnId);
-      const nextDb =
-        (tab.database && dbList.some((d) => d.name === tab.database)
-          ? tab.database
-          : targetConn?.database) ??
-        dbList[0]?.name ??
-        "admin";
-      setStagedInserts([]);
-      setStagedUpdates({});
-      setStagedDeletes(new Set());
-      setPage(1);
-      updateTab(tab.id, { connectionId: newConnId, database: nextDb });
-    } finally {
-      setSwitchingDb(false);
-    }
-  };
-
-  const handleSwitchDatabase = async (newDb: string) => {
-    if (!newDb || newDb === database || !tab.connectionId) return;
-    if (
-      totalStaged > 0 &&
-      !window.confirm("Discard unsaved changes and switch database?")
-    ) {
-      return;
-    }
-    setSwitchingDb(true);
-    try {
-      if (!connectedIds.has(tab.connectionId)) {
-        const ok = await connectTo(tab.connectionId);
-        if (!ok) return;
-      }
-      setStagedInserts([]);
-      setStagedUpdates({});
-      setStagedDeletes(new Set());
-      setPage(1);
-      updateTab(tab.id, { database: newDb });
-      loadObjects(tab.connectionId, newDb);
-    } finally {
-      setSwitchingDb(false);
-    }
-  };
 
   const envDotClass =
     conn?.environment === "production"
@@ -609,43 +568,21 @@ export const MongoViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
           )}
 
           {/* View Mode Switcher: Tree / Raw JSON / Flattened Grid */}
-          <div className="flex rounded border border-[var(--border-strong)] overflow-hidden ml-1">
-            <button
-              onClick={() => setViewMode("tree")}
-              title="Collapsible BSON/JSON Tree View"
-              className={`h-7 px-2 flex items-center gap-1 ${
-                viewMode === "tree"
-                  ? "bg-emerald-600 text-white"
-                  : "hover:bg-[var(--surface-hover)]"
-              }`}
-            >
-              <ListTree className="w-3.5 h-3.5" /> Tree
-            </button>
-            <button
-              onClick={() => setViewMode("json")}
-              title="Raw JSON View"
-              className={`h-7 px-2 flex items-center gap-1 ${
-                viewMode === "json"
-                  ? "bg-emerald-600 text-white"
-                  : "hover:bg-[var(--surface-hover)]"
-              }`}
-            >
-              <Braces className="w-3.5 h-3.5" /> JSON
-            </button>
-            <button
-              onClick={() => setViewMode("table")}
-              title="Flattened Table View"
-              className={`h-7 px-2 flex items-center gap-1 ${
-                viewMode === "table"
-                  ? "bg-emerald-600 text-white"
-                  : "hover:bg-[var(--surface-hover)]"
-              }`}
-            >
-              <Table2 className="w-3.5 h-3.5" /> Table
-            </button>
-          </div>
+          <SegmentedControl
+            size="xs"
+            value={viewMode}
+            onValueChange={(v) => setViewMode(v as "tree" | "json" | "table")}
+            options={[
+              { value: "tree", label: "Tree", icon: <ListTree className="w-3 h-3" /> },
+              { value: "json", label: "JSON", icon: <Braces className="w-3 h-3" /> },
+              { value: "table", label: "Table", icon: <Table2 className="w-3 h-3" /> },
+            ]}
+          />
 
-          <button
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
             onClick={() =>
               openTab({
                 kind: "mongo_query",
@@ -656,13 +593,15 @@ export const MongoViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
                 mongoMode: "pipeline",
               })
             }
-            className="h-7 px-2.5 rounded border border-[var(--border-strong)] hover:bg-[var(--surface-hover)] flex items-center gap-1"
           >
-            <Layers className="w-3.5 h-3.5 text-emerald-400" />
+            <Layers className="w-3.5 h-3.5 text-[var(--status-success-text)]" />
             Pipeline
-          </button>
+          </Button>
 
-          <button
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
             onClick={() =>
               openTab({
                 kind: "mongo_designer",
@@ -672,104 +611,94 @@ export const MongoViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
                 collection,
               })
             }
-            className="h-7 px-2.5 rounded border border-[var(--border-strong)] hover:bg-[var(--surface-hover)] flex items-center gap-1"
           >
-            <Wrench className="w-3.5 h-3.5 text-amber-400" />
-            Indexes & Validation
-          </button>
+            <Wrench className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
+            Indexes &amp; Validation
+          </Button>
 
           {!isReadOnly && !isProd && (
-            <button
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
               onClick={() => setInstantCommit((v) => !v)}
-              className={`h-7 px-2 rounded border flex items-center gap-1 ${
+              className={
                 instantCommit
-                  ? "border-amber-500 bg-amber-500/15 text-amber-400"
-                  : "border-[var(--border-strong)] text-zinc-500"
-              }`}
+                  ? "border-[var(--status-warning)]/50 bg-[var(--status-warning-subtle)] text-[var(--status-warning-text)]"
+                  : "text-[var(--text-secondary)]"
+              }
             >
               <Zap className="w-3 h-3" />
               {instantCommit ? "Instant Commit" : "Staged"}
-            </button>
+            </Button>
           )}
         </div>
 
-        {/* Staged Operations Controls & Connection/Database Switcher */}
+        {/* Staged Operations Controls & Read-Only Context Badge */}
         <div className="flex items-center gap-1.5 flex-wrap">
           {totalStaged > 0 && (
-            <>
-              <span className="px-2 py-0.5 rounded bg-amber-500/15 text-amber-400 font-medium">
+            <div className="flex items-center gap-1.5 pr-1.5 border-r border-[var(--border-subtle)]">
+              <Badge variant="warning" className="tabular-nums">
                 {totalStaged} staged
-              </span>
-              <button
+              </Badge>
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
                 onClick={() => setPreviewOpsModal(JSON.stringify(buildChanges(), null, 2))}
-                className="h-7 px-2.5 rounded border border-[var(--border-strong)] hover:bg-[var(--surface-hover)] flex items-center gap-1"
               >
-                <Code2 className="w-3.5 h-3.5" /> Preview
-              </button>
-              <button
+                <Code2 className="w-3 h-3" /> Preview
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
                 onClick={() => {
                   setStagedInserts([]);
                   setStagedUpdates({});
                   setStagedDeletes(new Set());
                 }}
-                className="h-7 px-2 rounded border border-[var(--border-strong)] text-zinc-400 flex items-center gap-1"
               >
-                <RotateCcw className="w-3.5 h-3.5" /> Discard
-              </button>
-              <button
-                onClick={handleApply}
-                className="h-7 px-3 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-medium flex items-center gap-1"
-              >
-                <Save className="w-3.5 h-3.5" /> Apply (Ctrl+S)
-              </button>
-            </>
+                <RotateCcw className="w-3 h-3" /> Discard
+              </Button>
+              <Button type="button" size="xs" onClick={handleApply}>
+                <Save className="w-3 h-3" /> Apply (Ctrl+S)
+              </Button>
+            </div>
           )}
 
-          {/* Navicat-Style Connection & Database Switcher */}
-          <div className="flex items-center gap-1 pl-1.5 border-l border-[var(--border-strong)]">
+          {/* Read-Only Context Badge */}
+          <div
+            title={`${conn?.name ?? "MongoDB"}${database ? ` · ${database}` : ""}`}
+            className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-[var(--surface-canvas)] text-xs text-[var(--text-secondary)] max-w-[280px]"
+          >
             <span
               className={`w-2 h-2 rounded-full shrink-0 ${envDotClass}`}
               title={`Environment: ${conn?.environment ?? "local"}`}
             />
-            <select
-              value={tab.connectionId ?? ""}
-              disabled={switchingDb}
-              onChange={(e) => handleSwitchConnection(e.target.value)}
-              title="Switch MongoDB Connection"
-              className="h-7 px-2 rounded bg-[var(--surface-canvas)] border border-[var(--border-strong)] max-w-[150px] truncate"
-            >
-              {mongoConnections.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </select>
-            <select
-              value={database}
-              disabled={switchingDb || !tab.connectionId}
-              onChange={(e) => handleSwitchDatabase(e.target.value)}
-              title="Switch MongoDB Database"
-              className="h-7 px-2 rounded bg-[var(--surface-canvas)] border border-[var(--border-strong)] max-w-[140px] truncate font-mono"
-            >
-              {!dbs.some((d) => d.name === database) && database && (
-                <option value={database}>{database}</option>
-              )}
-              {dbs.map((d) => (
-                <option key={d.name} value={d.name}>
-                  {d.name}
-                </option>
-              ))}
-            </select>
+            <span className="font-medium text-[var(--text-primary)] truncate">
+              {conn?.name ?? "MongoDB"}
+            </span>
+            {database && (
+              <>
+                <span className="text-[var(--text-muted)]">·</span>
+                <span className="font-mono text-[var(--text-secondary)] truncate">
+                  {database}
+                </span>
+              </>
+            )}
           </div>
         </div>
       </div>
 
       {/* MongoDB Filter & Sort Bar */}
-      <div className="px-2.5 py-1.5 border-b border-[var(--border-subtle)] bg-[var(--surface-elevated)] flex flex-wrap items-center gap-2">
+      <div className="px-2.5 py-1.5 border-b border-[var(--border-subtle)] bg-[var(--surface-panel)] flex flex-wrap items-center gap-2">
         <div className="flex items-center gap-1.5 flex-1 min-w-[220px]">
-          <span className="text-zinc-500 font-mono">Filter:</span>
-          <input
+          <span className="text-[var(--text-muted)] font-mono">Filter:</span>
+          <Input
             ref={filterInputRef}
+            inputSize="sm"
+            mono
             value={filterInput}
             onChange={(e) => setFilterInput(e.target.value)}
             onKeyDown={(e) => {
@@ -781,12 +710,14 @@ export const MongoViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
               }
             }}
             placeholder='{ "status": "active" } (Ctrl+F)'
-            className="flex-1 h-7 px-2 rounded bg-[var(--surface-canvas)] border border-[var(--border-strong)] font-mono"
+            className="flex-1"
           />
         </div>
         <div className="flex items-center gap-1.5 w-60">
-          <span className="text-zinc-500 font-mono">Sort:</span>
-          <input
+          <span className="text-[var(--text-muted)] font-mono">Sort:</span>
+          <Input
+            inputSize="sm"
+            mono
             value={sortInput}
             onChange={(e) => setSortInput(e.target.value)}
             onKeyDown={(e) => {
@@ -795,43 +726,45 @@ export const MongoViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
               }
             }}
             placeholder='{ "_id": -1 }'
-            className="flex-1 h-7 px-2 rounded bg-[var(--surface-canvas)] border border-[var(--border-strong)] font-mono"
+            className="flex-1"
           />
         </div>
-        <button
-          onClick={applyFilterAndFind}
-          className="h-7 px-3 rounded bg-indigo-600 hover:bg-indigo-500 text-white font-medium flex items-center gap-1"
-        >
+        <Button type="button" size="sm" onClick={applyFilterAndFind}>
           <Search className="w-3 h-3" /> Find
-        </button>
+        </Button>
       </div>
 
       {error && (
-        <div className="px-3 py-2 bg-red-500/10 border-b border-red-500/30 text-red-400 font-mono flex flex-wrap items-center justify-between gap-2">
+        <div className="px-3 py-2 bg-[var(--status-danger-subtle)] border-b border-[var(--status-danger)]/30 text-[var(--status-danger-text)] font-mono flex flex-wrap items-center justify-between gap-2">
           <span>{error}</span>
           {availableCollections.length > 0 && (
-            <div className="flex items-center gap-1.5 text-zinc-200 font-sans">
-              <span className="text-[0.75rem] text-zinc-400">Open another collection in {database}:</span>
-              <select
+            <div className="flex items-center gap-1.5 text-[var(--text-primary)] font-sans">
+              <span className="text-[0.75rem] text-[var(--text-secondary)]">
+                Open another collection in {database}:
+              </span>
+              <Select
                 value=""
-                onChange={(e) => {
-                  if (!e.target.value) return;
+                onValueChange={(val) => {
+                  if (!val) return;
                   setPage(1);
                   updateTab(tab.id, {
-                    collection: e.target.value,
-                    table: e.target.value,
-                    title: e.target.value,
+                    collection: val,
+                    table: val,
+                    title: val,
                   });
                 }}
-                className="h-6 px-2 rounded bg-[var(--surface-canvas)] border border-[var(--border-strong)] text-xs font-mono"
               >
-                <option value="">Select collection...</option>
-                {availableCollections.map((c) => (
-                  <option key={c.name} value={c.name}>
-                    {c.name}
-                  </option>
-                ))}
-              </select>
+                <SelectTrigger size="xs" className="w-44 font-mono">
+                  <SelectValue placeholder="Select collection..." />
+                </SelectTrigger>
+                <SelectContent>
+                  {availableCollections.map((c) => (
+                    <SelectItem key={c.name} value={c.name}>
+                      {c.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </div>
           )}
         </div>
@@ -1157,110 +1090,112 @@ export const MongoViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
       })()}
 
       {/* Pagination Footer */}
-      <div className="px-3 py-1.5 border-t border-[var(--border-subtle)] bg-[var(--surface-panel)] flex flex-wrap items-center justify-between gap-2 text-zinc-500">
-        <div className="flex items-center gap-2 flex-wrap">
+      <div className="px-3 py-1.5 border-t border-[var(--border-subtle)] bg-[var(--surface-panel)] flex flex-wrap items-center justify-between gap-2 text-[var(--text-secondary)]">
+        <div className="flex items-center gap-2 flex-wrap tabular-nums">
           <span>
             {docs.length} / {totalCount.toLocaleString()} documents • {executionMs}ms
           </span>
           <SelectionStatsPill stats={tableSelectionStats} />
         </div>
         <div className="flex items-center gap-2">
-          <select
-            value={pageSize}
-            onChange={(e) => {
-              setPageSize(Number(e.target.value));
+          <Select
+            value={String(pageSize)}
+            onValueChange={(val) => {
+              setPageSize(Number(val));
               setPage(1);
             }}
-            className="h-6 px-1.5 rounded bg-[var(--surface-canvas)] border border-[var(--border-strong)]"
           >
-            <option value={25}>25 / page</option>
-            <option value={50}>50 / page</option>
-            <option value={100}>100 / page</option>
-          </select>
+            <SelectTrigger size="xs" className="w-28 tabular-nums">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="25">25 / page</SelectItem>
+              <SelectItem value="50">50 / page</SelectItem>
+              <SelectItem value="100">100 / page</SelectItem>
+            </SelectContent>
+          </Select>
           <button
+            type="button"
             disabled={page <= 1}
             onClick={() => setPage((p) => Math.max(1, p - 1))}
-            className="p-1 rounded hover:bg-[var(--surface-hover)] disabled:opacity-40"
+            className="p-1 rounded-[var(--radius-xs)] hover:bg-[var(--surface-hover)] disabled:opacity-40 cursor-pointer"
           >
             <ChevronLeft className="w-4 h-4" />
           </button>
-          <span className="font-mono">
+          <span className="font-mono tabular-nums">
             Page {page} / {totalPages}
           </span>
           <button
+            type="button"
             disabled={page >= totalPages}
             onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-            className="p-1 rounded hover:bg-[var(--surface-hover)] disabled:opacity-40"
+            className="p-1 rounded-[var(--radius-xs)] hover:bg-[var(--surface-hover)] disabled:opacity-40 cursor-pointer"
           >
             <ChevronRight className="w-4 h-4" />
           </button>
         </div>
       </div>
 
-      {/* Document JSON Editor Modal */}
-      {editorModal && (
-        <div
-          className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4"
-          onClick={() => setEditorModal(null)}
-        >
-          <div
-            className="w-full max-w-2xl rounded-md border border-[var(--border-strong)] bg-[var(--surface-panel)] shadow-2xl overflow-hidden flex flex-col"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="px-4 py-2.5 border-b border-zinc-800 flex items-center justify-between">
-              <span className="font-semibold text-zinc-100">
-                {editorModal.mode === "insert" ? "Insert New Document" : "Edit Document JSON"}
-              </span>
-              <button onClick={() => setEditorModal(null)}>
-                <X className="w-4 h-4 text-zinc-400" />
-              </button>
-            </div>
-            <textarea
-              value={editorModal.rawJson}
-              onChange={(e) => setEditorModal({ ...editorModal, rawJson: e.target.value })}
+      {/* Document JSON Editor Dialog */}
+      <Dialog
+        open={Boolean(editorModal)}
+        onOpenChange={(open) => {
+          if (!open) setEditorModal(null);
+        }}
+      >
+        <DialogContent className="max-w-2xl">
+          <DialogHeader>
+            <DialogTitle>
+              {editorModal?.mode === "insert" ? "Insert New Document" : "Edit Document JSON"}
+            </DialogTitle>
+          </DialogHeader>
+          <DialogBody>
+            <Textarea
+              mono
               rows={16}
-              className="w-full p-3 bg-[#1e1f22] text-emerald-300 font-mono text-xs focus:outline-none"
+              value={editorModal?.rawJson ?? ""}
+              onChange={(e) =>
+                setEditorModal((prev) => (prev ? { ...prev, rawJson: e.target.value } : null))
+              }
+              className="bg-[var(--surface-code)] text-[var(--text-primary)]"
             />
-            <div className="px-4 py-2.5 border-t border-zinc-800 flex justify-end gap-2">
-              <button
-                onClick={() => setEditorModal(null)}
-                className="h-7 px-3 rounded bg-zinc-800 text-zinc-200"
-              >
-                Cancel
-              </button>
-              <button
-                onClick={handleSaveEditorModal}
-                className="h-7 px-3 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-medium"
-              >
-                {instantCommit && !isProd ? "Commit Now" : "Stage Document"}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+          </DialogBody>
+          <DialogFooter>
+            <Button variant="outline" size="sm" onClick={() => setEditorModal(null)}>
+              Cancel
+            </Button>
+            <Button size="sm" onClick={handleSaveEditorModal}>
+              {instantCommit && !isProd ? "Commit Now" : "Stage Document"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
-      {/* Preview Operations Modal */}
-      {previewOpsModal && (
-        <div
-          className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4"
-          onClick={() => setPreviewOpsModal(null)}
-        >
-          <div
-            className="w-full max-w-xl rounded-md border border-[var(--border-strong)] bg-[var(--surface-panel)] shadow-2xl overflow-hidden"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="px-4 py-2.5 border-b border-zinc-800 flex items-center justify-between">
-              <span className="font-semibold text-zinc-100">Staged MongoDB Operations</span>
-              <button onClick={() => setPreviewOpsModal(null)}>
-                <X className="w-4 h-4 text-zinc-400" />
-              </button>
-            </div>
-            <pre className="p-4 text-xs font-mono text-emerald-300 bg-[#1e1f22] max-h-80 overflow-auto">
-              {previewOpsModal}
-            </pre>
-          </div>
-        </div>
-      )}
+      {/* Preview Operations Dialog */}
+      <Dialog
+        open={Boolean(previewOpsModal)}
+        onOpenChange={(open) => {
+          if (!open) setPreviewOpsModal(null);
+        }}
+      >
+        <DialogContent className="max-w-xl">
+          <DialogHeader>
+            <DialogTitle>Staged MongoDB Operations</DialogTitle>
+          </DialogHeader>
+          <DialogBody>
+            <CodePreview
+              code={previewOpsModal ?? ""}
+              language="JSON"
+              maxHeightClassName="max-h-80"
+            />
+          </DialogBody>
+          <DialogFooter>
+            <Button variant="outline" size="sm" onClick={() => setPreviewOpsModal(null)}>
+              Close
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 };

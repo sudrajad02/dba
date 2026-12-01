@@ -40,6 +40,7 @@ import {
 } from "lucide-react";
 import { hasActiveDbContext, useWorkbenchStore } from "../store/useWorkbenchStore";
 import { ContextMenu } from "./ContextMenu";
+import { Popover, PopoverContent, PopoverTrigger, Button } from "@/components/ui";
 import type { DbEngine } from "../types/dba";
 
 type TopMenuKey = "file" | "edit" | "view" | "tools" | "connection" | "ribbon_tools";
@@ -68,12 +69,12 @@ const RibbonButton: React.FC<RibbonButtonProps> = ({
     onClick={onClick}
     disabled={disabled}
     title={title}
-    className={`relative flex flex-col items-center justify-center gap-0.5 px-2.5 py-1 min-w-[60px] rounded-md transition select-none shrink-0 ${
+    className={`relative flex flex-col items-center justify-center gap-0.5 px-2.5 py-1 min-w-[58px] rounded-[var(--radius-sm)] transition-colors duration-150 select-none shrink-0 focus-visible:outline-none focus-visible:shadow-[var(--ring-focus)] ${
       disabled
-        ? "opacity-40 cursor-not-allowed"
+        ? "opacity-40 cursor-not-allowed text-[var(--text-muted)]"
         : active
-        ? "bg-indigo-500/20 text-indigo-500 dark:text-indigo-400 ring-1 ring-indigo-500/40"
-        : "text-zinc-700 dark:text-zinc-200 hover:bg-[var(--surface-hover)] cursor-pointer"
+        ? "bg-[var(--accent-subtle)] text-[var(--accent-text)]"
+        : "text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] cursor-pointer"
     }`}
   >
     <div className="flex items-center justify-center">{icon}</div>
@@ -85,10 +86,10 @@ const RibbonButton: React.FC<RibbonButtonProps> = ({
 );
 
 const ENGINE_OPTIONS: { id: DbEngine; label: string; color: string }[] = [
-  { id: "postgres", label: "PostgreSQL", color: "text-sky-500 dark:text-sky-400" },
-  { id: "mysql", label: "MySQL / MariaDB", color: "text-teal-500 dark:text-teal-400" },
-  { id: "mssql", label: "SQL Server", color: "text-rose-500 dark:text-rose-400" },
-  { id: "mongodb", label: "MongoDB", color: "text-emerald-500 dark:text-emerald-400" },
+  { id: "postgres", label: "PostgreSQL", color: "text-sky-600 dark:text-sky-400" },
+  { id: "mysql", label: "MySQL / MariaDB", color: "text-teal-600 dark:text-teal-400" },
+  { id: "mssql", label: "SQL Server", color: "text-rose-600 dark:text-rose-400" },
+  { id: "mongodb", label: "MongoDB", color: "text-emerald-600 dark:text-emerald-400" },
 ];
 
 export const NavicatToolbar: React.FC = () => {
@@ -305,7 +306,7 @@ export const NavicatToolbar: React.FC = () => {
   return (
     <header className="flex flex-col shrink-0 select-none">
       {isProd && (
-        <div className="h-6 px-3 bg-red-600 text-white text-[0.75rem] font-semibold tracking-wide flex items-center justify-between">
+        <div className="h-6 px-3 bg-[var(--status-danger)] text-white text-[0.75rem] font-semibold tracking-wide flex items-center justify-between">
           <div className="flex items-center gap-1.5">
             <ShieldAlert className="w-3.5 h-3.5" />
             <span>
@@ -318,7 +319,7 @@ export const NavicatToolbar: React.FC = () => {
         </div>
       )}
 
-      {/* Tier 1: Title Bar + Classic Navicat Menu Bar */}
+      {/* Tier 1: Title Bar + Classic Menu Bar */}
       <div
         data-tauri-drag-region
         onDoubleClick={(e) => {
@@ -328,8 +329,8 @@ export const NavicatToolbar: React.FC = () => {
         className="h-8 pl-2.5 pr-1 flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--surface-canvas)] text-xs"
       >
         <div data-tauri-drag-region className="flex items-center gap-1.5 min-w-0">
-          <div className="flex items-center gap-1.5 font-bold text-zinc-900 dark:text-zinc-100 pr-1.5 shrink-0">
-            <Database className="w-4 h-4 text-sky-400" />
+          <div className="flex items-center gap-1.5 font-bold text-[var(--text-primary)] pr-1.5 shrink-0">
+            <Database className="w-4 h-4 text-[var(--accent)]" />
             <span>DBa</span>
           </div>
 
@@ -351,12 +352,12 @@ export const NavicatToolbar: React.FC = () => {
                   title={isToolsDimmed ? dbGateTooltip : undefined}
                   onClick={(e) => openDropdownFromButton(item.key, e)}
                   onMouseEnter={(e) => handleMenuHoverSwitch(item.key, e)}
-                  className={`h-6 px-2 rounded text-[0.78rem] transition cursor-pointer ${
+                  className={`h-6 px-2 rounded-[var(--radius-xs)] text-[0.78rem] transition-colors cursor-pointer focus-visible:outline-none focus-visible:shadow-[var(--ring-focus)] ${
                     openMenu?.key === item.key
-                      ? "bg-indigo-500/20 text-indigo-500 dark:text-indigo-300 font-medium"
+                      ? "bg-[var(--accent-subtle)] text-[var(--accent-text)] font-medium"
                       : isToolsDimmed
-                      ? "text-zinc-500 dark:text-zinc-500 opacity-65 hover:bg-[var(--surface-hover)]"
-                      : "text-zinc-700 dark:text-zinc-300 hover:bg-[var(--surface-hover)]"
+                      ? "text-[var(--text-muted)] opacity-65 hover:bg-[var(--surface-hover)]"
+                      : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
                   }`}
                 >
                   {item.label}
@@ -367,14 +368,14 @@ export const NavicatToolbar: React.FC = () => {
 
           {/* Active Connection / Database / Schema Breadcrumb */}
           {activeConn && (
-            <div className="flex items-center gap-1.5 pl-2 ml-1 border-l border-[var(--border-strong)] text-zinc-500 dark:text-zinc-400 min-w-0 truncate">
-              <span className="font-medium text-zinc-800 dark:text-zinc-200 truncate max-w-[160px]">
+            <div className="flex items-center gap-1.5 pl-2 ml-1 border-l border-[var(--border-subtle)] text-[var(--text-muted)] min-w-0 truncate">
+              <span className="font-medium text-[var(--text-primary)] truncate max-w-[160px]">
                 {activeConn.name}
               </span>
               {browserContext.database && (
                 <>
                   <span>/</span>
-                  <span className="text-sky-600 dark:text-sky-400 font-mono truncate max-w-[140px]">
+                  <span className="text-[var(--accent-text)] font-mono truncate max-w-[140px]">
                     {browserContext.database}
                   </span>
                 </>
@@ -383,13 +384,13 @@ export const NavicatToolbar: React.FC = () => {
                 browserContext.schema !== browserContext.database && (
                   <>
                     <span>/</span>
-                    <span className="font-mono truncate max-w-[100px]">
+                    <span className="font-mono text-[var(--text-secondary)] truncate max-w-[100px]">
                       {browserContext.schema}
                     </span>
                   </>
                 )}
               {activeConn.readOnly && (
-                <span className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded bg-sky-500/15 text-sky-600 dark:text-sky-400 text-[0.68rem] font-semibold shrink-0">
+                <span className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded bg-[var(--status-info-subtle)] text-[var(--status-info-text)] text-[0.68rem] font-semibold shrink-0">
                   <ShieldCheck className="w-3 h-3" /> RO
                 </span>
               )}
@@ -398,46 +399,74 @@ export const NavicatToolbar: React.FC = () => {
         </div>
 
         <div className="flex items-center gap-1 shrink-0">
+          {/* Linear/Raycast Style Quick Jump Trigger */}
           <button
             type="button"
             disabled={!hasActiveDb}
             title={hasActiveDb ? "Quick Jump (Ctrl+K)" : dbGateTooltip}
             onClick={() => hasActiveDb && setCommandPaletteOpen(true)}
-            className="h-6 px-2 rounded border border-[var(--border-strong)] bg-[var(--surface-panel)] text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:text-zinc-500 flex items-center gap-1.5 cursor-pointer"
+            className="h-6 pl-2 pr-1.5 rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--surface-input)] text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)] disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-2 transition-colors cursor-pointer focus-visible:outline-none focus-visible:shadow-[var(--ring-focus)]"
           >
-            <Search className="w-3 h-3" />
-            <span className="hidden sm:inline">Quick Jump...</span>
-            <kbd className="text-[0.65rem] px-1 rounded bg-[var(--surface-elevated)] text-zinc-500 dark:text-zinc-400">
+            <Search className="w-3 h-3 shrink-0" />
+            <span className="hidden sm:inline text-[0.72rem]">Quick Jump...</span>
+            <kbd className="text-[0.64rem] font-mono px-1 py-0.2 rounded border border-[var(--border-subtle)] bg-[var(--surface-elevated)] text-[var(--text-secondary)]">
               Ctrl+K
             </kbd>
           </button>
 
-          <div className="flex items-center rounded border border-[var(--border-strong)] overflow-hidden">
-            <button
-              type="button"
-              onClick={() => setUiFontSize(uiFontSize - 1)}
-              title="Decrease UI Font Size"
-              className="h-6 px-1.5 hover:bg-[var(--surface-hover)] text-zinc-600 dark:text-zinc-300 cursor-pointer"
-            >
-              A-
-            </button>
-            <button
-              type="button"
-              onClick={() => setUiFontSize(14)}
-              title="Reset UI Font Size to 14px"
-              className="px-1 text-[0.68rem] font-mono text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200 cursor-pointer"
-            >
-              {uiFontSize}
-            </button>
-            <button
-              type="button"
-              onClick={() => setUiFontSize(uiFontSize + 1)}
-              title="Increase UI Font Size"
-              className="h-6 px-1.5 hover:bg-[var(--surface-hover)] text-zinc-600 dark:text-zinc-300 cursor-pointer"
-            >
-              A+
-            </button>
-          </div>
+          {/* Compact UI Font Size Popover */}
+          <Popover>
+            <PopoverTrigger asChild>
+              <button
+                type="button"
+                title={`UI Font Size: ${uiFontSize}px (click to adjust)`}
+                className={`h-6 px-1.5 rounded-[var(--radius-xs)] text-[0.7rem] font-mono tabular-nums transition-colors cursor-pointer focus-visible:outline-none focus-visible:shadow-[var(--ring-focus)] ${
+                  uiFontSize !== 14
+                    ? "bg-[var(--accent-subtle)] text-[var(--accent-text)] font-medium"
+                    : "text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
+                }`}
+              >
+                {uiFontSize}px
+              </button>
+            </PopoverTrigger>
+            <PopoverContent align="end" className="w-44 p-2 space-y-2">
+              <div className="flex items-center justify-between text-[11px] font-medium text-[var(--text-secondary)]">
+                <span>UI Scale</span>
+                <span className="font-mono tabular-nums text-[var(--text-primary)]">
+                  {uiFontSize}px
+                </span>
+              </div>
+              <div className="flex items-center gap-1">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="xs"
+                  className="flex-1"
+                  onClick={() => setUiFontSize(uiFontSize - 1)}
+                >
+                  A-
+                </Button>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="xs"
+                  className="flex-1"
+                  onClick={() => setUiFontSize(14)}
+                >
+                  Reset
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="xs"
+                  className="flex-1"
+                  onClick={() => setUiFontSize(uiFontSize + 1)}
+                >
+                  A+
+                </Button>
+              </div>
+            </PopoverContent>
+          </Popover>
 
           <button
             type="button"
@@ -445,10 +474,10 @@ export const NavicatToolbar: React.FC = () => {
               setSplitMode(splitMode === "vertical" ? "none" : "vertical")
             }
             title="Split Side-by-Side"
-            className={`p-1 rounded cursor-pointer ${
+            className={`p-1 rounded-[var(--radius-xs)] transition-colors cursor-pointer ${
               splitMode === "vertical"
-                ? "bg-indigo-500/20 text-indigo-500 dark:text-indigo-400"
-                : "text-zinc-500 hover:bg-[var(--surface-hover)]"
+                ? "bg-[var(--accent-subtle)] text-[var(--accent-text)]"
+                : "text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
             }`}
           >
             <Columns2 className="w-3.5 h-3.5" />
@@ -459,10 +488,10 @@ export const NavicatToolbar: React.FC = () => {
               setSplitMode(splitMode === "horizontal" ? "none" : "horizontal")
             }
             title="Split Top-Bottom"
-            className={`p-1 rounded cursor-pointer ${
+            className={`p-1 rounded-[var(--radius-xs)] transition-colors cursor-pointer ${
               splitMode === "horizontal"
-                ? "bg-indigo-500/20 text-indigo-500 dark:text-indigo-400"
-                : "text-zinc-500 hover:bg-[var(--surface-hover)]"
+                ? "bg-[var(--accent-subtle)] text-[var(--accent-text)]"
+                : "text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
             }`}
           >
             <Rows2 className="w-3.5 h-3.5" />
@@ -471,7 +500,7 @@ export const NavicatToolbar: React.FC = () => {
             type="button"
             onClick={cycleTheme}
             title={`Theme: ${theme}`}
-            className="p-1 rounded text-zinc-500 hover:bg-[var(--surface-hover)] cursor-pointer"
+            className="p-1 rounded-[var(--radius-xs)] text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)] transition-colors cursor-pointer"
           >
             {theme === "dark" ? (
               <Moon className="w-3.5 h-3.5" />
@@ -482,16 +511,16 @@ export const NavicatToolbar: React.FC = () => {
             )}
           </button>
 
-          <div className="w-px h-3.5 bg-[var(--border-strong)] mx-0.5" />
+          <div className="w-px h-3.5 bg-[var(--border-subtle)] mx-0.5" />
 
           <button
             type="button"
             onClick={toggleLeftSidebar}
-            title="Toggle Navigation Pane"
-            className={`p-1 rounded cursor-pointer ${
+            title="Toggle Navigation Pane (Ctrl+B)"
+            className={`p-1 rounded-[var(--radius-xs)] transition-colors cursor-pointer ${
               leftSidebarOpen
-                ? "bg-[var(--surface-elevated)] text-zinc-900 dark:text-white"
-                : "text-zinc-500 hover:bg-[var(--surface-hover)]"
+                ? "bg-[var(--surface-elevated)] text-[var(--text-primary)]"
+                : "text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
             }`}
           >
             <PanelLeft className="w-3.5 h-3.5" />
@@ -499,11 +528,11 @@ export const NavicatToolbar: React.FC = () => {
           <button
             type="button"
             onClick={toggleBottomDrawer}
-            title="Toggle Console & History"
-            className={`p-1 rounded cursor-pointer ${
+            title="Toggle Console & History (Ctrl+J)"
+            className={`p-1 rounded-[var(--radius-xs)] transition-colors cursor-pointer ${
               bottomDrawerOpen
-                ? "bg-[var(--surface-elevated)] text-zinc-900 dark:text-white"
-                : "text-zinc-500 hover:bg-[var(--surface-hover)]"
+                ? "bg-[var(--surface-elevated)] text-[var(--text-primary)]"
+                : "text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
             }`}
           >
             <PanelBottom className="w-3.5 h-3.5" />
@@ -511,17 +540,17 @@ export const NavicatToolbar: React.FC = () => {
           <button
             type="button"
             onClick={toggleRightInspector}
-            title="Toggle Information Pane"
-            className={`p-1 rounded cursor-pointer ${
+            title="Toggle Object Inspector (Ctrl+I)"
+            className={`p-1 rounded-[var(--radius-xs)] transition-colors cursor-pointer ${
               rightInspectorOpen
-                ? "bg-[var(--surface-elevated)] text-zinc-900 dark:text-white"
-                : "text-zinc-500 hover:bg-[var(--surface-hover)]"
+                ? "bg-[var(--surface-elevated)] text-[var(--text-primary)]"
+                : "text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
             }`}
           >
             <PanelRight className="w-3.5 h-3.5" />
           </button>
 
-          <div className="w-px h-3.5 bg-[var(--border-strong)] mx-1" />
+          <div className="w-px h-3.5 bg-[var(--border-subtle)] mx-1" />
 
           {/* Window Controls */}
           <div className="flex items-center gap-0.5">
@@ -530,7 +559,7 @@ export const NavicatToolbar: React.FC = () => {
               onClick={handleMinimize}
               title="Minimize"
               aria-label="Minimize window"
-              className="h-6 w-7 flex items-center justify-center rounded text-zinc-600 dark:text-zinc-300 hover:bg-[var(--surface-hover)] transition cursor-pointer"
+              className="h-6 w-7 flex items-center justify-center rounded-[var(--radius-xs)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)] transition-colors cursor-pointer"
             >
               <Minus className="w-3.5 h-3.5" />
             </button>
@@ -539,7 +568,7 @@ export const NavicatToolbar: React.FC = () => {
               onClick={handleToggleMaximize}
               title={isMaximized ? "Restore" : "Maximize"}
               aria-label={isMaximized ? "Restore window" : "Maximize window"}
-              className="h-6 w-7 flex items-center justify-center rounded text-zinc-600 dark:text-zinc-300 hover:bg-[var(--surface-hover)] transition cursor-pointer"
+              className="h-6 w-7 flex items-center justify-center rounded-[var(--radius-xs)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)] transition-colors cursor-pointer"
             >
               {isMaximized ? (
                 <Copy className="w-3 h-3" />
@@ -552,7 +581,7 @@ export const NavicatToolbar: React.FC = () => {
               onClick={handleCloseWindow}
               title="Close"
               aria-label="Close window"
-              className="h-6 w-7 flex items-center justify-center rounded text-zinc-600 dark:text-zinc-300 hover:bg-red-500 hover:text-white transition cursor-pointer"
+              className="h-6 w-7 flex items-center justify-center rounded-[var(--radius-xs)] text-[var(--text-secondary)] hover:bg-[var(--status-danger)] hover:text-white transition-colors cursor-pointer"
             >
               <X className="w-3.5 h-3.5" />
             </button>
@@ -560,7 +589,7 @@ export const NavicatToolbar: React.FC = () => {
         </div>
       </div>
 
-      {/* Tier 2: Clean Navicat 16/17 Iconic Ribbon Toolbar */}
+      {/* Tier 2: Clean Iconic Ribbon Toolbar */}
       <div
         ref={ribbonRef}
         onWheel={(e) => {
@@ -572,7 +601,7 @@ export const NavicatToolbar: React.FC = () => {
       >
         {/* Group 1: Core */}
         <RibbonButton
-          icon={<Plug className="w-4 h-4 text-emerald-500 dark:text-emerald-400" />}
+          icon={<Plug className="w-4 h-4 text-[var(--status-success-text)]" />}
           label="Connection"
           hasDropdown
           active={openMenu?.key === "connection"}
@@ -580,18 +609,18 @@ export const NavicatToolbar: React.FC = () => {
           onClick={(e) => openDropdownFromButton("connection", e)}
         />
         <RibbonButton
-          icon={<FileCode2 className="w-4 h-4 text-indigo-500 dark:text-indigo-400" />}
+          icon={<FileCode2 className="w-4 h-4 text-[var(--accent-text)]" />}
           label="New Query"
           disabled={!hasActiveDb}
           title={hasActiveDb ? "New SQL / MQL Query (Ctrl+T)" : dbGateTooltip}
           onClick={() => hasActiveDb && handleNewQuery()}
         />
 
-        <div className="w-px h-8 bg-[var(--border-strong)] mx-1 shrink-0" />
+        <div className="w-px h-7 bg-[var(--border-subtle)] mx-1 shrink-0" />
 
         {/* Group 2: Object Categories */}
         <RibbonButton
-          icon={<Table2 className="w-4 h-4 text-sky-500 dark:text-sky-400" />}
+          icon={<Table2 className="w-4 h-4" />}
           label="Table"
           disabled={!hasActiveDb}
           active={hasActiveDb && isObjectsActive && browserContext.category === "table"}
@@ -599,7 +628,7 @@ export const NavicatToolbar: React.FC = () => {
           onClick={() => hasActiveDb && setBrowserContext({ category: "table" }, true)}
         />
         <RibbonButton
-          icon={<Eye className="w-4 h-4 text-purple-500 dark:text-purple-400" />}
+          icon={<Eye className="w-4 h-4" />}
           label="View"
           disabled={!hasActiveDb}
           active={hasActiveDb && isObjectsActive && browserContext.category === "view"}
@@ -607,7 +636,7 @@ export const NavicatToolbar: React.FC = () => {
           onClick={() => hasActiveDb && setBrowserContext({ category: "view" }, true)}
         />
         <RibbonButton
-          icon={<FunctionSquare className="w-4 h-4 text-amber-500 dark:text-amber-400" />}
+          icon={<FunctionSquare className="w-4 h-4" />}
           label="Function"
           disabled={!hasActiveDb || isMongoContext}
           active={
@@ -628,7 +657,7 @@ export const NavicatToolbar: React.FC = () => {
           }
         />
         <RibbonButton
-          icon={<Zap className="w-4 h-4 text-orange-500 dark:text-orange-400" />}
+          icon={<Zap className="w-4 h-4" />}
           label="Trigger"
           disabled={!hasActiveDb || isMongoContext}
           active={
@@ -649,7 +678,7 @@ export const NavicatToolbar: React.FC = () => {
           }
         />
         <RibbonButton
-          icon={<FileCode2 className="w-4 h-4 text-indigo-500 dark:text-indigo-400" />}
+          icon={<FileCode2 className="w-4 h-4" />}
           label="Query"
           disabled={!hasActiveDb}
           active={hasActiveDb && isObjectsActive && browserContext.category === "query"}
@@ -657,18 +686,18 @@ export const NavicatToolbar: React.FC = () => {
           onClick={() => hasActiveDb && setBrowserContext({ category: "query" }, true)}
         />
 
-        <div className="w-px h-8 bg-[var(--border-strong)] mx-1 shrink-0" />
+        <div className="w-px h-7 bg-[var(--border-subtle)] mx-1 shrink-0" />
 
         {/* Group 3: Power Tools */}
         <RibbonButton
-          icon={<Network className="w-4 h-4 text-pink-500 dark:text-pink-400" />}
+          icon={<Network className="w-4 h-4" />}
           label="Model"
           disabled={!hasActiveDb}
           title={hasActiveDb ? "Visual ER Diagram & Data Modeling" : dbGateTooltip}
           onClick={() => hasActiveDb && openToolTab("er_model")}
         />
         <RibbonButton
-          icon={<HardDriveDownload className="w-4 h-4 text-blue-500 dark:text-blue-400" />}
+          icon={<HardDriveDownload className="w-4 h-4" />}
           label="Backup"
           disabled={!hasActiveDb}
           title={
@@ -679,14 +708,14 @@ export const NavicatToolbar: React.FC = () => {
           onClick={() => hasActiveDb && openToolTab("dump_backup")}
         />
         <RibbonButton
-          icon={<GitCompare className="w-4 h-4 text-orange-500 dark:text-orange-400" />}
+          icon={<GitCompare className="w-4 h-4" />}
           label="Sync"
           disabled={!hasActiveDb}
           title={hasActiveDb ? "Structure & Data Synchronization" : dbGateTooltip}
           onClick={() => hasActiveDb && openToolTab("sync")}
         />
         <RibbonButton
-          icon={<ArrowLeftRight className="w-4 h-4 text-teal-500 dark:text-teal-400" />}
+          icon={<ArrowLeftRight className="w-4 h-4" />}
           label="Transfer"
           disabled={!hasActiveDb}
           title={
@@ -695,7 +724,7 @@ export const NavicatToolbar: React.FC = () => {
           onClick={() => hasActiveDb && openToolTab("data_transfer")}
         />
         <RibbonButton
-          icon={<Download className="w-4 h-4 text-indigo-500 dark:text-indigo-400" />}
+          icon={<Download className="w-4 h-4" />}
           label="Import/Export"
           disabled={!hasActiveDb}
           title={
@@ -706,7 +735,7 @@ export const NavicatToolbar: React.FC = () => {
           onClick={() => hasActiveDb && openToolTab("import_export")}
         />
         <RibbonButton
-          icon={<Wrench className="w-4 h-4 text-cyan-500 dark:text-cyan-400" />}
+          icon={<Wrench className="w-4 h-4" />}
           label="Tools"
           hasDropdown
           disabled={!hasActiveDb}
@@ -730,7 +759,7 @@ export const NavicatToolbar: React.FC = () => {
         >
           {openMenu.key === "connection" && (
             <>
-              <div className="px-3 py-1 text-[0.68rem] font-semibold uppercase tracking-wider text-zinc-500">
+              <div className="px-2.5 py-1 text-[0.68rem] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
                 New Connection
               </div>
               {ENGINE_OPTIONS.map((eng) => (
@@ -741,7 +770,7 @@ export const NavicatToolbar: React.FC = () => {
                     openConnectionModal(null, eng.id);
                     setOpenMenu(null);
                   }}
-                  className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] flex items-center gap-2 cursor-pointer"
+                  className="w-full px-2.5 py-1.5 text-left hover:bg-[var(--surface-hover)] flex items-center gap-2 cursor-pointer"
                 >
                   {eng.id === "mongodb" ? (
                     <Layers className={`w-3.5 h-3.5 ${eng.color}`} />
@@ -767,9 +796,9 @@ export const NavicatToolbar: React.FC = () => {
                   openToolTab("query_builder");
                   setOpenMenu(null);
                 }}
-                className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-2 cursor-pointer"
+                className="w-full px-2.5 py-1.5 text-left hover:bg-[var(--surface-hover)] disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-2 cursor-pointer"
               >
-                <Wand2 className="w-3.5 h-3.5 text-violet-400" />
+                <Wand2 className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
                 <span>Visual Query Builder</span>
               </button>
               <button
@@ -781,9 +810,9 @@ export const NavicatToolbar: React.FC = () => {
                   openToolTab("charts");
                   setOpenMenu(null);
                 }}
-                className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-2 cursor-pointer"
+                className="w-full px-2.5 py-1.5 text-left hover:bg-[var(--surface-hover)] disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-2 cursor-pointer"
               >
-                <BarChart3 className="w-3.5 h-3.5 text-cyan-400" />
+                <BarChart3 className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
                 <span>Charts Dashboard</span>
               </button>
               <button
@@ -795,9 +824,9 @@ export const NavicatToolbar: React.FC = () => {
                   openToolTab("automation");
                   setOpenMenu(null);
                 }}
-                className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-2 cursor-pointer"
+                className="w-full px-2.5 py-1.5 text-left hover:bg-[var(--surface-hover)] disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-2 cursor-pointer"
               >
-                <Clock className="w-3.5 h-3.5 text-lime-400" />
+                <Clock className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
                 <span>Automation</span>
               </button>
               <button
@@ -809,9 +838,9 @@ export const NavicatToolbar: React.FC = () => {
                   openToolTab("data_gen");
                   setOpenMenu(null);
                 }}
-                className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-2 cursor-pointer"
+                className="w-full px-2.5 py-1.5 text-left hover:bg-[var(--surface-hover)] disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-2 cursor-pointer"
               >
-                <Sparkles className="w-3.5 h-3.5 text-amber-400" />
+                <Sparkles className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
                 <span>Data Generator</span>
               </button>
             </>
@@ -819,7 +848,7 @@ export const NavicatToolbar: React.FC = () => {
 
           {openMenu.key === "file" && (
             <>
-              <div className="px-3 py-1 text-[0.68rem] font-semibold uppercase tracking-wider text-zinc-500">
+              <div className="px-2.5 py-1 text-[0.68rem] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
                 New Connection
               </div>
               {ENGINE_OPTIONS.map((eng) => (
@@ -830,7 +859,7 @@ export const NavicatToolbar: React.FC = () => {
                     openConnectionModal(null, eng.id);
                     setOpenMenu(null);
                   }}
-                  className="w-full pl-5 pr-3 py-1 text-left hover:bg-[var(--surface-hover)] flex items-center gap-2 cursor-pointer"
+                  className="w-full pl-4 pr-2.5 py-1 text-left hover:bg-[var(--surface-hover)] flex items-center gap-2 cursor-pointer"
                 >
                   <Database className={`w-3.5 h-3.5 ${eng.color}`} />
                   <span>{eng.label}</span>
@@ -846,10 +875,10 @@ export const NavicatToolbar: React.FC = () => {
                   handleNewQuery();
                   setOpenMenu(null);
                 }}
-                className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-between cursor-pointer"
+                className="w-full px-2.5 py-1.5 text-left hover:bg-[var(--surface-hover)] disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-between cursor-pointer"
               >
                 <span>New Query</span>
-                <span className="text-[0.68rem] text-zinc-500 font-mono">Ctrl+T</span>
+                <span className="text-[0.68rem] text-[var(--text-muted)] font-mono">Ctrl+T</span>
               </button>
               <button
                 type="button"
@@ -866,10 +895,10 @@ export const NavicatToolbar: React.FC = () => {
                   dispatchMenuAction("save");
                   setOpenMenu(null);
                 }}
-                className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-between cursor-pointer"
+                className="w-full px-2.5 py-1.5 text-left hover:bg-[var(--surface-hover)] disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-between cursor-pointer"
               >
                 <span>Save</span>
-                <span className="text-[0.68rem] text-zinc-500 font-mono">Ctrl+S</span>
+                <span className="text-[0.68rem] text-[var(--text-muted)] font-mono">Ctrl+S</span>
               </button>
               <button
                 type="button"
@@ -886,7 +915,7 @@ export const NavicatToolbar: React.FC = () => {
                   dispatchMenuAction("save_as");
                   setOpenMenu(null);
                 }}
-                className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-between cursor-pointer"
+                className="w-full px-2.5 py-1.5 text-left hover:bg-[var(--surface-hover)] disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-between cursor-pointer"
               >
                 <span>Save As...</span>
               </button>
@@ -900,10 +929,10 @@ export const NavicatToolbar: React.FC = () => {
                   }
                   setOpenMenu(null);
                 }}
-                className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-between cursor-pointer"
+                className="w-full px-2.5 py-1.5 text-left hover:bg-[var(--surface-hover)] disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-between cursor-pointer"
               >
                 <span>Close Tab</span>
-                <span className="text-[0.68rem] text-zinc-500 font-mono">Ctrl+W</span>
+                <span className="text-[0.68rem] text-[var(--text-muted)] font-mono">Ctrl+W</span>
               </button>
               <button
                 type="button"
@@ -912,10 +941,10 @@ export const NavicatToolbar: React.FC = () => {
                   requestCloseAllTabs();
                   setOpenMenu(null);
                 }}
-                className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-between cursor-pointer"
+                className="w-full px-2.5 py-1.5 text-left hover:bg-[var(--surface-hover)] disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-between cursor-pointer"
               >
                 <span>Close All Tabs</span>
-                <span className="text-[0.68rem] text-zinc-500 font-mono">Ctrl+Shift+W</span>
+                <span className="text-[0.68rem] text-[var(--text-muted)] font-mono">Ctrl+Shift+W</span>
               </button>
               <div className="my-1 border-t border-[var(--border-subtle)]" />
               <button
@@ -924,7 +953,7 @@ export const NavicatToolbar: React.FC = () => {
                   setOpenMenu(null);
                   handleCloseWindow();
                 }}
-                className="w-full px-3 py-1.5 text-left text-red-500 hover:bg-red-500/10 cursor-pointer"
+                className="w-full px-2.5 py-1.5 text-left text-[var(--status-danger-text)] hover:bg-[var(--status-danger-subtle)] cursor-pointer"
               >
                 Exit
               </button>
@@ -939,10 +968,10 @@ export const NavicatToolbar: React.FC = () => {
                   document.execCommand("cut");
                   setOpenMenu(null);
                 }}
-                className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] flex items-center justify-between cursor-pointer"
+                className="w-full px-2.5 py-1.5 text-left hover:bg-[var(--surface-hover)] flex items-center justify-between cursor-pointer"
               >
                 <span>Cut</span>
-                <span className="text-[0.68rem] text-zinc-500 font-mono">Ctrl+X</span>
+                <span className="text-[0.68rem] text-[var(--text-muted)] font-mono">Ctrl+X</span>
               </button>
               <button
                 type="button"
@@ -950,10 +979,10 @@ export const NavicatToolbar: React.FC = () => {
                   document.execCommand("copy");
                   setOpenMenu(null);
                 }}
-                className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] flex items-center justify-between cursor-pointer"
+                className="w-full px-2.5 py-1.5 text-left hover:bg-[var(--surface-hover)] flex items-center justify-between cursor-pointer"
               >
                 <span>Copy</span>
-                <span className="text-[0.68rem] text-zinc-500 font-mono">Ctrl+C</span>
+                <span className="text-[0.68rem] text-[var(--text-muted)] font-mono">Ctrl+C</span>
               </button>
               <button
                 type="button"
@@ -961,10 +990,10 @@ export const NavicatToolbar: React.FC = () => {
                   document.execCommand("paste");
                   setOpenMenu(null);
                 }}
-                className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] flex items-center justify-between cursor-pointer"
+                className="w-full px-2.5 py-1.5 text-left hover:bg-[var(--surface-hover)] flex items-center justify-between cursor-pointer"
               >
                 <span>Paste</span>
-                <span className="text-[0.68rem] text-zinc-500 font-mono">Ctrl+V</span>
+                <span className="text-[0.68rem] text-[var(--text-muted)] font-mono">Ctrl+V</span>
               </button>
               <div className="my-1 border-t border-[var(--border-subtle)]" />
               <button
@@ -976,10 +1005,10 @@ export const NavicatToolbar: React.FC = () => {
                   dispatchMenuAction("format_sql");
                   setOpenMenu(null);
                 }}
-                className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-between cursor-pointer"
+                className="w-full px-2.5 py-1.5 text-left hover:bg-[var(--surface-hover)] disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-between cursor-pointer"
               >
                 <span>Format SQL</span>
-                <span className="text-[0.68rem] text-zinc-500 font-mono">Ctrl+Shift+F</span>
+                <span className="text-[0.68rem] text-[var(--text-muted)] font-mono">Ctrl+Shift+F</span>
               </button>
               <button
                 type="button"
@@ -990,10 +1019,10 @@ export const NavicatToolbar: React.FC = () => {
                   setCommandPaletteOpen(true);
                   setOpenMenu(null);
                 }}
-                className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-between cursor-pointer"
+                className="w-full px-2.5 py-1.5 text-left hover:bg-[var(--surface-hover)] disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-between cursor-pointer"
               >
                 <span>Find / Quick Jump...</span>
-                <span className="text-[0.68rem] text-zinc-500 font-mono">Ctrl+K</span>
+                <span className="text-[0.68rem] text-[var(--text-muted)] font-mono">Ctrl+K</span>
               </button>
             </>
           )}
@@ -1006,13 +1035,13 @@ export const NavicatToolbar: React.FC = () => {
                   toggleLeftSidebar();
                   setOpenMenu(null);
                 }}
-                className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] flex items-center justify-between gap-2 cursor-pointer"
+                className="w-full px-2.5 py-1.5 text-left hover:bg-[var(--surface-hover)] flex items-center justify-between gap-2 cursor-pointer"
               >
                 <span className="flex items-center gap-1.5">
-                  {leftSidebarOpen && <Check className="w-3.5 h-3.5 text-indigo-400" />}
+                  {leftSidebarOpen && <Check className="w-3.5 h-3.5 text-[var(--accent-text)]" />}
                   <span>Navigation Pane</span>
                 </span>
-                <span className="text-[0.68rem] text-zinc-500 font-mono">Ctrl+B</span>
+                <span className="text-[0.68rem] text-[var(--text-muted)] font-mono">Ctrl+B</span>
               </button>
               <button
                 type="button"
@@ -1020,13 +1049,13 @@ export const NavicatToolbar: React.FC = () => {
                   toggleRightInspector();
                   setOpenMenu(null);
                 }}
-                className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] flex items-center justify-between gap-2 cursor-pointer"
+                className="w-full px-2.5 py-1.5 text-left hover:bg-[var(--surface-hover)] flex items-center justify-between gap-2 cursor-pointer"
               >
                 <span className="flex items-center gap-1.5">
-                  {rightInspectorOpen && <Check className="w-3.5 h-3.5 text-indigo-400" />}
-                  <span>Information Pane</span>
+                  {rightInspectorOpen && <Check className="w-3.5 h-3.5 text-[var(--accent-text)]" />}
+                  <span>Object Inspector</span>
                 </span>
-                <span className="text-[0.68rem] text-zinc-500 font-mono">Ctrl+I</span>
+                <span className="text-[0.68rem] text-[var(--text-muted)] font-mono">Ctrl+I</span>
               </button>
               <button
                 type="button"
@@ -1034,13 +1063,13 @@ export const NavicatToolbar: React.FC = () => {
                   toggleBottomDrawer();
                   setOpenMenu(null);
                 }}
-                className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] flex items-center justify-between gap-2 cursor-pointer"
+                className="w-full px-2.5 py-1.5 text-left hover:bg-[var(--surface-hover)] flex items-center justify-between gap-2 cursor-pointer"
               >
                 <span className="flex items-center gap-1.5">
-                  {bottomDrawerOpen && <Check className="w-3.5 h-3.5 text-indigo-400" />}
+                  {bottomDrawerOpen && <Check className="w-3.5 h-3.5 text-[var(--accent-text)]" />}
                   <span>Console & History Drawer</span>
                 </span>
-                <span className="text-[0.68rem] text-zinc-500 font-mono">Ctrl+J</span>
+                <span className="text-[0.68rem] text-[var(--text-muted)] font-mono">Ctrl+J</span>
               </button>
               <div className="my-1 border-t border-[var(--border-subtle)]" />
               <button
@@ -1049,10 +1078,10 @@ export const NavicatToolbar: React.FC = () => {
                   setSplitMode(splitMode === "vertical" ? "none" : "vertical");
                   setOpenMenu(null);
                 }}
-                className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] flex items-center justify-between cursor-pointer"
+                className="w-full px-2.5 py-1.5 text-left hover:bg-[var(--surface-hover)] flex items-center justify-between cursor-pointer"
               >
                 <span>Split Side-by-Side</span>
-                {splitMode === "vertical" && <Check className="w-3.5 h-3.5 text-indigo-400" />}
+                {splitMode === "vertical" && <Check className="w-3.5 h-3.5 text-[var(--accent-text)]" />}
               </button>
               <button
                 type="button"
@@ -1060,13 +1089,13 @@ export const NavicatToolbar: React.FC = () => {
                   setSplitMode(splitMode === "horizontal" ? "none" : "horizontal");
                   setOpenMenu(null);
                 }}
-                className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] flex items-center justify-between cursor-pointer"
+                className="w-full px-2.5 py-1.5 text-left hover:bg-[var(--surface-hover)] flex items-center justify-between cursor-pointer"
               >
                 <span>Split Top-Bottom</span>
-                {splitMode === "horizontal" && <Check className="w-3.5 h-3.5 text-indigo-400" />}
+                {splitMode === "horizontal" && <Check className="w-3.5 h-3.5 text-[var(--accent-text)]" />}
               </button>
               <div className="my-1 border-t border-[var(--border-subtle)]" />
-              <div className="px-3 py-1 text-[0.68rem] font-semibold uppercase tracking-wider text-zinc-500">
+              <div className="px-2.5 py-1 text-[0.68rem] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
                 Theme
               </div>
               {(["dark", "light", "system"] as const).map((mode) => (
@@ -1077,28 +1106,28 @@ export const NavicatToolbar: React.FC = () => {
                     setTheme(mode);
                     setOpenMenu(null);
                   }}
-                  className="w-full pl-5 pr-3 py-1 text-left hover:bg-[var(--surface-hover)] flex items-center justify-between capitalize cursor-pointer"
+                  className="w-full pl-4 pr-2.5 py-1 text-left hover:bg-[var(--surface-hover)] flex items-center justify-between capitalize cursor-pointer"
                 >
                   <span>{mode}</span>
-                  {theme === mode && <Check className="w-3.5 h-3.5 text-indigo-400" />}
+                  {theme === mode && <Check className="w-3.5 h-3.5 text-[var(--accent-text)]" />}
                 </button>
               ))}
               <div className="my-1 border-t border-[var(--border-subtle)]" />
               <button
                 type="button"
                 onClick={() => setUiFontSize(uiFontSize + 1)}
-                className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] flex items-center justify-between cursor-pointer"
+                className="w-full px-2.5 py-1.5 text-left hover:bg-[var(--surface-hover)] flex items-center justify-between cursor-pointer"
               >
                 <span>Zoom In</span>
-                <span className="text-[0.68rem] text-zinc-500 font-mono">A+</span>
+                <span className="text-[0.68rem] text-[var(--text-muted)] font-mono">A+</span>
               </button>
               <button
                 type="button"
                 onClick={() => setUiFontSize(uiFontSize - 1)}
-                className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] flex items-center justify-between cursor-pointer"
+                className="w-full px-2.5 py-1.5 text-left hover:bg-[var(--surface-hover)] flex items-center justify-between cursor-pointer"
               >
                 <span>Zoom Out</span>
-                <span className="text-[0.68rem] text-zinc-500 font-mono">A-</span>
+                <span className="text-[0.68rem] text-[var(--text-muted)] font-mono">A-</span>
               </button>
               <button
                 type="button"
@@ -1106,10 +1135,10 @@ export const NavicatToolbar: React.FC = () => {
                   setUiFontSize(14);
                   setOpenMenu(null);
                 }}
-                className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] flex items-center justify-between cursor-pointer"
+                className="w-full px-2.5 py-1.5 text-left hover:bg-[var(--surface-hover)] flex items-center justify-between cursor-pointer"
               >
                 <span>Reset Zoom (14px)</span>
-                <span className="text-[0.68rem] text-zinc-500 font-mono">{uiFontSize}px</span>
+                <span className="text-[0.68rem] text-[var(--text-muted)] font-mono tabular-nums">{uiFontSize}px</span>
               </button>
               <div className="my-1 border-t border-[var(--border-subtle)]" />
               <button
@@ -1118,10 +1147,10 @@ export const NavicatToolbar: React.FC = () => {
                   window.dispatchEvent(new CustomEvent("dba:open-shortcuts"));
                   setOpenMenu(null);
                 }}
-                className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] flex items-center justify-between cursor-pointer"
+                className="w-full px-2.5 py-1.5 text-left hover:bg-[var(--surface-hover)] flex items-center justify-between cursor-pointer"
               >
                 <span>Keyboard Shortcuts</span>
-                <span className="text-[0.68rem] text-zinc-500 font-mono">Ctrl+/</span>
+                <span className="text-[0.68rem] text-[var(--text-muted)] font-mono">Ctrl+/</span>
               </button>
             </>
           )}
@@ -1129,7 +1158,7 @@ export const NavicatToolbar: React.FC = () => {
           {openMenu.key === "tools" && (
             <>
               {!hasActiveDb && (
-                <div className="px-3 py-1.5 text-[0.7rem] text-zinc-500 border-b border-[var(--border-subtle)] mb-1">
+                <div className="px-2.5 py-1.5 text-[0.7rem] text-[var(--text-muted)] border-b border-[var(--border-subtle)] mb-1">
                   Connect and select a database first
                 </div>
               )}
@@ -1142,9 +1171,9 @@ export const NavicatToolbar: React.FC = () => {
                   openToolTab("data_transfer");
                   setOpenMenu(null);
                 }}
-                className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-2 cursor-pointer"
+                className="w-full px-2.5 py-1.5 text-left hover:bg-[var(--surface-hover)] disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-2 cursor-pointer"
               >
-                <ArrowLeftRight className="w-3.5 h-3.5 text-teal-400" />
+                <ArrowLeftRight className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
                 <span>Data Transfer</span>
               </button>
               <button
@@ -1156,9 +1185,9 @@ export const NavicatToolbar: React.FC = () => {
                   openToolTab("sync");
                   setOpenMenu(null);
                 }}
-                className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-2 cursor-pointer"
+                className="w-full px-2.5 py-1.5 text-left hover:bg-[var(--surface-hover)] disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-2 cursor-pointer"
               >
-                <GitCompare className="w-3.5 h-3.5 text-orange-400" />
+                <GitCompare className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
                 <span>Structure & Data Sync</span>
               </button>
               <button
@@ -1170,9 +1199,9 @@ export const NavicatToolbar: React.FC = () => {
                   openToolTab("dump_backup");
                   setOpenMenu(null);
                 }}
-                className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-2 cursor-pointer"
+                className="w-full px-2.5 py-1.5 text-left hover:bg-[var(--surface-hover)] disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-2 cursor-pointer"
               >
-                <HardDriveDownload className="w-3.5 h-3.5 text-blue-400" />
+                <HardDriveDownload className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
                 <span>Dump & Backup</span>
               </button>
               <button
@@ -1184,9 +1213,9 @@ export const NavicatToolbar: React.FC = () => {
                   openToolTab("import_export");
                   setOpenMenu(null);
                 }}
-                className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-2 cursor-pointer"
+                className="w-full px-2.5 py-1.5 text-left hover:bg-[var(--surface-hover)] disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-2 cursor-pointer"
               >
-                <Download className="w-3.5 h-3.5 text-indigo-400" />
+                <Download className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
                 <span>Import / Export</span>
               </button>
               <button
@@ -1198,9 +1227,9 @@ export const NavicatToolbar: React.FC = () => {
                   openToolTab("er_model");
                   setOpenMenu(null);
                 }}
-                className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-2 cursor-pointer"
+                className="w-full px-2.5 py-1.5 text-left hover:bg-[var(--surface-hover)] disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-2 cursor-pointer"
               >
-                <Network className="w-3.5 h-3.5 text-pink-400" />
+                <Network className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
                 <span>ER Diagram Model</span>
               </button>
               <div className="my-1 border-t border-[var(--border-subtle)]" />
@@ -1213,9 +1242,9 @@ export const NavicatToolbar: React.FC = () => {
                   openToolTab("query_builder");
                   setOpenMenu(null);
                 }}
-                className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-2 cursor-pointer"
+                className="w-full px-2.5 py-1.5 text-left hover:bg-[var(--surface-hover)] disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-2 cursor-pointer"
               >
-                <Wand2 className="w-3.5 h-3.5 text-violet-400" />
+                <Wand2 className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
                 <span>Visual Query Builder</span>
               </button>
               <button
@@ -1227,9 +1256,9 @@ export const NavicatToolbar: React.FC = () => {
                   openToolTab("charts");
                   setOpenMenu(null);
                 }}
-                className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-2 cursor-pointer"
+                className="w-full px-2.5 py-1.5 text-left hover:bg-[var(--surface-hover)] disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-2 cursor-pointer"
               >
-                <BarChart3 className="w-3.5 h-3.5 text-cyan-400" />
+                <BarChart3 className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
                 <span>Charts Dashboard</span>
               </button>
               <button
@@ -1241,9 +1270,9 @@ export const NavicatToolbar: React.FC = () => {
                   openToolTab("automation");
                   setOpenMenu(null);
                 }}
-                className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-2 cursor-pointer"
+                className="w-full px-2.5 py-1.5 text-left hover:bg-[var(--surface-hover)] disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-2 cursor-pointer"
               >
-                <Clock className="w-3.5 h-3.5 text-lime-400" />
+                <Clock className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
                 <span>Automation</span>
               </button>
               <button
@@ -1255,9 +1284,9 @@ export const NavicatToolbar: React.FC = () => {
                   openToolTab("data_gen");
                   setOpenMenu(null);
                 }}
-                className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-2 cursor-pointer"
+                className="w-full px-2.5 py-1.5 text-left hover:bg-[var(--surface-hover)] disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-2 cursor-pointer"
               >
-                <Sparkles className="w-3.5 h-3.5 text-amber-400" />
+                <Sparkles className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
                 <span>Data Generator</span>
               </button>
             </>

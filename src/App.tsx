@@ -50,6 +50,20 @@ import { TableDesigner } from "./components/TableDesigner";
 import { ToastContainer } from "./components/ToastContainer";
 import { VisualQueryBuilder } from "./components/VisualQueryBuilder";
 import {
+  Button,
+  Dialog,
+  DialogBody,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui";
+import {
   hasActiveDbContext,
   useWorkbenchStore,
   type WorkbenchTab,
@@ -58,39 +72,39 @@ import {
 const renderTabIcon = (kind: WorkbenchTab["kind"]) => {
   switch (kind) {
     case "objects":
-      return <Database className="w-3.5 h-3.5 text-sky-400 shrink-0" />;
+      return <Database className="w-3.5 h-3.5 text-[var(--accent-text)] shrink-0" />;
     case "table":
-      return <Table2 className="w-3.5 h-3.5 text-sky-400 shrink-0" />;
+      return <Table2 className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400 shrink-0" />;
     case "query":
-      return <FileCode2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />;
+      return <FileCode2 className="w-3.5 h-3.5 text-[var(--accent-text)] shrink-0" />;
     case "designer":
-      return <Wrench className="w-3.5 h-3.5 text-amber-400 shrink-0" />;
+      return <Wrench className="w-3.5 h-3.5 text-[var(--status-warning-text)] shrink-0" />;
     case "object_designer":
-      return <Wrench className="w-3.5 h-3.5 text-orange-400 shrink-0" />;
+      return <Wrench className="w-3.5 h-3.5 text-[var(--status-warning-text)] shrink-0" />;
     case "mongo_collection":
-      return <Layers className="w-3.5 h-3.5 text-emerald-400 shrink-0" />;
+      return <Layers className="w-3.5 h-3.5 text-[var(--status-success-text)] shrink-0" />;
     case "mongo_query":
-      return <Braces className="w-3.5 h-3.5 text-emerald-400 shrink-0" />;
+      return <Braces className="w-3.5 h-3.5 text-[var(--status-success-text)] shrink-0" />;
     case "mongo_designer":
-      return <Wrench className="w-3.5 h-3.5 text-emerald-400 shrink-0" />;
+      return <Wrench className="w-3.5 h-3.5 text-[var(--status-success-text)] shrink-0" />;
     case "import_export":
-      return <Download className="w-3.5 h-3.5 text-indigo-400 shrink-0" />;
+      return <Download className="w-3.5 h-3.5 text-[var(--text-secondary)] shrink-0" />;
     case "dump_backup":
-      return <HardDriveDownload className="w-3.5 h-3.5 text-blue-400 shrink-0" />;
+      return <HardDriveDownload className="w-3.5 h-3.5 text-[var(--text-secondary)] shrink-0" />;
     case "data_transfer":
-      return <ArrowLeftRight className="w-3.5 h-3.5 text-teal-400 shrink-0" />;
+      return <ArrowLeftRight className="w-3.5 h-3.5 text-[var(--text-secondary)] shrink-0" />;
     case "sync":
-      return <GitCompare className="w-3.5 h-3.5 text-orange-400 shrink-0" />;
+      return <GitCompare className="w-3.5 h-3.5 text-[var(--text-secondary)] shrink-0" />;
     case "er_model":
-      return <Network className="w-3.5 h-3.5 text-pink-400 shrink-0" />;
+      return <Network className="w-3.5 h-3.5 text-[var(--text-secondary)] shrink-0" />;
     case "query_builder":
-      return <Wand2 className="w-3.5 h-3.5 text-violet-400 shrink-0" />;
+      return <Wand2 className="w-3.5 h-3.5 text-[var(--text-secondary)] shrink-0" />;
     case "automation":
-      return <Clock className="w-3.5 h-3.5 text-lime-400 shrink-0" />;
+      return <Clock className="w-3.5 h-3.5 text-[var(--text-secondary)] shrink-0" />;
     case "charts":
-      return <BarChart3 className="w-3.5 h-3.5 text-cyan-400 shrink-0" />;
+      return <BarChart3 className="w-3.5 h-3.5 text-[var(--text-secondary)] shrink-0" />;
     case "data_gen":
-      return <Sparkles className="w-3.5 h-3.5 text-amber-400 shrink-0" />;
+      return <Sparkles className="w-3.5 h-3.5 text-[var(--text-secondary)] shrink-0" />;
   }
 };
 
@@ -258,18 +272,7 @@ export function App() {
     window.addEventListener("pointercancel", onUp);
   };
 
-  // Close Unsaved Changes modal on Escape
-  useEffect(() => {
-    if (!unsavedCloseModal) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        closeUnsavedCloseModal();
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [unsavedCloseModal, closeUnsavedCloseModal]);
+  // Unsaved Changes Dialog handles Escape automatically via Radix Dialog
 
   const handleTabPointerDown = (e: React.PointerEvent<HTMLDivElement>, tabId: string) => {
     if (e.button !== 0 || tabId === "objects") return;
@@ -605,7 +608,7 @@ export function App() {
   };
 
   return (
-    <div className="h-screen w-screen flex flex-col bg-[var(--surface-canvas)] text-zinc-900 dark:text-zinc-100 overflow-hidden">
+    <div className="h-screen w-screen flex flex-col bg-[var(--surface-canvas)] text-[var(--text-primary)] overflow-hidden">
       <NavicatToolbar />
 
       <div className="flex-1 flex min-h-0 overflow-hidden">
@@ -616,7 +619,7 @@ export function App() {
               role="separator"
               aria-orientation="vertical"
               onPointerDown={(e) => startPanelResize(e, "left")}
-              className="w-1 shrink-0 cursor-col-resize bg-transparent hover:bg-indigo-500/60 active:bg-indigo-500 transition-colors"
+              className="w-1 shrink-0 cursor-col-resize bg-transparent hover:bg-[var(--accent)]/60 active:bg-[var(--accent)] transition-colors"
             />
           </>
         )}
@@ -649,7 +652,7 @@ export function App() {
                 return (
                   <React.Fragment key={t.id}>
                     {showDropBefore && (
-                      <div className="w-0.5 h-6 self-center rounded-full bg-indigo-500 shrink-0 -mx-0.5 z-10 pointer-events-none" />
+                      <div className="w-0.5 h-6 self-center rounded-full bg-[var(--accent)] shrink-0 -mx-0.5 z-10 pointer-events-none" />
                     )}
                     <div
                       ref={(el) => {
@@ -677,11 +680,11 @@ export function App() {
                         e.preventDefault();
                         setTabCtxMenu({ x: e.clientX, y: e.clientY, tabId: t.id });
                       }}
-                      className={`group h-full px-2.5 rounded-t-md text-xs flex items-center gap-1.5 cursor-pointer shrink-0 transition border-t border-x ${
+                      className={`group relative h-full px-2.5 rounded-t-[var(--radius-sm)] text-xs flex items-center gap-1.5 cursor-pointer shrink-0 transition-colors border-t border-x ${
                         isActive
-                          ? "bg-[var(--surface-canvas)] text-zinc-900 dark:text-zinc-100 border-[var(--border-strong)] font-semibold"
-                          : "border-transparent text-zinc-500 hover:bg-[var(--surface-hover)]"
-                      } ${isDragging ? "opacity-50 scale-[0.98] ring-1 ring-indigo-500/60" : ""}`}
+                          ? "bg-[var(--surface-canvas)] text-[var(--text-primary)] border-[var(--border-subtle)] font-medium before:absolute before:inset-x-0 before:top-0 before:h-[2px] before:rounded-t-[var(--radius-sm)] before:bg-[var(--accent)]"
+                          : "border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
+                      } ${isDragging ? "opacity-50 scale-[0.98] ring-1 ring-[var(--accent)]/60" : ""}`}
                     >
                       {renderTabIcon(t.kind)}
                       <span className="max-w-[180px] truncate">
@@ -691,7 +694,7 @@ export function App() {
                       {(() => {
                         const badge = getTabDbBadge(t);
                         return badge ? (
-                          <span className="max-w-[110px] truncate px-1 py-0.2 rounded text-[0.65rem] font-normal bg-[var(--surface-elevated)] text-zinc-600 dark:text-zinc-300">
+                          <span className="max-w-[110px] truncate px-1 py-0.2 rounded text-[0.65rem] font-normal bg-[var(--surface-elevated)] text-[var(--text-secondary)]">
                             {badge}
                           </span>
                         ) : null;
@@ -703,14 +706,14 @@ export function App() {
                             e.stopPropagation();
                             requestCloseTab(t.id);
                           }}
-                          className="p-0.5 rounded hover:bg-[var(--surface-hover)] opacity-60 group-hover:opacity-100 cursor-pointer"
+                          className="p-0.5 rounded-[var(--radius-xs)] text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)] opacity-60 group-hover:opacity-100 cursor-pointer"
                         >
                           <X className="w-3 h-3" />
                         </button>
                       )}
                     </div>
                     {showDropAfterLast && (
-                      <div className="w-0.5 h-6 self-center rounded-full bg-indigo-500 shrink-0 -mx-0.5 z-10 pointer-events-none" />
+                      <div className="w-0.5 h-6 self-center rounded-full bg-[var(--accent)] shrink-0 -mx-0.5 z-10 pointer-events-none" />
                     )}
                   </React.Fragment>
                 );
@@ -727,7 +730,7 @@ export function App() {
                       onClick={() => scrollTabBarBy(-220)}
                       title="Scroll Tabs Left"
                       aria-label="Scroll Tabs Left"
-                      className="h-6 w-6 rounded flex items-center justify-center text-zinc-600 dark:text-zinc-300 hover:bg-[var(--surface-hover)] disabled:opacity-30 disabled:pointer-events-none cursor-pointer"
+                      className="h-6 w-6 rounded-[var(--radius-xs)] flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)] disabled:opacity-30 disabled:pointer-events-none cursor-pointer"
                     >
                       <ChevronLeft className="w-3.5 h-3.5" />
                     </button>
@@ -737,7 +740,7 @@ export function App() {
                       onClick={() => scrollTabBarBy(220)}
                       title="Scroll Tabs Right"
                       aria-label="Scroll Tabs Right"
-                      className="h-6 w-6 rounded flex items-center justify-center text-zinc-600 dark:text-zinc-300 hover:bg-[var(--surface-hover)] disabled:opacity-30 disabled:pointer-events-none cursor-pointer"
+                      className="h-6 w-6 rounded-[var(--radius-xs)] flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)] disabled:opacity-30 disabled:pointer-events-none cursor-pointer"
                     >
                       <ChevronRight className="w-3.5 h-3.5" />
                     </button>
@@ -750,16 +753,16 @@ export function App() {
                     onClick={() => setTabListOpen((v) => !v)}
                     title={`All Open Tabs (${tabs.length})`}
                     aria-label="All Open Tabs"
-                    className={`h-6 px-1.5 rounded flex items-center gap-0.5 text-[0.7rem] text-zinc-600 dark:text-zinc-300 hover:bg-[var(--surface-hover)] cursor-pointer ${
-                      tabListOpen ? "bg-[var(--surface-hover)]" : ""
+                    className={`h-6 px-1.5 rounded-[var(--radius-xs)] flex items-center gap-0.5 text-[0.7rem] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)] cursor-pointer ${
+                      tabListOpen ? "bg-[var(--surface-hover)] text-[var(--text-primary)]" : ""
                     }`}
                   >
                     <ChevronDown className="w-3.5 h-3.5" />
                   </button>
 
                   {tabListOpen && (
-                    <div className="absolute right-0 top-full mt-1 w-64 max-h-80 overflow-y-auto rounded-md border border-[var(--border-strong)] bg-[var(--surface-panel)] shadow-xl py-1 z-40 text-xs">
-                      <div className="px-2.5 py-1 text-[0.68rem] font-semibold uppercase tracking-wider text-zinc-400 border-b border-[var(--border-subtle)]">
+                    <div className="absolute right-0 top-full mt-1 w-64 max-h-80 overflow-y-auto rounded-[var(--radius-lg)] border border-[var(--border-default)] bg-[var(--surface-card)] shadow-[var(--shadow-popover)] p-1 z-40 text-xs">
+                      <div className="px-2 py-1 text-[0.68rem] font-semibold uppercase tracking-wider text-[var(--text-muted)] border-b border-[var(--border-subtle)] mb-1">
                         Open Tabs ({tabs.length})
                       </div>
                       {tabs.map((t) => {
@@ -773,10 +776,10 @@ export function App() {
                               setTabListOpen(false);
                             }}
                             title={getTabTooltip(t)}
-                            className={`group px-2.5 py-1.5 flex items-center gap-2 cursor-pointer ${
+                            className={`group px-2 py-1.5 rounded-[var(--radius-xs)] flex items-center gap-2 cursor-pointer ${
                               isActive
-                                ? "bg-indigo-500/15 text-indigo-600 dark:text-indigo-300 font-medium"
-                                : "text-zinc-700 dark:text-zinc-200 hover:bg-[var(--surface-hover)]"
+                                ? "bg-[var(--accent-subtle)] text-[var(--accent-text)] font-medium"
+                                : "text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
                             }`}
                           >
                             {renderTabIcon(t.kind)}
@@ -785,7 +788,7 @@ export function App() {
                               {t.dirty ? " •" : ""}
                             </span>
                             {badge && (
-                              <span className="max-w-[90px] truncate px-1 rounded text-[0.65rem] bg-[var(--surface-elevated)] text-zinc-500 dark:text-zinc-400">
+                              <span className="max-w-[90px] truncate px-1 rounded text-[0.65rem] bg-[var(--surface-elevated)] text-[var(--text-secondary)]">
                                 {badge}
                               </span>
                             )}
@@ -797,7 +800,7 @@ export function App() {
                                   requestCloseTab(t.id);
                                 }}
                                 title="Close Tab"
-                                className="p-0.5 rounded opacity-50 group-hover:opacity-100 hover:bg-[var(--surface-elevated)] cursor-pointer"
+                                className="p-0.5 rounded-[var(--radius-xs)] opacity-50 group-hover:opacity-100 hover:bg-[var(--surface-elevated)] cursor-pointer"
                               >
                                 <X className="w-3 h-3" />
                               </button>
@@ -869,7 +872,7 @@ export function App() {
                     requestCloseAllTabs();
                     setTabCtxMenu(null);
                   }}
-                  className="w-full px-3 py-1.5 text-left text-red-500 hover:bg-red-500/10 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                  className="w-full px-2.5 py-1.5 text-left text-[var(--status-danger-text)] hover:bg-[var(--status-danger-subtle)] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
                 >
                   Close All
                 </button>
@@ -901,33 +904,37 @@ export function App() {
               <div
                 className={`flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden ${
                   splitMode === "horizontal"
-                    ? "border-t border-[var(--border-strong)]"
-                    : "border-l border-[var(--border-strong)]"
+                    ? "border-t border-[var(--border-default)]"
+                    : "border-l border-[var(--border-default)]"
                 }`}
               >
-                <div className="h-7 px-2 bg-[var(--surface-panel)] border-b border-[var(--border-subtle)] flex items-center justify-between text-[0.75rem] shrink-0">
-                  <span className="text-zinc-500">Split Pane:</span>
-                  <select
+                <div className="h-8 px-2.5 bg-[var(--surface-panel)] border-b border-[var(--border-subtle)] flex items-center justify-between gap-2 text-xs shrink-0">
+                  <span className="text-[var(--text-muted)] font-medium">Split Pane</span>
+                  <Select
                     value={secondaryTabId ?? ""}
-                    onChange={(e) => setSecondaryTab(e.target.value || null)}
-                    className="h-5 px-1.5 rounded bg-[var(--surface-canvas)] border border-[var(--border-strong)] text-[0.75rem]"
+                    onValueChange={(val) => setSecondaryTab(val || null)}
                   >
-                    {tabs.map((t) => (
-                      <option key={t.id} value={t.id}>
-                        {t.title}
-                      </option>
-                    ))}
-                  </select>
+                    <SelectTrigger size="xs" className="w-52">
+                      <SelectValue placeholder="Select tab..." />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {tabs.map((t) => (
+                        <SelectItem key={t.id} value={t.id}>
+                          {t.title}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
                 </div>
                 <div className="flex-1 min-h-0 overflow-hidden">
                   {secondaryTab && secondaryTab.id === activeTab?.id ? (
-                    <div className="h-full flex items-center justify-center text-xs text-zinc-500 p-4 text-center">
+                    <div className="h-full flex items-center justify-center text-xs text-[var(--text-muted)] p-4 text-center">
                       Select a different tab to compare side-by-side
                     </div>
                   ) : secondaryTab ? (
                     <TabContent key={`split-${secondaryTab.id}`} tab={secondaryTab} />
                   ) : (
-                    <div className="h-full flex items-center justify-center text-xs text-zinc-500 p-4 text-center">
+                    <div className="h-full flex items-center justify-center text-xs text-[var(--text-muted)] p-4 text-center">
                       Open another tab to compare side-by-side
                     </div>
                   )}
@@ -941,7 +948,7 @@ export function App() {
               role="separator"
               aria-orientation="horizontal"
               onPointerDown={(e) => startPanelResize(e, "bottom")}
-              className="h-1 shrink-0 cursor-row-resize bg-transparent hover:bg-indigo-500/60 active:bg-indigo-500 transition-colors"
+              className="h-1 shrink-0 cursor-row-resize bg-transparent hover:bg-[var(--accent)]/60 active:bg-[var(--accent)] transition-colors"
             />
           )}
           <BottomDrawer />
@@ -953,60 +960,53 @@ export function App() {
               role="separator"
               aria-orientation="vertical"
               onPointerDown={(e) => startPanelResize(e, "right")}
-              className="w-1 shrink-0 cursor-col-resize bg-transparent hover:bg-indigo-500/60 active:bg-indigo-500 transition-colors"
+              className="w-1 shrink-0 cursor-col-resize bg-transparent hover:bg-[var(--accent)]/60 active:bg-[var(--accent)] transition-colors"
             />
             <RightInspector />
           </>
         )}
       </div>
 
-      {/* Unsaved Changes Confirmation Modal */}
-      {unsavedCloseModal && (
-        <div
-          className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4"
-          onClick={closeUnsavedCloseModal}
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md rounded-lg border border-[var(--border-strong)] bg-[var(--surface-panel)] shadow-2xl overflow-hidden text-xs"
-          >
-            <div className="px-4 py-3 border-b border-[var(--border-subtle)] flex items-center gap-2">
-              <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
-              <span className="font-semibold text-sm text-zinc-900 dark:text-zinc-100">
-                {unsavedCloseModal.title}
-              </span>
-            </div>
-            <div className="px-4 py-3.5 space-y-2 text-zinc-700 dark:text-zinc-300">
-              <p>{unsavedCloseModal.message}</p>
-              {unsavedCloseModal.dirtyTabTitles.length > 1 && (
-                <ul className="list-disc pl-5 text-zinc-500 dark:text-zinc-400 space-y-0.5 max-h-32 overflow-y-auto">
-                  {unsavedCloseModal.dirtyTabTitles.map((title, idx) => (
-                    <li key={idx} className="truncate">
-                      {title}
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-            <div className="px-4 py-2.5 border-t border-[var(--border-subtle)] bg-[var(--surface-elevated)] flex items-center justify-end gap-2">
-              <button
-                type="button"
-                onClick={closeUnsavedCloseModal}
-                className="h-7 px-3 rounded border border-[var(--border-strong)] hover:bg-[var(--surface-hover)] text-zinc-700 dark:text-zinc-200 cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={unsavedCloseModal.onConfirm}
-                className="h-7 px-3 rounded bg-red-600 hover:bg-red-500 text-white font-medium cursor-pointer"
-              >
-                Discard &amp; Close
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {/* Unsaved Changes Confirmation Dialog */}
+      <Dialog
+        open={Boolean(unsavedCloseModal)}
+        onOpenChange={(open) => {
+          if (!open) closeUnsavedCloseModal();
+        }}
+      >
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 text-[var(--status-warning-text)] shrink-0" />
+              <span>{unsavedCloseModal?.title}</span>
+            </DialogTitle>
+          </DialogHeader>
+          <DialogBody className="space-y-2 text-xs text-[var(--text-secondary)]">
+            <p>{unsavedCloseModal?.message}</p>
+            {unsavedCloseModal && unsavedCloseModal.dirtyTabTitles.length > 1 && (
+              <ul className="list-disc pl-5 text-[var(--text-muted)] space-y-0.5 max-h-32 overflow-y-auto">
+                {unsavedCloseModal.dirtyTabTitles.map((title, idx) => (
+                  <li key={idx} className="truncate">
+                    {title}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </DialogBody>
+          <DialogFooter>
+            <Button variant="outline" size="sm" onClick={closeUnsavedCloseModal}>
+              Cancel
+            </Button>
+            <Button
+              variant="destructive"
+              size="sm"
+              onClick={() => unsavedCloseModal?.onConfirm()}
+            >
+              Discard &amp; Close
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <ConnectionModal />
       <CommandPalette />

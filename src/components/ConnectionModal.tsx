@@ -9,9 +9,28 @@ import {
   Lock,
   Shield,
   Terminal,
-  X,
   XCircle,
 } from "lucide-react";
+import {
+  Button,
+  Checkbox,
+  Dialog,
+  DialogBody,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  Input,
+  Label,
+  SegmentedControl,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  Switch,
+} from "@/components/ui";
 import { api, formatApiError } from "../lib/tauri";
 import { useWorkbenchStore } from "../store/useWorkbenchStore";
 import type {
@@ -75,18 +94,6 @@ export const ConnectionModal: React.FC = () => {
   const [sshPort, setSshPort] = useState(22);
   const [sshUsername, setSshUsername] = useState("");
   const [sshAuthMethod, setSshAuthMethod] = useState<SshAuthMethod>("privatekey");
-
-  useEffect(() => {
-    if (!connectionModalOpen) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        closeConnectionModal();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [connectionModalOpen, closeConnectionModal]);
   const [sshKeyPath, setSshKeyPath] = useState("~/.ssh/id_ed25519");
   const [sshJumpHost, setSshJumpHost] = useState("");
   const [sshSecret, setSshSecret] = useState("");
@@ -442,56 +449,51 @@ export const ConnectionModal: React.FC = () => {
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/60  flex items-center justify-center p-4">
-      <div className="w-full max-w-2xl rounded-md border border-[var(--border-strong)] bg-[var(--surface-panel)] shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
-        {/* Header */}
-        <div className="px-5 py-3.5 border-b border-[var(--border-subtle)] flex items-center justify-between">
-          <div>
-            <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
-              {editingConnection ? "Edit Connection Profile" : "New Database Connection"}
-            </h2>
-            <p className="text-[0.8rem] text-zinc-500">
-              Secrets are stored securely in Linux OS Keyring (never plaintext JSON).
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={handleClose}
-            className="p-1 rounded hover:bg-[var(--surface-hover)] text-zinc-500"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
+    <Dialog
+      open={connectionModalOpen}
+      onOpenChange={(next) => {
+        if (!next) handleClose();
+      }}
+    >
+      <DialogContent className="max-w-2xl">
+        <DialogHeader>
+          <DialogTitle>
+            {editingConnection ? "Edit Connection Profile" : "New Database Connection"}
+          </DialogTitle>
+          <DialogDescription>
+            Secrets are stored securely in Linux OS Keyring (never plaintext JSON).
+          </DialogDescription>
+        </DialogHeader>
 
         {/* Quick URI Import */}
-        <div className="px-5 py-2.5 bg-[var(--surface-elevated)] border-b border-[var(--border-subtle)] flex items-center gap-2">
-          <Link2 className="w-4 h-4 text-indigo-500 dark:text-indigo-400 shrink-0" />
-          <input
+        <div className="px-5 py-2.5 bg-[var(--surface-panel)] border-b border-[var(--border-subtle)] flex items-center gap-2 shrink-0">
+          <Link2 className="w-4 h-4 text-[var(--accent-text)] shrink-0" />
+          <Input
+            inputSize="sm"
+            mono
             value={uriInput}
             onChange={(e) => setUriInput(e.target.value)}
-            placeholder="Quick URI Import: postgres://user:pass@host:5432/db or mongodb+srv://user:pass@cluster.mongodb.net/db"
-            className="flex-1 h-7 px-2.5 text-xs rounded bg-[var(--surface-panel)] border border-[var(--border-strong)] focus:outline-none focus:ring-1 focus:ring-indigo-500 font-mono"
+            placeholder="Quick URI Import: postgres://user:pass@host:5432/db or mongodb+srv://..."
+            className="flex-1"
           />
-          <button
-            onClick={handleImportUri}
-            className="h-7 px-3 rounded text-xs font-medium bg-zinc-200 dark:bg-zinc-800 hover:bg-zinc-300 dark:hover:bg-zinc-700 text-zinc-800 dark:text-zinc-200"
-          >
+          <Button type="button" variant="secondary" size="sm" onClick={handleImportUri}>
             Parse URI
-          </button>
+          </Button>
         </div>
 
         {/* Engine Selector */}
-        <div className="px-5 pt-3 flex items-center gap-2">
+        <div className="px-5 pt-3 flex items-center gap-2 shrink-0">
           {(
             [
-              { id: "postgres", label: "PostgreSQL", ready: true },
-              { id: "mysql", label: "MySQL / MariaDB", ready: true },
-              { id: "mssql", label: "SQL Server", ready: true },
-              { id: "mongodb", label: "MongoDB", ready: true },
+              { id: "postgres", label: "PostgreSQL" },
+              { id: "mysql", label: "MySQL / MariaDB" },
+              { id: "mssql", label: "SQL Server" },
+              { id: "mongodb", label: "MongoDB" },
             ] as const
           ).map((item) => (
             <button
               key={item.id}
+              type="button"
               onClick={() => {
                 setEngine(item.id);
                 setPort(DEFAULT_PORTS[item.id]);
@@ -504,19 +506,19 @@ export const ConnectionModal: React.FC = () => {
                 if (item.id === "mssql" && ["postgres", "admin", ""].includes(database)) setDatabase("master");
                 if (item.id === "mongodb" && ["postgres", "master"].includes(database)) setDatabase("");
               }}
-              className={`flex-1 py-2 px-2.5 rounded-lg border text-xs font-medium transition ${
+              className={`flex-1 py-2 px-2.5 rounded-[var(--radius-md)] border text-xs font-medium transition-colors cursor-pointer select-none ${
                 engine === item.id
-                  ? "border-indigo-500 bg-indigo-500/15 text-indigo-500 dark:text-indigo-400"
-                  : "border-[var(--border-subtle)] text-zinc-500 hover:border-zinc-400"
+                  ? "border-[var(--accent-border)] bg-[var(--accent-subtle)] text-[var(--accent-text)]"
+                  : "border-[var(--border-subtle)] bg-[var(--surface-panel)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)]"
               }`}
             >
-              <div>{item.label}</div>
+              {item.label}
             </button>
           ))}
         </div>
 
         {/* Sub Tabs */}
-        <div className="px-5 pt-3 flex gap-4 border-b border-[var(--border-subtle)] text-xs">
+        <div className="px-5 pt-3 flex gap-4 border-b border-[var(--border-subtle)] text-xs shrink-0 select-none">
           {(
             [
               { id: "general", label: "General", icon: KeyRound },
@@ -534,10 +536,10 @@ export const ConnectionModal: React.FC = () => {
                   setShowPassword(false);
                   setShowSshSecret(false);
                 }}
-                className={`pb-2 flex items-center gap-1.5 border-b-2 transition ${
+                className={`pb-2 flex items-center gap-1.5 border-b-2 transition-colors cursor-pointer ${
                   tab === t.id
-                    ? "border-indigo-500 text-indigo-500 dark:text-indigo-400 font-medium"
-                    : "border-transparent text-zinc-500 hover:text-zinc-300"
+                    ? "border-[var(--accent)] text-[var(--accent-text)] font-medium"
+                    : "border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                 }`}
               >
                 <Icon className="w-3.5 h-3.5" />
@@ -548,77 +550,63 @@ export const ConnectionModal: React.FC = () => {
         </div>
 
         {/* Form Body */}
-        <div className="p-5 overflow-y-auto space-y-3.5 text-xs">
+        <DialogBody className="space-y-3.5 text-xs">
           {tab === "general" && (
             <>
               {engine === "mongodb" && (
-                <div className="flex items-center justify-between gap-2 p-1 rounded-lg bg-[var(--surface-elevated)] border border-[var(--border-subtle)]">
-                  <button
-                    type="button"
-                    onClick={() => handleSwitchMongoMode("standard")}
-                    className={`flex-1 h-7 rounded-md text-xs font-medium transition cursor-pointer ${
-                      mongoMode === "standard"
-                        ? "bg-indigo-600 text-white shadow-sm"
-                        : "text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200"
-                    }`}
-                  >
-                    Standard (Host / Port)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleSwitchMongoMode("uri")}
-                    className={`flex-1 h-7 rounded-md text-xs font-medium transition cursor-pointer ${
-                      mongoMode === "uri"
-                        ? "bg-indigo-600 text-white shadow-sm"
-                        : "text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200"
-                    }`}
-                  >
-                    Connection URI (mongodb:// / mongodb+srv://)
-                  </button>
-                </div>
+                <SegmentedControl
+                  size="sm"
+                  className="w-full grid grid-cols-2"
+                  value={mongoMode}
+                  onValueChange={(v) => handleSwitchMongoMode(v as MongoConnectionMode)}
+                  options={[
+                    { value: "standard", label: "Standard (Host / Port)" },
+                    { value: "uri", label: "Connection URI (mongodb:// / mongodb+srv://)" },
+                  ]}
+                />
               )}
 
               <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-zinc-500 mb-1">Connection Name</label>
-                  <input
+                <div className="space-y-1">
+                  <Label>Connection Name</Label>
+                  <Input
+                    inputSize="md"
                     value={name}
                     onChange={(e) => setName(e.target.value)}
                     placeholder={engine === "mongodb" ? "e.g. Local MongoDB / Atlas" : "e.g. Local Postgres"}
-                    className="w-full h-8 px-2.5 rounded bg-[var(--surface-canvas)] border border-[var(--border-strong)]"
                   />
                 </div>
-                <div>
-                  <label className="block text-zinc-500 mb-1">Folder / Group</label>
-                  <input
+                <div className="space-y-1">
+                  <Label>Folder / Group</Label>
+                  <Input
+                    inputSize="md"
                     value={groupPath}
                     onChange={(e) => setGroupPath(e.target.value)}
                     placeholder="e.g. Work / Production"
-                    className="w-full h-8 px-2.5 rounded bg-[var(--surface-canvas)] border border-[var(--border-strong)]"
                   />
                 </div>
               </div>
 
               {engine === "mongodb" && mongoMode === "uri" ? (
                 <>
-                  <div>
-                    <label className="block text-zinc-500 mb-1">
-                      MongoDB Connection URI
-                    </label>
+                  <div className="space-y-1">
+                    <Label>MongoDB Connection URI</Label>
                     <div className="relative">
-                      <input
+                      <Input
+                        inputSize="md"
+                        mono
                         type={showMongoUri ? "text" : "password"}
                         value={mongoUri}
                         onChange={(e) => setMongoUri(e.target.value)}
                         placeholder="mongodb+srv://user:password@cluster0.xxx.mongodb.net/mydb?retryWrites=true&w=majority"
-                        className="w-full h-8 pl-2.5 pr-8 rounded bg-[var(--surface-canvas)] border border-[var(--border-strong)] font-mono"
+                        className="pr-8"
                       />
                       <button
                         type="button"
                         onClick={() => setShowMongoUri((v) => !v)}
                         aria-label={showMongoUri ? "Hide URI" : "Show URI"}
                         title={showMongoUri ? "Hide URI" : "Show URI"}
-                        className="absolute right-1.5 top-1/2 -translate-y-1/2 p-1 rounded text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200 hover:bg-[var(--surface-hover)] cursor-pointer"
+                        className="absolute right-1.5 top-1/2 -translate-y-1/2 p-1 rounded-[var(--radius-xs)] text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)] cursor-pointer"
                       >
                         {showMongoUri ? (
                           <EyeOff className="w-3.5 h-3.5" />
@@ -627,18 +615,19 @@ export const ConnectionModal: React.FC = () => {
                         )}
                       </button>
                     </div>
-                    <p className="mt-1 text-[0.72rem] text-emerald-500 dark:text-emerald-400">
+                    <p className="text-[0.72rem] text-[var(--status-success-text)]">
                       Password is extracted and stored securely in OS Keyring (never saved in plaintext JSON).
                     </p>
                   </div>
 
                   <div className="grid grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-zinc-500 mb-1">
+                    <div className="space-y-1">
+                      <Label>
                         Password Override {editingConnection?.keyringRef ? "(saved in Keyring)" : "(optional if in URI)"}
-                      </label>
+                      </Label>
                       <div className="relative">
-                        <input
+                        <Input
+                          inputSize="md"
                           type={showPassword ? "text" : "password"}
                           value={password}
                           onChange={(e) => {
@@ -646,7 +635,7 @@ export const ConnectionModal: React.FC = () => {
                             setPasswordDirty(true);
                           }}
                           placeholder={editingConnection?.keyringRef ? "•••••••• (stored in Keyring)" : "Extracted automatically from URI"}
-                          className="w-full h-8 pl-2.5 pr-8 rounded bg-[var(--surface-canvas)] border border-[var(--border-strong)]"
+                          className="pr-8"
                         />
                         <button
                           type="button"
@@ -654,7 +643,7 @@ export const ConnectionModal: React.FC = () => {
                           disabled={loadingPassword}
                           aria-label={showPassword ? "Hide password" : "Show password"}
                           title={showPassword ? "Hide password" : "Show password"}
-                          className="absolute right-1.5 top-1/2 -translate-y-1/2 p-1 rounded text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200 hover:bg-[var(--surface-hover)] disabled:opacity-50 cursor-pointer"
+                          className="absolute right-1.5 top-1/2 -translate-y-1/2 p-1 rounded-[var(--radius-xs)] text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)] disabled:opacity-50 cursor-pointer"
                         >
                           {loadingPassword ? (
                             <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -666,27 +655,33 @@ export const ConnectionModal: React.FC = () => {
                         </button>
                       </div>
                     </div>
-                    <div>
-                      <label className="block text-zinc-500 mb-1">Environment Tag</label>
-                      <select
+                    <div className="space-y-1">
+                      <Label>Environment Tag</Label>
+                      <Select
                         value={environment}
-                        onChange={(e) => setEnvironment(e.target.value as EnvironmentTag)}
-                        className="w-full h-8 px-2.5 rounded bg-[var(--surface-canvas)] border border-[var(--border-strong)]"
+                        onValueChange={(v) => setEnvironment(v as EnvironmentTag)}
                       >
-                        <option value="local">Local (Green)</option>
-                        <option value="dev">Development (Green)</option>
-                        <option value="staging">Staging (Amber)</option>
-                        <option value="production">Production (Red + Safety Guard)</option>
-                      </select>
+                        <SelectTrigger size="md">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="local">Local (Green)</SelectItem>
+                          <SelectItem value="dev">Development (Green)</SelectItem>
+                          <SelectItem value="staging">Staging (Amber)</SelectItem>
+                          <SelectItem value="production">Production (Red + Safety Guard)</SelectItem>
+                        </SelectContent>
+                      </Select>
                     </div>
                   </div>
                 </>
               ) : (
                 <>
                   <div className="grid grid-cols-3 gap-3">
-                    <div className="col-span-2">
-                      <label className="block text-zinc-500 mb-1">Host</label>
-                      <input
+                    <div className="col-span-2 space-y-1">
+                      <Label>Host</Label>
+                      <Input
+                        inputSize="md"
+                        mono
                         value={host}
                         onChange={(e) => setHost(e.target.value)}
                         placeholder={
@@ -696,12 +691,13 @@ export const ConnectionModal: React.FC = () => {
                               : "127.0.0.1 or host1:27017,host2:27017"
                             : "127.0.0.1"
                         }
-                        className="w-full h-8 px-2.5 rounded bg-[var(--surface-canvas)] border border-[var(--border-strong)] font-mono"
                       />
                     </div>
-                    <div>
-                      <label className="block text-zinc-500 mb-1">Port</label>
-                      <input
+                    <div className="space-y-1">
+                      <Label>Port</Label>
+                      <Input
+                        inputSize="md"
+                        mono
                         type="number"
                         value={port}
                         disabled={engine === "mongodb" && mongoUseSrv}
@@ -711,27 +707,28 @@ export const ConnectionModal: React.FC = () => {
                             : undefined
                         }
                         onChange={(e) => setPort(Number(e.target.value))}
-                        className="w-full h-8 px-2.5 rounded bg-[var(--surface-canvas)] border border-[var(--border-strong)] font-mono disabled:opacity-50 disabled:cursor-not-allowed"
                       />
                     </div>
                   </div>
 
                   <div className="grid grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-zinc-500 mb-1">Username</label>
-                      <input
+                    <div className="space-y-1">
+                      <Label>Username</Label>
+                      <Input
+                        inputSize="md"
+                        mono
                         value={username}
                         onChange={(e) => setUsername(e.target.value)}
                         placeholder={engine === "mongodb" ? "Optional" : ""}
-                        className="w-full h-8 px-2.5 rounded bg-[var(--surface-canvas)] border border-[var(--border-strong)] font-mono"
                       />
                     </div>
-                    <div>
-                      <label className="block text-zinc-500 mb-1">
+                    <div className="space-y-1">
+                      <Label>
                         Password {editingConnection?.keyringRef ? "(saved in Keyring)" : ""}
-                      </label>
+                      </Label>
                       <div className="relative">
-                        <input
+                        <Input
+                          inputSize="md"
                           type={showPassword ? "text" : "password"}
                           value={password}
                           onChange={(e) => {
@@ -739,7 +736,7 @@ export const ConnectionModal: React.FC = () => {
                             setPasswordDirty(true);
                           }}
                           placeholder={editingConnection?.keyringRef ? "•••••••• (unchanged)" : ""}
-                          className="w-full h-8 pl-2.5 pr-8 rounded bg-[var(--surface-canvas)] border border-[var(--border-strong)]"
+                          className="pr-8"
                         />
                         <button
                           type="button"
@@ -747,7 +744,7 @@ export const ConnectionModal: React.FC = () => {
                           disabled={loadingPassword}
                           aria-label={showPassword ? "Hide password" : "Show password"}
                           title={showPassword ? "Hide password" : "Show password"}
-                          className="absolute right-1.5 top-1/2 -translate-y-1/2 p-1 rounded text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200 hover:bg-[var(--surface-hover)] disabled:opacity-50 cursor-pointer"
+                          className="absolute right-1.5 top-1/2 -translate-y-1/2 p-1 rounded-[var(--radius-xs)] text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)] disabled:opacity-50 cursor-pointer"
                         >
                           {loadingPassword ? (
                             <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -762,95 +759,104 @@ export const ConnectionModal: React.FC = () => {
                   </div>
 
                   <div className="grid grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-zinc-500 mb-1">Default Database</label>
-                      <input
+                    <div className="space-y-1">
+                      <Label>Default Database</Label>
+                      <Input
+                        inputSize="md"
+                        mono
                         value={database}
                         onChange={(e) => setDatabase(e.target.value)}
                         placeholder={engine === "mongodb" ? "Optional (defaults to admin)" : "Optional"}
-                        className="w-full h-8 px-2.5 rounded bg-[var(--surface-canvas)] border border-[var(--border-strong)] font-mono"
                       />
                     </div>
-                    <div>
-                      <label className="block text-zinc-500 mb-1">Environment Tag</label>
-                      <select
+                    <div className="space-y-1">
+                      <Label>Environment Tag</Label>
+                      <Select
                         value={environment}
-                        onChange={(e) => setEnvironment(e.target.value as EnvironmentTag)}
-                        className="w-full h-8 px-2.5 rounded bg-[var(--surface-canvas)] border border-[var(--border-strong)]"
+                        onValueChange={(v) => setEnvironment(v as EnvironmentTag)}
                       >
-                        <option value="local">Local (Green)</option>
-                        <option value="dev">Development (Green)</option>
-                        <option value="staging">Staging (Amber)</option>
-                        <option value="production">Production (Red + Safety Guard)</option>
-                      </select>
+                        <SelectTrigger size="md">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="local">Local (Green)</SelectItem>
+                          <SelectItem value="dev">Development (Green)</SelectItem>
+                          <SelectItem value="staging">Staging (Amber)</SelectItem>
+                          <SelectItem value="production">Production (Red + Safety Guard)</SelectItem>
+                        </SelectContent>
+                      </Select>
                     </div>
                   </div>
 
                   {engine === "mongodb" && (
-                    <div className="p-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-elevated)] space-y-2.5">
-                      <div className="text-[0.74rem] font-semibold text-zinc-700 dark:text-zinc-300">
+                    <div className="p-3 rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--surface-panel)] space-y-2.5">
+                      <div className="text-[0.74rem] font-semibold text-[var(--text-primary)]">
                         MongoDB Options
                       </div>
                       <div className="grid grid-cols-3 gap-2.5">
-                        <div>
-                          <label className="block text-zinc-500 mb-1">Auth Source</label>
-                          <input
+                        <div className="space-y-1">
+                          <Label>Auth Source</Label>
+                          <Input
+                            inputSize="sm"
+                            mono
                             value={mongoAuthSource}
                             onChange={(e) => setMongoAuthSource(e.target.value)}
                             placeholder="admin (or target DB)"
-                            className="w-full h-7 px-2 rounded bg-[var(--surface-canvas)] border border-[var(--border-strong)] font-mono"
                           />
                         </div>
-                        <div>
-                          <label className="block text-zinc-500 mb-1">Auth Mechanism</label>
-                          <select
-                            value={mongoAuthMechanism}
-                            onChange={(e) => setMongoAuthMechanism(e.target.value)}
-                            className="w-full h-7 px-2 rounded bg-[var(--surface-canvas)] border border-[var(--border-strong)]"
+                        <div className="space-y-1">
+                          <Label>Auth Mechanism</Label>
+                          <Select
+                            value={mongoAuthMechanism || "__default__"}
+                            onValueChange={(v) =>
+                              setMongoAuthMechanism(v === "__default__" ? "" : v)
+                            }
                           >
-                            <option value="">Default</option>
-                            <option value="SCRAM-SHA-256">SCRAM-SHA-256</option>
-                            <option value="SCRAM-SHA-1">SCRAM-SHA-1</option>
-                            <option value="MONGODB-X509">MONGODB-X509</option>
-                          </select>
+                            <SelectTrigger size="sm">
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="__default__">Default</SelectItem>
+                              <SelectItem value="SCRAM-SHA-256">SCRAM-SHA-256</SelectItem>
+                              <SelectItem value="SCRAM-SHA-1">SCRAM-SHA-1</SelectItem>
+                              <SelectItem value="MONGODB-X509">MONGODB-X509</SelectItem>
+                            </SelectContent>
+                          </Select>
                         </div>
-                        <div>
-                          <label className="block text-zinc-500 mb-1">Replica Set</label>
-                          <input
+                        <div className="space-y-1">
+                          <Label>Replica Set</Label>
+                          <Input
+                            inputSize="sm"
+                            mono
                             value={mongoReplicaSet}
                             onChange={(e) => setMongoReplicaSet(e.target.value)}
                             placeholder="rs0 (optional)"
-                            className="w-full h-7 px-2 rounded bg-[var(--surface-canvas)] border border-[var(--border-strong)] font-mono"
                           />
                         </div>
                       </div>
-                      <div className="flex flex-col gap-1.5 pt-0.5">
-                        <label className="flex items-center gap-2 cursor-pointer">
-                          <input
-                            type="checkbox"
+                      <div className="flex flex-col gap-2 pt-0.5">
+                        <label className="flex items-center gap-2 cursor-pointer select-none text-[var(--text-primary)]">
+                          <Checkbox
                             checked={mongoUseSrv}
-                            onChange={(e) => {
-                              const checked = e.target.checked;
+                            onCheckedChange={(v) => {
+                              const checked = v === true;
                               setMongoUseSrv(checked);
                               if (checked) setMongoDirectConnection(false);
                             }}
-                            className="rounded border-zinc-600"
                           />
                           <span>
                             Use DNS SRV (<code className="font-mono">mongodb+srv://</code>)
                           </span>
                         </label>
                         <label
-                          className={`flex items-center gap-2 ${
+                          className={`flex items-center gap-2 select-none text-[var(--text-primary)] ${
                             mongoUseSrv ? "opacity-50 cursor-not-allowed" : "cursor-pointer"
                           }`}
                         >
-                          <input
-                            type="checkbox"
+                          <Checkbox
                             checked={mongoDirectConnection}
                             disabled={mongoUseSrv}
-                            onChange={(e) => setMongoDirectConnection(e.target.checked)}
-                            className="rounded border-zinc-600"
+                            onCheckedChange={(v) => setMongoDirectConnection(v === true)}
                           />
                           <span>
                             Direct Connection (recommended for Docker / single-node / SSH Tunnel)
@@ -862,103 +868,116 @@ export const ConnectionModal: React.FC = () => {
                 </>
               )}
 
-              <label className="flex items-center gap-2 pt-1 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={readOnly}
-                  onChange={(e) => setReadOnly(e.target.checked)}
-                  className="rounded border-zinc-600"
-                />
-                <Shield className="w-3.5 h-3.5 text-sky-400" />
-                <span className="text-zinc-700 dark:text-zinc-300">
-                  Enable <strong>Read-Only Mode</strong> (blocks all INSERT/UPDATE/DELETE/DDL)
-                </span>
-              </label>
+              <div className="flex items-center justify-between gap-3 pt-1 px-3 py-2 rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--surface-panel)]">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Shield className="w-4 h-4 text-[var(--status-info-text)] shrink-0" />
+                  <div className="min-w-0">
+                    <div className="font-medium text-[var(--text-primary)]">Read-Only Mode</div>
+                    <div className="text-[11px] text-[var(--text-muted)]">
+                      Blocks all INSERT, UPDATE, DELETE, and DDL statements
+                    </div>
+                  </div>
+                </div>
+                <Switch checked={readOnly} onCheckedChange={setReadOnly} />
+              </div>
             </>
           )}
 
           {tab === "ssh" && (
             <>
-              <label className="flex items-center gap-2 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={sshEnabled}
-                  onChange={(e) => setSshEnabled(e.target.checked)}
-                />
-                <span className="font-medium">Connect through SSH Tunnel</span>
-              </label>
+              <div className="flex items-center justify-between gap-3 px-3 py-2 rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--surface-panel)]">
+                <div>
+                  <div className="font-medium text-[var(--text-primary)]">
+                    Connect through SSH Tunnel
+                  </div>
+                  <div className="text-[11px] text-[var(--text-muted)]">
+                    Forward database traffic securely via a bastion or jump host
+                  </div>
+                </div>
+                <Switch checked={sshEnabled} onCheckedChange={setSshEnabled} />
+              </div>
               {sshEnabled && (
                 <div className="space-y-3 pt-1">
                   <div className="grid grid-cols-3 gap-3">
-                    <div className="col-span-2">
-                      <label className="block text-zinc-500 mb-1">SSH Host</label>
-                      <input
+                    <div className="col-span-2 space-y-1">
+                      <Label>SSH Host</Label>
+                      <Input
+                        inputSize="md"
+                        mono
                         value={sshHost}
                         onChange={(e) => setSshHost(e.target.value)}
                         placeholder="bastion.example.com"
-                        className="w-full h-8 px-2.5 rounded bg-[var(--surface-canvas)] border border-[var(--border-strong)] font-mono"
                       />
                     </div>
-                    <div>
-                      <label className="block text-zinc-500 mb-1">SSH Port</label>
-                      <input
+                    <div className="space-y-1">
+                      <Label>SSH Port</Label>
+                      <Input
+                        inputSize="md"
+                        mono
                         type="number"
                         value={sshPort}
                         onChange={(e) => setSshPort(Number(e.target.value))}
-                        className="w-full h-8 px-2.5 rounded bg-[var(--surface-canvas)] border border-[var(--border-strong)] font-mono"
                       />
                     </div>
                   </div>
                   <div className="grid grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-zinc-500 mb-1">SSH Username</label>
-                      <input
+                    <div className="space-y-1">
+                      <Label>SSH Username</Label>
+                      <Input
+                        inputSize="md"
+                        mono
                         value={sshUsername}
                         onChange={(e) => setSshUsername(e.target.value)}
-                        className="w-full h-8 px-2.5 rounded bg-[var(--surface-canvas)] border border-[var(--border-strong)] font-mono"
                       />
                     </div>
-                    <div>
-                      <label className="block text-zinc-500 mb-1">Auth Method</label>
-                      <select
+                    <div className="space-y-1">
+                      <Label>Auth Method</Label>
+                      <Select
                         value={sshAuthMethod}
-                        onChange={(e) => setSshAuthMethod(e.target.value as SshAuthMethod)}
-                        className="w-full h-8 px-2.5 rounded bg-[var(--surface-canvas)] border border-[var(--border-strong)]"
+                        onValueChange={(v) => setSshAuthMethod(v as SshAuthMethod)}
                       >
-                        <option value="privatekey">Private Key (id_ed25519 / id_rsa)</option>
-                        <option value="password">Password</option>
-                      </select>
+                        <SelectTrigger size="md">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="privatekey">
+                            Private Key (id_ed25519 / id_rsa)
+                          </SelectItem>
+                          <SelectItem value="password">Password</SelectItem>
+                        </SelectContent>
+                      </Select>
                     </div>
                   </div>
                   {sshAuthMethod === "privatekey" && (
-                    <div>
-                      <label className="block text-zinc-500 mb-1">Private Key Path</label>
-                      <input
+                    <div className="space-y-1">
+                      <Label>Private Key Path</Label>
+                      <Input
+                        inputSize="md"
+                        mono
                         value={sshKeyPath}
                         onChange={(e) => setSshKeyPath(e.target.value)}
-                        className="w-full h-8 px-2.5 rounded bg-[var(--surface-canvas)] border border-[var(--border-strong)] font-mono"
                       />
                     </div>
                   )}
                   <div className="grid grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-zinc-500 mb-1">
-                        Jump / Bastion Host (optional)
-                      </label>
-                      <input
+                    <div className="space-y-1">
+                      <Label>Jump / Bastion Host (optional)</Label>
+                      <Input
+                        inputSize="md"
+                        mono
                         value={sshJumpHost}
                         onChange={(e) => setSshJumpHost(e.target.value)}
                         placeholder="user@jump.host"
-                        className="w-full h-8 px-2.5 rounded bg-[var(--surface-canvas)] border border-[var(--border-strong)] font-mono"
                       />
                     </div>
-                    <div>
-                      <label className="block text-zinc-500 mb-1">
+                    <div className="space-y-1">
+                      <Label>
                         SSH Passphrase / Password{" "}
                         {editingConnection?.ssh?.keyringRef ? "(saved in Keyring)" : ""}
-                      </label>
+                      </Label>
                       <div className="relative">
-                        <input
+                        <Input
+                          inputSize="md"
                           type={showSshSecret ? "text" : "password"}
                           value={sshSecret}
                           onChange={(e) => {
@@ -968,7 +987,7 @@ export const ConnectionModal: React.FC = () => {
                           placeholder={
                             editingConnection?.ssh?.keyringRef ? "•••••••• (unchanged)" : ""
                           }
-                          className="w-full h-8 pl-2.5 pr-8 rounded bg-[var(--surface-canvas)] border border-[var(--border-strong)]"
+                          className="pr-8"
                         />
                         <button
                           type="button"
@@ -976,7 +995,7 @@ export const ConnectionModal: React.FC = () => {
                           disabled={loadingSshSecret}
                           aria-label={showSshSecret ? "Hide password" : "Show password"}
                           title={showSshSecret ? "Hide password" : "Show password"}
-                          className="absolute right-1.5 top-1/2 -translate-y-1/2 p-1 rounded text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200 hover:bg-[var(--surface-hover)] disabled:opacity-50 cursor-pointer"
+                          className="absolute right-1.5 top-1/2 -translate-y-1/2 p-1 rounded-[var(--radius-xs)] text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)] disabled:opacity-50 cursor-pointer"
                         >
                           {loadingSshSecret ? (
                             <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -996,44 +1015,49 @@ export const ConnectionModal: React.FC = () => {
 
           {tab === "ssl" && (
             <div className="space-y-3">
-              <div>
-                <label className="block text-zinc-500 mb-1">SSL / TLS Mode</label>
-                <select
+              <div className="space-y-1">
+                <Label>SSL / TLS Mode</Label>
+                <Select
                   value={sslMode}
-                  onChange={(e) => setSslMode(e.target.value as SslMode)}
-                  className="w-full h-8 px-2.5 rounded bg-[var(--surface-canvas)] border border-[var(--border-strong)]"
+                  onValueChange={(v) => setSslMode(v as SslMode)}
                 >
-                  <option value="disable">Disable</option>
-                  <option value="prefer">Prefer (Default)</option>
-                  <option value="require">Require</option>
-                  <option value="verify-ca">Verify CA</option>
-                  <option value="verify-full">Verify Full</option>
-                </select>
+                  <SelectTrigger size="md">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="disable">Disable</SelectItem>
+                    <SelectItem value="prefer">Prefer (Default)</SelectItem>
+                    <SelectItem value="require">Require</SelectItem>
+                    <SelectItem value="verify-ca">Verify CA</SelectItem>
+                    <SelectItem value="verify-full">Verify Full</SelectItem>
+                  </SelectContent>
+                </Select>
               </div>
-              <div>
-                <label className="block text-zinc-500 mb-1">Custom CA Certificate Path (PEM)</label>
-                <input
+              <div className="space-y-1">
+                <Label>Custom CA Certificate Path (PEM)</Label>
+                <Input
+                  inputSize="md"
+                  mono
                   value={caCertPath}
                   onChange={(e) => setCaCertPath(e.target.value)}
                   placeholder="/path/to/ca-cert.pem"
-                  className="w-full h-8 px-2.5 rounded bg-[var(--surface-canvas)] border border-[var(--border-strong)] font-mono"
                 />
               </div>
             </div>
           )}
 
           {error && (
-            <div className="p-2.5 rounded-lg bg-red-500/10 border border-red-500/30 text-red-400 text-xs">
+            <div className="p-2.5 rounded-[var(--radius-md)] bg-[var(--status-danger-subtle)] border border-[var(--status-danger)]/35 text-[var(--status-danger-text)] text-xs">
               {error}
             </div>
           )}
 
           {testResult && (
             <div
-              className={`p-2.5 rounded-lg border text-xs flex items-start gap-2 ${
+              className={`p-2.5 rounded-[var(--radius-md)] border text-xs flex items-start gap-2 ${
                 testResult.ok
-                  ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-400"
-                  : "bg-red-500/10 border-red-500/30 text-red-400"
+                  ? "bg-[var(--status-success-subtle)] border-[var(--status-success)]/35 text-[var(--status-success-text)]"
+                  : "bg-[var(--status-danger-subtle)] border-[var(--status-danger)]/35 text-[var(--status-danger-text)]"
               }`}
             >
               {testResult.ok ? (
@@ -1042,48 +1066,51 @@ export const ConnectionModal: React.FC = () => {
                 <XCircle className="w-4 h-4 shrink-0 mt-0.5" />
               )}
               <div className="min-w-0 flex-1">
-                <div className="font-medium whitespace-pre-line break-words">
+                <div className="font-medium whitespace-pre-line break-words tabular-nums">
                   {testResult.message} ({testResult.latencyMs}ms)
                 </div>
                 {testResult.serverVersion && (
-                  <div className="opacity-80 mt-0.5 font-mono text-[0.8rem]">
+                  <div className="opacity-85 mt-0.5 font-mono text-[0.75rem]">
                     {testResult.serverVersion}
                   </div>
                 )}
               </div>
             </div>
           )}
-        </div>
+        </DialogBody>
 
-        {/* Footer */}
-        <div className="px-5 py-3 border-t border-[var(--border-subtle)] bg-[var(--surface-elevated)] flex items-center justify-between">
-          <button
+        <DialogFooter className="justify-between">
+          <Button
+            type="button"
+            variant="outline"
+            size="md"
+            loading={testing}
             onClick={handleTest}
-            disabled={testing}
-            className="h-8 px-3.5 rounded-md text-xs font-medium border border-[var(--border-strong)] hover:bg-[var(--surface-hover)] flex items-center gap-1.5"
           >
-            {testing && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
             Test Connection
-          </button>
+          </Button>
 
           <div className="flex items-center gap-2">
-            <button
-              onClick={() => handleSave(false)}
+            <Button
+              type="button"
+              variant="secondary"
+              size="md"
               disabled={saving}
-              className="h-8 px-3.5 rounded-md text-xs font-medium bg-zinc-200 dark:bg-zinc-800 hover:bg-zinc-300 dark:hover:bg-zinc-700"
+              onClick={() => handleSave(false)}
             >
               Save
-            </button>
-            <button
+            </Button>
+            <Button
+              type="button"
+              size="md"
+              loading={saving}
               onClick={() => handleSave(true)}
-              disabled={saving}
-              className="h-8 px-4 rounded-md text-xs font-medium bg-indigo-600 hover:bg-indigo-500 text-white"
             >
-              Save & Connect
-            </button>
+              Save &amp; Connect
+            </Button>
           </div>
-        </div>
-      </div>
-    </div>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 };

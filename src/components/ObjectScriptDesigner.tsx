@@ -18,6 +18,18 @@ import {
   Trash2,
   Zap,
 } from "lucide-react";
+import {
+  Button,
+  Checkbox,
+  Combobox,
+  Input,
+  Label,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui";
 import { api, formatApiError } from "../lib/tauri";
 import { buildNewObjectTemplateSql } from "../lib/objectTemplates";
 import { useWorkbenchStore, type WorkbenchTab } from "../store/useWorkbenchStore";
@@ -677,59 +689,67 @@ export const ObjectScriptDesigner: React.FC<{ tab: WorkbenchTab }> = ({ tab }) =
           {isRoutine && (
             <>
               <div className="grid grid-cols-12 gap-2 items-end">
-                <div className="col-span-4">
-                  <label className="block text-[0.7rem] text-zinc-500 mb-0.5">Name</label>
-                  <input
+                <div className="col-span-4 space-y-1">
+                  <Label className="text-[0.7rem]">Name</Label>
+                  <Input
+                    inputSize="sm"
+                    mono
                     value={objectName}
                     onChange={(e) => setObjectName(e.target.value)}
                     placeholder="routine_name"
-                    className="w-full h-7 px-2 rounded bg-[var(--surface-canvas)] border border-[var(--border-strong)] font-mono"
                   />
                 </div>
-                <div className="col-span-2">
-                  <label className="block text-[0.7rem] text-zinc-500 mb-0.5">Type</label>
-                  <select
+                <div className="col-span-2 space-y-1">
+                  <Label className="text-[0.7rem]">Type</Label>
+                  <Select
                     value={objectKind}
                     disabled={!isNew}
-                    onChange={(e) => setObjectKind(e.target.value as "function" | "procedure")}
-                    className="w-full h-7 px-2 rounded bg-[var(--surface-canvas)] border border-[var(--border-strong)] disabled:opacity-60"
+                    onValueChange={(val) => setObjectKind(val as "function" | "procedure")}
                   >
-                    <option value="function">FUNCTION</option>
-                    <option value="procedure">PROCEDURE</option>
-                  </select>
+                    <SelectTrigger size="sm">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="function">FUNCTION</SelectItem>
+                      <SelectItem value="procedure">PROCEDURE</SelectItem>
+                    </SelectContent>
+                  </Select>
                 </div>
                 {objectKind === "function" && (
-                  <div className="col-span-3">
-                    <label className="block text-[0.7rem] text-zinc-500 mb-0.5">Return Type</label>
-                    <input
+                  <div className="col-span-3 space-y-1">
+                    <Label className="text-[0.7rem]">Return Type</Label>
+                    <Input
+                      inputSize="sm"
+                      mono
                       value={returnType}
                       onChange={(e) => setReturnType(e.target.value)}
                       placeholder="INT / TEXT / TABLE(...)"
-                      className="w-full h-7 px-2 rounded bg-[var(--surface-canvas)] border border-[var(--border-strong)] font-mono"
                     />
                   </div>
                 )}
                 {engine === "postgres" && (
-                  <div className="col-span-2">
-                    <label className="block text-[0.7rem] text-zinc-500 mb-0.5">Language</label>
-                    <select
-                      value={language}
-                      onChange={(e) => setLanguage(e.target.value)}
-                      className="w-full h-7 px-2 rounded bg-[var(--surface-canvas)] border border-[var(--border-strong)] font-mono"
-                    >
-                      <option value="plpgsql">plpgsql</option>
-                      <option value="sql">sql</option>
-                    </select>
+                  <div className="col-span-2 space-y-1">
+                    <Label className="text-[0.7rem]">Language</Label>
+                    <Select value={language} onValueChange={setLanguage}>
+                      <SelectTrigger size="sm" className="font-mono">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="plpgsql">plpgsql</SelectItem>
+                        <SelectItem value="sql">sql</SelectItem>
+                      </SelectContent>
+                    </Select>
                   </div>
                 )}
                 <div className="col-span-3 flex justify-end">
-                  <button
+                  <Button
                     type="button"
+                    variant="secondary"
+                    size="sm"
                     onClick={handleSyncMetaToSql}
-                    className="h-7 px-2.5 rounded bg-indigo-600/20 text-indigo-400 hover:bg-indigo-600/30 font-medium flex items-center gap-1 cursor-pointer"
                   >
-                    <Code2 className="w-3.5 h-3.5" /> Sync to SQL
-                  </button>
+                    <Code2 className="w-3.5 h-3.5 text-[var(--accent-text)]" /> Sync to SQL
+                  </Button>
                 </div>
               </div>
 
@@ -774,23 +794,27 @@ export const ObjectScriptDesigner: React.FC<{ tab: WorkbenchTab }> = ({ tab }) =
                         {params.map((p) => (
                           <tr key={p.id}>
                             <td className="p-1">
-                              <select
+                              <Select
                                 value={p.mode}
-                                onChange={(e) =>
+                                onValueChange={(val) =>
                                   setParams((prev) =>
                                     prev.map((x) =>
                                       x.id === p.id
-                                        ? { ...x, mode: e.target.value as DraftParam["mode"] }
+                                        ? { ...x, mode: val as DraftParam["mode"] }
                                         : x
                                     )
                                   )
                                 }
-                                className="w-full h-6 px-1 rounded bg-[var(--surface-panel)] border border-[var(--border-strong)] font-mono text-[0.72rem]"
                               >
-                                <option value="IN">IN</option>
-                                <option value="OUT">OUT</option>
-                                <option value="INOUT">INOUT</option>
-                              </select>
+                                <SelectTrigger size="xs" className="w-full font-mono">
+                                  <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent>
+                                  <SelectItem value="IN">IN</SelectItem>
+                                  <SelectItem value="OUT">OUT</SelectItem>
+                                  <SelectItem value="INOUT">INOUT</SelectItem>
+                                </SelectContent>
+                              </Select>
                             </td>
                             <td className="p-1">
                               <input
@@ -856,81 +880,90 @@ export const ObjectScriptDesigner: React.FC<{ tab: WorkbenchTab }> = ({ tab }) =
           {objectKind === "trigger" && (
             <div className="space-y-2">
               <div className="grid grid-cols-12 gap-2 items-end">
-                <div className="col-span-3">
-                  <label className="block text-[0.7rem] text-zinc-500 mb-0.5">Trigger Name</label>
-                  <input
+                <div className="col-span-3 space-y-1">
+                  <Label className="text-[0.7rem]">Trigger Name</Label>
+                  <Input
+                    inputSize="sm"
+                    mono
                     value={objectName}
                     onChange={(e) => setObjectName(e.target.value)}
-                    className="w-full h-7 px-2 rounded bg-[var(--surface-canvas)] border border-[var(--border-strong)] font-mono"
                   />
                 </div>
-                <div className="col-span-3">
-                  <label className="block text-[0.7rem] text-zinc-500 mb-0.5">Target Table</label>
+                <div className="col-span-3 space-y-1">
+                  <Label className="text-[0.7rem]">Target Table</Label>
                   {tableOptions.length > 0 ? (
-                    <select
+                    <Combobox
+                      size="sm"
+                      allowCustomValue
+                      className="w-full font-mono"
+                      placeholder="Select table..."
+                      searchPlaceholder="Search table..."
                       value={targetTable}
-                      onChange={(e) => setTargetTable(e.target.value)}
-                      className="w-full h-7 px-2 rounded bg-[var(--surface-canvas)] border border-[var(--border-strong)] font-mono"
-                    >
-                      {tableOptions.map((t) => (
-                        <option key={t} value={t}>
-                          {t}
-                        </option>
-                      ))}
-                    </select>
+                      onValueChange={setTargetTable}
+                      options={tableOptions.map((t) => ({ value: t, label: t }))}
+                    />
                   ) : (
-                    <input
+                    <Input
+                      inputSize="sm"
+                      mono
                       value={targetTable}
                       onChange={(e) => setTargetTable(e.target.value)}
                       placeholder="target_table"
-                      className="w-full h-7 px-2 rounded bg-[var(--surface-canvas)] border border-[var(--border-strong)] font-mono"
                     />
                   )}
                 </div>
-                <div className="col-span-2">
-                  <label className="block text-[0.7rem] text-zinc-500 mb-0.5">Timing</label>
-                  <select
+                <div className="col-span-2 space-y-1">
+                  <Label className="text-[0.7rem]">Timing</Label>
+                  <Select
                     value={timing}
-                    onChange={(e) => setTiming(e.target.value as "BEFORE" | "AFTER" | "INSTEAD OF")}
-                    className="w-full h-7 px-2 rounded bg-[var(--surface-canvas)] border border-[var(--border-strong)]"
+                    onValueChange={(val) => setTiming(val as "BEFORE" | "AFTER" | "INSTEAD OF")}
                   >
-                    <option value="BEFORE">BEFORE</option>
-                    <option value="AFTER">AFTER</option>
-                    <option value="INSTEAD OF">INSTEAD OF</option>
-                  </select>
+                    <SelectTrigger size="sm">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="BEFORE">BEFORE</SelectItem>
+                      <SelectItem value="AFTER">AFTER</SelectItem>
+                      <SelectItem value="INSTEAD OF">INSTEAD OF</SelectItem>
+                    </SelectContent>
+                  </Select>
                 </div>
-                <div className="col-span-2">
-                  <label className="block text-[0.7rem] text-zinc-500 mb-0.5">For Each</label>
-                  <select
+                <div className="col-span-2 space-y-1">
+                  <Label className="text-[0.7rem]">For Each</Label>
+                  <Select
                     value={forEach}
-                    onChange={(e) => setForEach(e.target.value as "ROW" | "STATEMENT")}
-                    className="w-full h-7 px-2 rounded bg-[var(--surface-canvas)] border border-[var(--border-strong)]"
+                    onValueChange={(val) => setForEach(val as "ROW" | "STATEMENT")}
                   >
-                    <option value="ROW">ROW</option>
-                    <option value="STATEMENT">STATEMENT</option>
-                  </select>
+                    <SelectTrigger size="sm">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="ROW">ROW</SelectItem>
+                      <SelectItem value="STATEMENT">STATEMENT</SelectItem>
+                    </SelectContent>
+                  </Select>
                 </div>
                 <div className="col-span-2 flex justify-end">
-                  <button
+                  <Button
                     type="button"
+                    variant="secondary"
+                    size="sm"
                     onClick={handleSyncMetaToSql}
-                    className="h-7 px-2.5 rounded bg-indigo-600/20 text-indigo-400 hover:bg-indigo-600/30 font-medium flex items-center gap-1 cursor-pointer"
                   >
-                    <Code2 className="w-3.5 h-3.5" /> Sync to SQL
-                  </button>
+                    <Code2 className="w-3.5 h-3.5 text-[var(--accent-text)]" /> Sync to SQL
+                  </Button>
                 </div>
               </div>
 
               <div className="flex flex-wrap items-center gap-4">
                 <div className="flex items-center gap-3">
-                  <span className="text-[0.7rem] text-zinc-500">Events:</span>
+                  <span className="text-[0.7rem] text-[var(--text-muted)]">Events:</span>
                   {(["insert", "update", "delete"] as const).map((ev) => (
-                    <label key={ev} className="inline-flex items-center gap-1.5 cursor-pointer">
-                      <input
-                        type="checkbox"
+                    <label key={ev} className="inline-flex items-center gap-1.5 cursor-pointer select-none">
+                      <Checkbox
                         checked={events[ev]}
-                        onChange={(e) =>
-                          setEvents((prev) => ({ ...prev, [ev]: e.target.checked }))
+                        onCheckedChange={(v) =>
+                          setEvents((prev) => ({ ...prev, [ev]: v === true }))
                         }
                       />
                       <span className="uppercase font-mono text-[0.72rem]">{ev}</span>
@@ -939,12 +972,14 @@ export const ObjectScriptDesigner: React.FC<{ tab: WorkbenchTab }> = ({ tab }) =
                 </div>
                 {engine === "postgres" && (
                   <div className="flex items-center gap-2 flex-1 min-w-[200px]">
-                    <span className="text-[0.7rem] text-zinc-500 shrink-0">WHEN (...):</span>
-                    <input
+                    <span className="text-[0.7rem] text-[var(--text-muted)] shrink-0">WHEN (...):</span>
+                    <Input
+                      inputSize="xs"
+                      mono
                       value={whenClause}
                       onChange={(e) => setWhenClause(e.target.value)}
                       placeholder="e.g. OLD.status IS DISTINCT FROM NEW.status"
-                      className="flex-1 h-6 px-2 rounded bg-[var(--surface-canvas)] border border-[var(--border-strong)] font-mono text-[0.72rem]"
+                      className="flex-1"
                     />
                   </div>
                 )}
@@ -954,34 +989,37 @@ export const ObjectScriptDesigner: React.FC<{ tab: WorkbenchTab }> = ({ tab }) =
 
           {isView && (
             <div className="flex flex-wrap items-end gap-3">
-              <div className="w-64">
-                <label className="block text-[0.7rem] text-zinc-500 mb-0.5">View Name</label>
-                <input
+              <div className="w-64 space-y-1">
+                <Label className="text-[0.7rem]">View Name</Label>
+                <Input
+                  inputSize="sm"
+                  mono
                   value={objectName}
                   onChange={(e) => setObjectName(e.target.value)}
-                  className="w-full h-7 px-2 rounded bg-[var(--surface-canvas)] border border-[var(--border-strong)] font-mono"
                 />
               </div>
               {engine === "postgres" && (
-                <label className="inline-flex items-center gap-1.5 h-7 cursor-pointer">
-                  <input
-                    type="checkbox"
+                <label className="inline-flex items-center gap-1.5 h-7 cursor-pointer select-none">
+                  <Checkbox
                     checked={isMaterialized}
-                    onChange={(e) => {
-                      setIsMaterialized(e.target.checked);
-                      setObjectKind(e.target.checked ? "materialized_view" : "view");
+                    onCheckedChange={(v) => {
+                      const checked = v === true;
+                      setIsMaterialized(checked);
+                      setObjectKind(checked ? "materialized_view" : "view");
                     }}
                   />
                   <span>MATERIALIZED VIEW</span>
                 </label>
               )}
-              <button
+              <Button
                 type="button"
+                variant="secondary"
+                size="sm"
                 onClick={handleSyncMetaToSql}
-                className="ml-auto h-7 px-2.5 rounded bg-indigo-600/20 text-indigo-400 hover:bg-indigo-600/30 font-medium flex items-center gap-1 cursor-pointer"
+                className="ml-auto"
               >
-                <Code2 className="w-3.5 h-3.5" /> Sync to SQL
-              </button>
+                <Code2 className="w-3.5 h-3.5 text-[var(--accent-text)]" /> Sync to SQL
+              </Button>
             </div>
           )}
         </div>
@@ -1045,7 +1083,7 @@ export const ObjectScriptDesigner: React.FC<{ tab: WorkbenchTab }> = ({ tab }) =
                 setPreviewResult(null);
                 setPreviewError(null);
               }}
-              className="text-zinc-500 hover:text-zinc-200 cursor-pointer"
+              className="text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
             >
               Close
             </button>

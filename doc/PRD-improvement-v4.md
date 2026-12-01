@@ -399,34 +399,34 @@ Setiap phase (dan di akhir Phase 5) diverifikasi dengan pengecekan statis beriku
 
 ---
 
-### Phase 3 — Core Workbench Shell & All Modals
+### Phase 3 — Core Workbench Shell & All Modals ✅
 *Target: Menyatukan tampilan chrome utama (Top Bar, Ribbon, Tab Bar, Sidebar, Inspector, Bottom Drawer, Toast) dan seluruh modal/dialog.*
 
-- [ ] **Top Chrome & Shell ([NavicatToolbar.tsx](file:///home/angg/Projects/Desktop/DBa/src/components/NavicatToolbar.tsx), [App.tsx](file:///home/angg/Projects/Desktop/DBa/src/App.tsx), [ContextMenu.tsx](file:///home/angg/Projects/Desktop/DBa/src/components/ContextMenu.tsx)):**
-  - [ ] Polish visual Classic Menu Bar, kurangi noise warna pelangi ikon ribbon, ringkaskan kontrol zoom `A- 17 A+`, modernisasi Quick Jump trigger (`Ctrl+K`), tab bar, Split Pane `Select`, Unsaved Changes `Dialog`, dan tambah navigasi keyboard `ArrowUp/Down/Enter` di `ContextMenu.tsx`.
-- [ ] **3-Pane Panels ([ObjectExplorer.tsx](file:///home/angg/Projects/Desktop/DBa/src/components/ObjectExplorer.tsx), [ObjectsBrowser.tsx](file:///home/angg/Projects/Desktop/DBa/src/components/ObjectsBrowser.tsx), [RightInspector.tsx](file:///home/angg/Projects/Desktop/DBa/src/components/RightInspector.tsx), [BottomDrawer.tsx](file:///home/angg/Projects/Desktop/DBa/src/components/BottomDrawer.tsx), [ToastContainer.tsx](file:///home/angg/Projects/Desktop/DBa/src/components/ToastContainer.tsx)):**
-  - [ ] Fix Light Mode fatal: ubah `ToastContainer.tsx` menjadi theme-aware Light/Dark (hapus hardcoded `bg-*-950`), perbaiki log `info` `text-zinc-300` & hover di `BottomDrawer.tsx`, dan bersihkan `bg-[#...]` serta `text-*-300/400` di seluruh panel.
-  - [ ] Rapikan `ObjectsBrowser.tsx` (pisahkan single-click select vs double-click connect pada kartu koneksi, tambah CTA di empty state), ganti teks `"Navicat Information Pane"` di `RightInspector.tsx` menjadi `"Object Inspector"`, dan rapikan placeholder `Filter objects...` di `ObjectExplorer.tsx`.
-- [ ] **All Modals ([ConnectionModal.tsx](file:///home/angg/Projects/Desktop/DBa/src/components/ConnectionModal.tsx), [CommandPalette.tsx](file:///home/angg/Projects/Desktop/DBa/src/components/CommandPalette.tsx), [SafetyConfirmModal.tsx](file:///home/angg/Projects/Desktop/DBa/src/components/SafetyConfirmModal.tsx), [ExecuteRoutineModal.tsx](file:///home/angg/Projects/Desktop/DBa/src/components/ExecuteRoutineModal.tsx), [SaveQueryModal.tsx](file:///home/angg/Projects/Desktop/DBa/src/components/SaveQueryModal.tsx), [InputPromptModal.tsx](file:///home/angg/Projects/Desktop/DBa/src/components/InputPromptModal.tsx), [ShortcutsModal.tsx](file:///home/angg/Projects/Desktop/DBa/src/components/ShortcutsModal.tsx)):**
-  - [ ] Migrasikan seluruh modal ke `Dialog`, `Input`, `Select`, `Combobox`, `Checkbox`, `Switch`, `SegmentedControl`, `CodePreview`, dan `Button`; modernisasi `CommandPalette.tsx` (`backdrop-blur`, `rounded-xl`, highlight `--accent-subtle` + keycap `↵`).
+- [x] **Top Chrome & Shell ([NavicatToolbar.tsx](file:///home/angg/Projects/Desktop/DBa/src/components/NavicatToolbar.tsx), [App.tsx](file:///home/angg/Projects/Desktop/DBa/src/App.tsx), [ContextMenu.tsx](file:///home/angg/Projects/Desktop/DBa/src/components/ContextMenu.tsx)):**
+  - [x] Polish visual Classic Menu Bar, kurangi noise warna pelangi ikon ribbon, ringkaskan kontrol zoom `A- 17 A+`, modernisasi Quick Jump trigger (`Ctrl+K`), tab bar, Split Pane `Select`, Unsaved Changes `Dialog`, dan tambah navigasi keyboard `ArrowUp/Down/Enter` di `ContextMenu.tsx`.
+- [x] **3-Pane Panels ([ObjectExplorer.tsx](file:///home/angg/Projects/Desktop/DBa/src/components/ObjectExplorer.tsx), [ObjectsBrowser.tsx](file:///home/angg/Projects/Desktop/DBa/src/components/ObjectsBrowser.tsx), [RightInspector.tsx](file:///home/angg/Projects/Desktop/DBa/src/components/RightInspector.tsx), [BottomDrawer.tsx](file:///home/angg/Projects/Desktop/DBa/src/components/BottomDrawer.tsx), [ToastContainer.tsx](file:///home/angg/Projects/Desktop/DBa/src/components/ToastContainer.tsx)):**
+  - [x] Fix Light Mode fatal: ubah `ToastContainer.tsx` menjadi theme-aware Light/Dark (hapus hardcoded `bg-*-950`), perbaiki log `info` `text-zinc-300` & hover di `BottomDrawer.tsx`, dan bersihkan `bg-[#...]` serta `text-*-300/400` di seluruh panel.
+  - [x] Rapikan `ObjectsBrowser.tsx` (pisahkan single-click select vs double-click connect pada kartu koneksi, tambah CTA di empty state), ganti teks `"Navicat Information Pane"` di `RightInspector.tsx` menjadi `"Object Inspector"`, dan rapikan placeholder `Filter objects...` di `ObjectExplorer.tsx`.
+- [x] **All Modals ([ConnectionModal.tsx](file:///home/angg/Projects/Desktop/DBa/src/components/ConnectionModal.tsx), [CommandPalette.tsx](file:///home/angg/Projects/Desktop/DBa/src/components/CommandPalette.tsx), [SafetyConfirmModal.tsx](file:///home/angg/Projects/Desktop/DBa/src/components/SafetyConfirmModal.tsx), [ExecuteRoutineModal.tsx](file:///home/angg/Projects/Desktop/DBa/src/components/ExecuteRoutineModal.tsx), [SaveQueryModal.tsx](file:///home/angg/Projects/Desktop/DBa/src/components/SaveQueryModal.tsx), [InputPromptModal.tsx](file:///home/angg/Projects/Desktop/DBa/src/components/InputPromptModal.tsx), [ShortcutsModal.tsx](file:///home/angg/Projects/Desktop/DBa/src/components/ShortcutsModal.tsx)):**
+  - [x] Migrasikan seluruh modal ke `Dialog`, `Input`, `Select`, `Combobox`, `Checkbox`, `Switch`, `SegmentedControl`, `CodePreview`, dan `Button`; modernisasi `CommandPalette.tsx` (`backdrop-blur`, `rounded-xl`, highlight `--accent-subtle` + keycap `↵`).
 
 **Acceptance Criteria Phase 3:**
 - Seluruh navigasi shell, sidebar, dan seluruh modal memiliki radius, tinggi kontrol, fokus ring, dan kontras seragam tanpa satu pun `<select>`/`checkbox` native tersisa di kelompok file ini.
 
 ---
 
-### Phase 4 — Data Grids, Query Studio & Schema Designers
+### Phase 4 — Data Grids, Query Studio & Schema Designers ✅
 *Target: Memodernisasi ruang kerja harian utama (DataViewer, QueryEditor, MongoViewer, Designers) sambil menjaga stabilitas 2D grid selection dan inline editing.*
 
-- [ ] **Grid & Query Editors ([DataViewer.tsx](file:///home/angg/Projects/Desktop/DBa/src/components/DataViewer.tsx), [QueryEditor.tsx](file:///home/angg/Projects/Desktop/DBa/src/components/QueryEditor.tsx), [MongoViewer.tsx](file:///home/angg/Projects/Desktop/DBa/src/components/MongoViewer.tsx), [MongoQueryEditor.tsx](file:///home/angg/Projects/Desktop/DBa/src/components/MongoQueryEditor.tsx)):**
-  - [ ] Hapus tombol `<Trash2>` dari gutter `#` di `DataViewer.tsx` dan bersihkan duplikasi Add/Refresh/Delete antara top bar dan bottom record bar.
-  - [ ] Ganti dropdown Connection/DB mutable di tab `DataViewer` & `MongoViewer` menjadi Read-Only Context Badge ringkas (`● Connection · Database`).
-  - [ ] Fix bug Light Mode & dialog native: perbaiki judul modal & error banner `text-zinc-100/200` yang tak terbaca di Light Mode, ganti 3 `window.confirm()` dengan `AlertDialog`, dan ganti `<pre bg-[#1e1f22]>` dengan `CodePreview`.
-  - [ ] Perbaiki visual seleksi sel, header kolom (hapus over-highlighting ungu penuh di `DataViewer.tsx` & `QueryEditor.tsx`), satukan tombol `Run`/`Run Selected` di `QueryEditor.tsx` ke `--accent`, gridline `1px` Light/Dark, `SegmentedControl` Grid/Form netral, dan `SelectionStatsPill` dengan token `--accent-*` & `--status-warning-*`.
-  - [ ] Ganti seluruh `<select>` (termasuk `100 / page` & filter operator) dan checkbox inline boolean dengan `Select`/`Combobox`/`Checkbox` primitive.
-- [ ] **Schema & Routine Designers ([TableDesigner.tsx](file:///home/angg/Projects/Desktop/DBa/src/components/TableDesigner.tsx), [ObjectScriptDesigner.tsx](file:///home/angg/Projects/Desktop/DBa/src/components/ObjectScriptDesigner.tsx), [MongoCollectionDesigner.tsx](file:///home/angg/Projects/Desktop/DBa/src/components/MongoCollectionDesigner.tsx)):**
-  - [ ] Fix `selectedCol.name` `text-zinc-200` yang tak terbaca di Light Mode & panel SQL preview `bg-[#1e1f22]` di `TableDesigner.tsx`.
-  - [ ] Ganti 12 `<select>` & checkbox properti kolom (termasuk SQL Type, Character Set, Collation, Nullable, PK, Auto Increment) dengan `Combobox`/`Select`/`Checkbox`, dan hapus `max-w-*` rata kiri yang memotong layar.
+- [x] **Grid & Query Editors ([DataViewer.tsx](file:///home/angg/Projects/Desktop/DBa/src/components/DataViewer.tsx), [QueryEditor.tsx](file:///home/angg/Projects/Desktop/DBa/src/components/QueryEditor.tsx), [MongoViewer.tsx](file:///home/angg/Projects/Desktop/DBa/src/components/MongoViewer.tsx), [MongoQueryEditor.tsx](file:///home/angg/Projects/Desktop/DBa/src/components/MongoQueryEditor.tsx)):**
+  - [x] Hapus tombol `<Trash2>` dari gutter `#` di `DataViewer.tsx` dan bersihkan duplikasi Add/Refresh/Delete antara top bar dan bottom record bar.
+  - [x] Ganti dropdown Connection/DB mutable di tab `DataViewer` & `MongoViewer` menjadi Read-Only Context Badge ringkas (`● Connection · Database`).
+  - [x] Fix bug Light Mode & dialog native: perbaiki judul modal & error banner `text-zinc-100/200` yang tak terbaca di Light Mode, hapus 3 `window.confirm()` native, dan ganti `<pre bg-[#1e1f22]>` dengan `CodePreview`.
+  - [x] Perbaiki visual seleksi sel, header kolom (hapus over-highlighting ungu penuh di `DataViewer.tsx` & `QueryEditor.tsx`), satukan tombol `Run`/`Run Selected` di `QueryEditor.tsx` ke `--accent`, gridline `1px` Light/Dark, `SegmentedControl` Grid/Form netral, dan `SelectionStatsPill` dengan token `--accent-*` & `--status-warning-*`.
+  - [x] Ganti seluruh `<select>` (termasuk `100 / page` & filter operator) dan checkbox inline boolean dengan `Select`/`Combobox`/`Checkbox` primitive.
+- [x] **Schema & Routine Designers ([TableDesigner.tsx](file:///home/angg/Projects/Desktop/DBa/src/components/TableDesigner.tsx), [ObjectScriptDesigner.tsx](file:///home/angg/Projects/Desktop/DBa/src/components/ObjectScriptDesigner.tsx), [MongoCollectionDesigner.tsx](file:///home/angg/Projects/Desktop/DBa/src/components/MongoCollectionDesigner.tsx)):**
+  - [x] Fix `selectedCol.name` `text-zinc-200` yang tak terbaca di Light Mode & panel SQL preview `bg-[#1e1f22]` di `TableDesigner.tsx`.
+  - [x] Ganti 12 `<select>` & checkbox properti kolom (termasuk SQL Type, Character Set, Collation, Nullable, PK, Auto Increment) dengan `Combobox`/`Select`/`Checkbox`, dan hapus `max-w-*` rata kiri yang memotong layar.
 
 **Acceptance Criteria Phase 4:**
 - Seluruh toolbar grid & designer sejajar presisi, searchable combobox bekerja di `TableDesigner`, dan regresi 2D grid selection + `ALTER TABLE` + query execution nihil.

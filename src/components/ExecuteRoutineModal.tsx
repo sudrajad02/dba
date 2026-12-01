@@ -8,8 +8,22 @@ import {
   Play,
   Plus,
   Trash2,
-  X,
 } from "lucide-react";
+import {
+  Badge,
+  Button,
+  Checkbox,
+  CodePreview,
+  Dialog,
+  DialogBody,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  Input,
+  SegmentedControl,
+} from "@/components/ui";
 import { api, formatApiError } from "../lib/tauri";
 import { useWorkbenchStore } from "../store/useWorkbenchStore";
 import type {
@@ -82,7 +96,6 @@ function buildLiveRoutineSql(
       const args = inputs.map(formatParamValue).join(", ");
       return `SELECT ${fq}(${args}) AS result;`;
     }
-    // MySQL Procedure: bind INOUT & OUT params to session variables so we can SELECT them afterwards
     const preamble: string[] = [];
     const callArgs: string[] = [];
     const selectOuts: string[] = [];
@@ -187,16 +200,6 @@ export const ExecuteRoutineModal: React.FC = () => {
     [executeRoutineModal, connections]
   );
 
-  // Escape key closes modal
-  useEffect(() => {
-    if (!executeRoutineModal) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") closeExecuteRoutineModal();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [executeRoutineModal, closeExecuteRoutineModal]);
-
   // Introspect parameters when modal opens
   useEffect(() => {
     if (!executeRoutineModal) return;
@@ -263,9 +266,10 @@ export const ExecuteRoutineModal: React.FC = () => {
     );
   }, [executeRoutineModal, conn, inputs, outParams]);
 
-  if (!executeRoutineModal || !conn) return null;
+  const open = Boolean(executeRoutineModal && conn);
 
   const runExecution = async (confirmedSafety: boolean) => {
+    if (!executeRoutineModal) return;
     setRunning(true);
     setExecError(null);
     setExecResult(null);
@@ -298,6 +302,7 @@ export const ExecuteRoutineModal: React.FC = () => {
   };
 
   const handleExecute = () => {
+    if (!executeRoutineModal || !conn) return;
     if (conn.environment === "production") {
       openSafetyModal({
         title: `Execute ${executeRoutineModal.kind.toUpperCase()} "${executeRoutineModal.name}" on PRODUCTION`,
@@ -316,6 +321,7 @@ export const ExecuteRoutineModal: React.FC = () => {
   };
 
   const handleOpenInQueryEditor = () => {
+    if (!executeRoutineModal) return;
     openTab({
       kind: "query",
       title: `Execute: ${executeRoutineModal.name}`,
@@ -330,62 +336,56 @@ export const ExecuteRoutineModal: React.FC = () => {
   const activeSet = execResult?.resultSets[activeResultIdx] ?? null;
 
   return (
-    <div
-      className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4"
-      onClick={closeExecuteRoutineModal}
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) closeExecuteRoutineModal();
+      }}
     >
-      <div
-        onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-3xl max-h-[88vh] flex flex-col rounded-xl border border-[var(--border-strong)] bg-[var(--surface-panel)] shadow-2xl overflow-hidden text-xs"
-      >
-        {/* Header */}
-        <div className="px-4 py-3 border-b border-[var(--border-subtle)] bg-[var(--surface-elevated)] flex items-center gap-2 shrink-0">
-          <FunctionSquare className="w-4 h-4 text-amber-400 shrink-0" />
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-2">
-              <span className="font-semibold text-sm text-zinc-900 dark:text-zinc-100 truncate">
-                Execute {executeRoutineModal.name}
-              </span>
-              <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-400 font-mono text-[0.66rem] uppercase">
+      <DialogContent className="max-w-3xl">
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2 flex-wrap">
+            <FunctionSquare className="w-4 h-4 text-[var(--status-warning-text)] shrink-0" />
+            <span className="truncate">Execute {executeRoutineModal?.name}</span>
+            {executeRoutineModal && (
+              <Badge variant="warning" className="uppercase font-mono text-[0.65rem]">
                 {executeRoutineModal.kind}
-              </span>
-              <span className="px-1.5 py-0.5 rounded bg-[var(--surface-canvas)] text-zinc-500 font-mono text-[0.66rem] uppercase">
+              </Badge>
+            )}
+            {conn && (
+              <Badge variant="neutral" className="uppercase font-mono text-[0.65rem]">
                 {conn.engine}
+              </Badge>
+            )}
+            {signature?.returnType && (
+              <span className="text-xs font-mono text-[var(--accent-text)] truncate">
+                → {signature.returnType}
               </span>
-              {signature?.returnType && (
-                <span className="text-[0.7rem] font-mono text-sky-400 truncate">
-                  → {signature.returnType}
-                </span>
-              )}
-            </div>
-            <div className="text-[0.72rem] text-zinc-500 truncate">
+            )}
+          </DialogTitle>
+          {conn && executeRoutineModal && (
+            <DialogDescription className="truncate">
               {conn.name}
               {executeRoutineModal.database ? ` / ${executeRoutineModal.database}` : ""}
               {executeRoutineModal.schema &&
               executeRoutineModal.schema !== executeRoutineModal.database
                 ? `.${executeRoutineModal.schema}`
                 : ""}
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={closeExecuteRoutineModal}
-            className="p-1 rounded hover:bg-[var(--surface-hover)] text-zinc-500 cursor-pointer"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
+            </DialogDescription>
+          )}
+        </DialogHeader>
 
-        {/* Body */}
-        <div className="flex-1 overflow-y-auto p-4 space-y-4">
+        <DialogBody className="space-y-4 text-xs">
           {/* Parameters Section */}
           <div className="space-y-2">
             <div className="flex items-center justify-between">
-              <span className="font-semibold text-zinc-800 dark:text-zinc-200">
+              <span className="font-semibold text-[var(--text-primary)]">
                 Parameters {loadingSig ? "" : `(${inputs.length})`}
               </span>
-              <button
+              <Button
                 type="button"
+                variant="outline"
+                size="xs"
                 onClick={() =>
                   setInputs((prev) => [
                     ...prev,
@@ -400,35 +400,39 @@ export const ExecuteRoutineModal: React.FC = () => {
                     },
                   ])
                 }
-                className="h-6 px-2 rounded border border-[var(--border-strong)] hover:bg-[var(--surface-hover)] flex items-center gap-1 text-[0.72rem] cursor-pointer"
               >
                 <Plus className="w-3 h-3" /> Add Argument
-              </button>
+              </Button>
             </div>
 
             {loadingSig ? (
-              <div className="py-4 flex items-center gap-2 text-zinc-500">
+              <div className="py-4 flex items-center gap-2 text-[var(--text-muted)]">
                 <Loader2 className="w-4 h-4 animate-spin" /> Introspecting routine parameters...
               </div>
             ) : sigError ? (
-              <div className="p-2.5 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-400 flex items-start gap-2">
+              <div className="p-2.5 rounded-[var(--radius-md)] bg-[var(--status-warning-subtle)] border border-[var(--status-warning)]/35 text-[var(--status-warning-text)] flex items-start gap-2">
                 <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-                <span>Could not introspect parameters ({sigError}). You can add arguments manually above.</span>
+                <span>
+                  Could not introspect parameters ({sigError}). You can add arguments manually above.
+                </span>
               </div>
             ) : inputs.length === 0 ? (
-              <div className="py-2 text-zinc-500 italic">
+              <div className="py-2 text-[var(--text-muted)] italic">
                 This routine takes no input parameters.
               </div>
             ) : (
-              <div className="rounded-lg border border-[var(--border-subtle)] overflow-hidden">
+              <div className="rounded-[var(--radius-md)] border border-[var(--border-subtle)] overflow-hidden">
                 <table className="w-full text-left border-collapse">
-                  <thead className="bg-[var(--surface-elevated)] text-[0.7rem] text-zinc-500">
+                  <thead className="bg-[var(--surface-elevated)] text-[0.7rem] text-[var(--text-secondary)]">
                     <tr>
-                      <th className="px-2.5 py-1.5">Parameter</th>
-                      <th className="px-2.5 py-1.5">Type</th>
-                      <th className="px-2.5 py-1.5">Value</th>
-                      <th className="px-2 py-1.5 text-center w-14">NULL</th>
-                      <th className="px-2 py-1.5 text-center w-14" title="Treat value as raw SQL expression">
+                      <th className="px-2.5 py-1.5 font-medium">Parameter</th>
+                      <th className="px-2.5 py-1.5 font-medium">Type</th>
+                      <th className="px-2.5 py-1.5 font-medium">Value</th>
+                      <th className="px-2 py-1.5 font-medium text-center w-14">NULL</th>
+                      <th
+                        className="px-2 py-1.5 font-medium text-center w-14"
+                        title="Treat value as raw SQL expression"
+                      >
                         Raw
                       </th>
                       <th className="px-1.5 py-1.5 w-8"></th>
@@ -437,19 +441,21 @@ export const ExecuteRoutineModal: React.FC = () => {
                   <tbody className="divide-y divide-[var(--border-subtle)] bg-[var(--surface-canvas)]">
                     {inputs.map((inp) => (
                       <tr key={inp.key}>
-                        <td className="px-2.5 py-1.5 font-mono font-medium text-zinc-900 dark:text-zinc-100 whitespace-nowrap">
+                        <td className="px-2.5 py-1.5 font-mono font-medium text-[var(--text-primary)] whitespace-nowrap">
                           <span>{inp.name}</span>
                           {inp.mode !== "IN" && (
-                            <span className="ml-1.5 px-1 rounded bg-sky-500/15 text-sky-400 text-[0.64rem]">
+                            <span className="ml-1.5 px-1 rounded bg-[var(--status-info-subtle)] text-[var(--status-info-text)] text-[0.64rem]">
                               {inp.mode}
                             </span>
                           )}
                         </td>
-                        <td className="px-2.5 py-1.5 font-mono text-[0.72rem] text-zinc-500 whitespace-nowrap">
+                        <td className="px-2.5 py-1.5 font-mono text-[0.72rem] text-[var(--text-muted)] whitespace-nowrap">
                           {inp.dataType}
                         </td>
                         <td className="px-2 py-1.5">
-                          <input
+                          <Input
+                            inputSize="sm"
+                            mono
                             disabled={inp.isNull}
                             value={inp.isNull ? "NULL" : inp.value}
                             onChange={(e) =>
@@ -460,35 +466,36 @@ export const ExecuteRoutineModal: React.FC = () => {
                               )
                             }
                             placeholder={isNumericOrBoolType(inp.dataType) ? "0" : "value"}
-                            className="w-full h-7 px-2 rounded bg-[var(--surface-panel)] border border-[var(--border-strong)] font-mono disabled:opacity-50"
                           />
                         </td>
                         <td className="px-2 py-1.5 text-center">
-                          <input
-                            type="checkbox"
-                            checked={inp.isNull}
-                            onChange={(e) =>
-                              setInputs((prev) =>
-                                prev.map((x) =>
-                                  x.key === inp.key ? { ...x, isNull: e.target.checked } : x
+                          <div className="flex justify-center">
+                            <Checkbox
+                              checked={inp.isNull}
+                              onCheckedChange={(v) =>
+                                setInputs((prev) =>
+                                  prev.map((x) =>
+                                    x.key === inp.key ? { ...x, isNull: v === true } : x
+                                  )
                                 )
-                              )
-                            }
-                          />
+                              }
+                            />
+                          </div>
                         </td>
                         <td className="px-2 py-1.5 text-center">
-                          <input
-                            type="checkbox"
-                            disabled={inp.isNull}
-                            checked={inp.isRawExpr}
-                            onChange={(e) =>
-                              setInputs((prev) =>
-                                prev.map((x) =>
-                                  x.key === inp.key ? { ...x, isRawExpr: e.target.checked } : x
+                          <div className="flex justify-center">
+                            <Checkbox
+                              disabled={inp.isNull}
+                              checked={inp.isRawExpr}
+                              onCheckedChange={(v) =>
+                                setInputs((prev) =>
+                                  prev.map((x) =>
+                                    x.key === inp.key ? { ...x, isRawExpr: v === true } : x
+                                  )
                                 )
-                              )
-                            }
-                          />
+                              }
+                            />
+                          </div>
                         </td>
                         <td className="px-1.5 py-1.5 text-center">
                           <button
@@ -496,7 +503,8 @@ export const ExecuteRoutineModal: React.FC = () => {
                             onClick={() =>
                               setInputs((prev) => prev.filter((x) => x.key !== inp.key))
                             }
-                            className="p-1 rounded text-zinc-500 hover:text-red-400 hover:bg-red-500/10 cursor-pointer"
+                            aria-label="Remove argument"
+                            className="p-1 rounded-[var(--radius-xs)] text-[var(--text-muted)] hover:text-[var(--status-danger-text)] hover:bg-[var(--status-danger-subtle)] transition-colors cursor-pointer"
                           >
                             <Trash2 className="w-3 h-3" />
                           </button>
@@ -509,33 +517,26 @@ export const ExecuteRoutineModal: React.FC = () => {
             )}
 
             {outParams.length > 0 && (
-              <div className="flex flex-wrap items-center gap-1.5 text-[0.72rem] text-zinc-500">
+              <div className="flex flex-wrap items-center gap-1.5 text-[0.72rem] text-[var(--text-muted)]">
                 <span>OUT parameters:</span>
                 {outParams.map((op) => (
-                  <span
-                    key={op.position}
-                    className="px-1.5 py-0.5 rounded bg-purple-500/15 text-purple-400 font-mono"
-                  >
+                  <Badge key={op.position} variant="accent" className="font-mono">
                     {op.name}: {op.dataType}
-                  </span>
+                  </Badge>
                 ))}
               </div>
             )}
           </div>
 
           {/* Live SQL Preview */}
-          <div className="space-y-1">
-            <span className="font-semibold text-zinc-800 dark:text-zinc-200">
-              SQL Preview
-            </span>
-            <pre className="p-2.5 rounded-lg bg-[var(--surface-canvas)] border border-[var(--border-subtle)] font-mono text-[0.74rem] text-sky-500 dark:text-sky-300 overflow-x-auto whitespace-pre-wrap">
-              {liveSql}
-            </pre>
+          <div className="space-y-1.5">
+            <span className="font-semibold text-[var(--text-primary)]">SQL Preview</span>
+            <CodePreview code={liveSql} language="SQL" maxHeightClassName="max-h-40" />
           </div>
 
           {/* Execution Result Pane */}
           {execError && (
-            <div className="p-3 rounded-lg bg-red-500/10 border border-red-500/30 text-red-400 flex items-start gap-2">
+            <div className="p-3 rounded-[var(--radius-md)] bg-[var(--status-danger-subtle)] border border-[var(--status-danger)]/35 text-[var(--status-danger-text)] flex items-start gap-2">
               <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
               <div className="font-mono whitespace-pre-wrap break-words">{execError}</div>
             </div>
@@ -543,38 +544,34 @@ export const ExecuteRoutineModal: React.FC = () => {
 
           {execResult && (
             <div className="space-y-2">
-              <div className="flex items-center gap-2">
-                <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-                <span className="font-semibold text-emerald-400">
+              <div className="flex items-center gap-2 flex-wrap">
+                <CheckCircle2 className="w-4 h-4 text-[var(--status-success-text)]" />
+                <span className="font-semibold text-[var(--status-success-text)] tabular-nums">
                   Executed in {execResult.totalExecutionMs} ms
                 </span>
                 {execResult.resultSets.length > 1 && (
-                  <div className="flex items-center gap-1 ml-2">
-                    {execResult.resultSets.map((_, idx) => (
-                      <button
-                        key={idx}
-                        type="button"
-                        onClick={() => setActiveResultIdx(idx)}
-                        className={`h-6 px-2 rounded text-[0.72rem] cursor-pointer ${
-                          activeResultIdx === idx
-                            ? "bg-indigo-600 text-white"
-                            : "bg-[var(--surface-elevated)] text-zinc-400 hover:text-zinc-200"
-                        }`}
-                      >
-                        Result {idx + 1}
-                      </button>
-                    ))}
-                  </div>
+                  <SegmentedControl
+                    size="xs"
+                    value={String(activeResultIdx)}
+                    onValueChange={(v) => setActiveResultIdx(Number(v))}
+                    options={execResult.resultSets.map((_, idx) => ({
+                      value: String(idx),
+                      label: `Result ${idx + 1}`,
+                    }))}
+                  />
                 )}
               </div>
 
               {activeSet && activeSet.columns.length > 0 ? (
-                <div className="rounded-lg border border-[var(--border-subtle)] overflow-auto max-h-60 bg-[var(--surface-canvas)]">
+                <div className="rounded-[var(--radius-md)] border border-[var(--border-subtle)] overflow-auto max-h-60 bg-[var(--surface-canvas)]">
                   <table className="w-full text-left border-collapse font-mono text-[0.74rem]">
                     <thead className="sticky top-0 bg-[var(--surface-elevated)] border-b border-[var(--border-subtle)]">
                       <tr>
                         {activeSet.columns.map((c, idx) => (
-                          <th key={idx} className="px-2.5 py-1.5 font-semibold text-zinc-500 whitespace-nowrap">
+                          <th
+                            key={idx}
+                            className="px-2.5 py-1.5 font-semibold text-[var(--text-secondary)] whitespace-nowrap"
+                          >
                             {c.name}
                           </th>
                         ))}
@@ -585,7 +582,7 @@ export const ExecuteRoutineModal: React.FC = () => {
                         <tr>
                           <td
                             colSpan={activeSet.columns.length}
-                            className="px-3 py-3 text-center text-zinc-500 italic"
+                            className="px-3 py-3 text-center text-[var(--text-muted)] italic"
                           >
                             0 rows returned
                           </td>
@@ -596,10 +593,10 @@ export const ExecuteRoutineModal: React.FC = () => {
                             {row.map((cell, cIdx) => (
                               <td
                                 key={cIdx}
-                                className="px-2.5 py-1 whitespace-nowrap max-w-[260px] truncate"
+                                className="px-2.5 py-1 whitespace-nowrap max-w-[260px] truncate text-[var(--text-primary)]"
                               >
                                 {cell === null || cell === undefined ? (
-                                  <span className="text-zinc-500 italic">(Null)</span>
+                                  <span className="text-[var(--text-muted)] italic">(Null)</span>
                                 ) : typeof cell === "object" ? (
                                   JSON.stringify(cell)
                                 ) : (
@@ -614,48 +611,36 @@ export const ExecuteRoutineModal: React.FC = () => {
                   </table>
                 </div>
               ) : (
-                <div className="p-2.5 rounded-lg bg-[var(--surface-canvas)] border border-[var(--border-subtle)] text-zinc-400 font-mono">
+                <div className="p-2.5 rounded-[var(--radius-md)] bg-[var(--surface-panel)] border border-[var(--border-subtle)] text-[var(--text-secondary)] font-mono">
                   OK — {activeSet?.rowsAffected ?? 0} row(s) affected.
                 </div>
               )}
             </div>
           )}
-        </div>
+        </DialogBody>
 
-        {/* Footer */}
-        <div className="px-4 py-2.5 border-t border-[var(--border-subtle)] bg-[var(--surface-elevated)] flex items-center justify-between gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={handleOpenInQueryEditor}
-            className="h-7 px-3 rounded border border-[var(--border-strong)] hover:bg-[var(--surface-hover)] text-zinc-700 dark:text-zinc-200 flex items-center gap-1.5 cursor-pointer"
-          >
+        <DialogFooter className="justify-between">
+          <Button type="button" variant="outline" size="sm" onClick={handleOpenInQueryEditor}>
             <FileCode2 className="w-3.5 h-3.5" /> Open in Query Editor
-          </button>
+          </Button>
 
           <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={closeExecuteRoutineModal}
-              className="h-7 px-3 rounded border border-[var(--border-strong)] hover:bg-[var(--surface-hover)] text-zinc-700 dark:text-zinc-200 cursor-pointer"
-            >
+            <Button type="button" variant="outline" size="sm" onClick={closeExecuteRoutineModal}>
               Close
-            </button>
-            <button
+            </Button>
+            <Button
               type="button"
+              size="sm"
+              loading={running}
+              disabled={loadingSig}
               onClick={handleExecute}
-              disabled={running || loadingSig}
-              className="h-7 px-3.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-medium flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
             >
-              {running ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              ) : (
-                <Play className="w-3.5 h-3.5" />
-              )}
+              {!running && <Play className="w-3.5 h-3.5" />}
               Execute
-            </button>
+            </Button>
           </div>
-        </div>
-      </div>
-    </div>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 };

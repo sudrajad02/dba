@@ -14,6 +14,18 @@ import {
   SaveAll,
   Trash2,
 } from "lucide-react";
+import {
+  Button,
+  Checkbox,
+  Combobox,
+  Input,
+  SegmentedControl,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui";
 import { api, formatApiError } from "../lib/tauri";
 import { useMonacoTheme } from "../lib/monacoTheme";
 import {
@@ -495,134 +507,147 @@ export const MongoQueryEditor: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
   return (
     <div className="h-full flex flex-col bg-[var(--surface-canvas)] text-xs">
       {/* Toolbar */}
-      <div className="px-2.5 py-1.5 border-b border-[var(--border-subtle)] bg-[var(--surface-panel)] flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-1.5">
+      <div className="px-2.5 py-1.5 border-b border-[var(--border-subtle)] bg-[var(--surface-panel)] flex flex-wrap items-center justify-between gap-2 select-none">
+        <div className="flex items-center gap-1.5 flex-wrap">
           {/* Mode Switcher */}
-          <div className="flex rounded border border-[var(--border-strong)] overflow-hidden">
-            <button
-              onClick={() => setMode("mql")}
-              className={`h-7 px-2.5 flex items-center gap-1.5 ${
-                mode === "mql"
-                  ? "bg-emerald-600 text-white font-medium"
-                  : "hover:bg-[var(--surface-hover)]"
-              }`}
-            >
-              <Braces className="w-3.5 h-3.5" /> MQL Editor
-            </button>
-            <button
-              onClick={() => setMode("pipeline")}
-              className={`h-7 px-2.5 flex items-center gap-1.5 ${
-                mode === "pipeline"
-                  ? "bg-emerald-600 text-white font-medium"
-                  : "hover:bg-[var(--surface-hover)]"
-              }`}
-            >
-              <Layers className="w-3.5 h-3.5" /> Aggregation Pipeline Builder
-            </button>
-          </div>
+          <SegmentedControl
+            size="xs"
+            value={mode}
+            onValueChange={(v) => setMode(v as "mql" | "pipeline")}
+            options={[
+              { value: "mql", label: "MQL Editor", icon: <Braces className="w-3 h-3" /> },
+              {
+                value: "pipeline",
+                label: "Aggregation Pipeline Builder",
+                icon: <Layers className="w-3 h-3" />,
+              },
+            ]}
+          />
 
           {mode === "mql" ? (
             <>
-              <select
+              <Select
                 value={operation}
-                onChange={(e) => {
-                  const op = e.target.value as MongoQueryRequest["operation"];
+                onValueChange={(val) => {
+                  const op = val as MongoQueryRequest["operation"];
                   setOperation(op);
-                  if (op === "aggregate") setPayloadJson("[\n  { \"$match\": {} },\n  { \"$limit\": 20 }\n]");
+                  if (op === "aggregate")
+                    setPayloadJson('[\n  { "$match": {} },\n  { "$limit": 20 }\n]');
                   else setPayloadJson("{\n  \n}");
                 }}
-                className="h-7 px-2 rounded bg-[var(--surface-canvas)] border border-[var(--border-strong)] font-mono"
               >
-                <option value="find">find</option>
-                <option value="aggregate">aggregate</option>
-                <option value="count">countDocuments</option>
-                <option value="insertOne">insertOne</option>
-                <option value="updateMany">updateMany</option>
-                <option value="deleteMany">deleteMany</option>
-                <option value="command">runCommand</option>
-              </select>
-              <button
+                <SelectTrigger size="sm" className="w-36 font-mono">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="find">find</SelectItem>
+                  <SelectItem value="aggregate">aggregate</SelectItem>
+                  <SelectItem value="count">countDocuments</SelectItem>
+                  <SelectItem value="insertOne">insertOne</SelectItem>
+                  <SelectItem value="updateMany">updateMany</SelectItem>
+                  <SelectItem value="deleteMany">deleteMany</SelectItem>
+                  <SelectItem value="command">runCommand</SelectItem>
+                </SelectContent>
+              </Select>
+              <Button
+                type="button"
+                size="sm"
+                loading={running}
                 onClick={() => executeMql(false)}
-                disabled={running}
                 title="Run MQL Query (Ctrl+R / Ctrl+Enter)"
-                className="h-7 px-3 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-medium flex items-center gap-1.5"
               >
-                <Play className="w-3.5 h-3.5 fill-current" /> Run Query
-              </button>
-              <button
-                onClick={handleExplain}
+                {!running && <Play className="w-3.5 h-3.5 fill-current" />}
+                Run Query
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
                 disabled={running}
-                className="h-7 px-2.5 rounded border border-[var(--border-strong)] hover:bg-[var(--surface-hover)] flex items-center gap-1"
+                onClick={handleExplain}
               >
-                <Activity className="w-3.5 h-3.5 text-amber-400" /> Explain
-              </button>
+                <Activity className="w-3.5 h-3.5 text-[var(--status-warning-text)]" /> Explain
+              </Button>
             </>
           ) : (
-            <button
+            <Button
+              type="button"
+              size="sm"
+              loading={running}
               onClick={runPipelinePreview}
-              disabled={running}
               title="Run Stage-by-Stage Preview (Ctrl+R / Ctrl+Enter)"
-              className="h-7 px-3 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-medium flex items-center gap-1.5"
             >
-              <Play className="w-3.5 h-3.5 fill-current" /> Run Stage-by-Stage Preview
-            </button>
+              {!running && <Play className="w-3.5 h-3.5 fill-current" />}
+              Run Stage-by-Stage Preview
+            </Button>
           )}
 
-          <button
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
             onClick={handleFormatJson}
             title="Format JSON (Ctrl+Shift+F)"
-            className="h-7 px-2.5 rounded border border-[var(--border-strong)] hover:bg-[var(--surface-hover)] flex items-center gap-1"
           >
             <AlignLeft className="w-3.5 h-3.5" /> Format
-          </button>
-          <button
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
             onClick={handleSaveQuery}
-            title={tab.savedQueryPath ? "Save Query (Ctrl+S)" : "Save Query to Workspace (Ctrl+S)"}
-            className="h-7 px-2.5 rounded border border-[var(--border-strong)] hover:bg-[var(--surface-hover)] flex items-center gap-1"
+            title={
+              tab.savedQueryPath ? "Save Query (Ctrl+S)" : "Save Query to Workspace (Ctrl+S)"
+            }
           >
             <Save className="w-3.5 h-3.5" /> Save
-          </button>
-          <button
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
             onClick={() => setSaveModalMode("save_as")}
             title="Save a Copy As..."
-            className="h-7 px-2.5 rounded border border-[var(--border-strong)] hover:bg-[var(--surface-hover)] flex items-center gap-1"
           >
             <SaveAll className="w-3.5 h-3.5" /> Save As
-          </button>
+          </Button>
         </div>
 
         {/* Target Connection / DB / Collection */}
         <div className="flex items-center gap-1.5">
-          <select
+          <Combobox
+            size="sm"
+            className="w-40"
+            placeholder="MongoDB Connection..."
+            searchPlaceholder="Search connection..."
             value={connId}
-            onChange={(e) => setConnId(e.target.value)}
-            className="h-7 px-2 rounded bg-[var(--surface-canvas)] border border-[var(--border-strong)]"
-          >
-            <option value="">MongoDB Connection...</option>
-            {mongoConns.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
-              </option>
-            ))}
-          </select>
-          <select
+            onValueChange={setConnId}
+            options={mongoConns.map((c) => ({
+              value: c.id,
+              label: c.name,
+            }))}
+          />
+          <Combobox
+            size="sm"
+            className="w-36 font-mono"
+            placeholder="Database..."
+            searchPlaceholder="Search database..."
             value={effectiveDb}
-            onChange={(e) => setDatabase(e.target.value)}
-            className="h-7 px-2 rounded bg-[var(--surface-canvas)] border border-[var(--border-strong)] font-mono"
-          >
-            {dbs.length === 0 && <option value={effectiveDb}>{effectiveDb}</option>}
-            {dbs.map((d) => (
-              <option key={d.name} value={d.name}>
-                {d.name}
-              </option>
-            ))}
-          </select>
-          <input
+            onValueChange={setDatabase}
+            options={
+              dbs.length === 0 && effectiveDb
+                ? [{ value: effectiveDb, label: effectiveDb }]
+                : dbs.map((d) => ({ value: d.name, label: d.name }))
+            }
+          />
+          <Input
+            inputSize="sm"
+            mono
             value={collection}
             onChange={(e) => setCollection(e.target.value)}
             list="mongo-colls-list"
             placeholder="collection"
-            className="h-7 px-2 w-40 rounded bg-[var(--surface-canvas)] border border-[var(--border-strong)] font-mono"
+            className="w-40"
           />
           <datalist id="mongo-colls-list">
             {collections.map((c) => (
@@ -791,24 +816,22 @@ export const MongoQueryEditor: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
                 >
                   <div className="flex items-center justify-between gap-2 mb-2">
                     <div className="flex items-center gap-2">
-                      <input
-                        type="checkbox"
+                      <Checkbox
                         checked={st.enabled}
-                        onChange={(e) =>
+                        onCheckedChange={(v) =>
                           setStages((prev) =>
                             prev.map((x, i) =>
-                              i === idx ? { ...x, enabled: e.target.checked } : x
+                              i === idx ? { ...x, enabled: v === true } : x
                             )
                           )
                         }
                       />
-                      <span className="font-mono text-[0.72rem] text-zinc-500">
+                      <span className="font-mono text-[0.72rem] text-[var(--text-muted)]">
                         Stage {idx + 1}
                       </span>
-                      <select
+                      <Select
                         value={st.operator}
-                        onChange={(e) => {
-                          const op = e.target.value;
+                        onValueChange={(op) => {
                           setStages((prev) =>
                             prev.map((x, i) =>
                               i === idx
@@ -817,14 +840,18 @@ export const MongoQueryEditor: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
                             )
                           );
                         }}
-                        className="h-6 px-2 rounded bg-[var(--surface-canvas)] border border-[var(--border-strong)] font-mono font-semibold text-emerald-400"
                       >
-                        {AGG_OPERATORS.map((op) => (
-                          <option key={op} value={op}>
-                            {op}
-                          </option>
-                        ))}
-                      </select>
+                        <SelectTrigger size="xs" className="w-36 font-mono font-semibold text-[var(--accent-text)]">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {AGG_OPERATORS.map((op) => (
+                            <SelectItem key={op} value={op}>
+                              {op}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
                     </div>
                     <div className="flex items-center gap-1">
                       {res && (

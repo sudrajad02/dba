@@ -18,7 +18,7 @@ export const SelectionStatsPill: React.FC<SelectionStatsPillProps> = ({ stats })
           ? "Statistics computed on first 50,000 selected cells"
           : `${stats.rowCount} rows × ${stats.colCount} columns`
       }
-      className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-indigo-500/15 text-indigo-600 dark:text-indigo-300 text-[0.72rem] font-mono whitespace-nowrap"
+      className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-[var(--radius-xs)] border border-[var(--accent-border)] bg-[var(--accent-subtle)] text-[var(--accent-text)] text-[0.72rem] font-mono tabular-nums whitespace-nowrap"
     >
       <span>
         Selected: <strong>{stats.cellCount.toLocaleString()}</strong> cells (

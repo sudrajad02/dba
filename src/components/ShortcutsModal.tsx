@@ -1,5 +1,14 @@
-import React, { useEffect } from "react";
-import { Keyboard, X } from "lucide-react";
+import React from "react";
+import { Keyboard } from "lucide-react";
+import {
+  Button,
+  Dialog,
+  DialogBody,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui";
 
 interface ShortcutItem {
   keys: string[];
@@ -31,7 +40,7 @@ const SHORTCUT_GROUPS: ShortcutGroup[] = [
       { keys: ["Ctrl", "F"], label: "Find / Filter in Active View" },
       { keys: ["Ctrl", "Shift", "E"], label: "Focus Sidebar Explorer Search" },
       { keys: ["Ctrl", "B"], label: "Toggle Navigation Sidebar" },
-      { keys: ["Ctrl", "I"], label: "Toggle Information Pane" },
+      { keys: ["Ctrl", "I"], label: "Toggle Object Inspector" },
       { keys: ["Ctrl", "J"], label: "Toggle Console / History Drawer (also Ctrl+`)" },
       { keys: ["Esc"], label: "Close Modal / Clear or Blur Search" },
     ],
@@ -64,50 +73,28 @@ export const ShortcutsModal: React.FC<{
   open: boolean;
   onClose: () => void;
 }> = ({ open, onClose }) => {
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, onClose]);
-
-  if (!open) return null;
-
   return (
-    <div
-      className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4"
-      onClick={onClose}
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) onClose();
+      }}
     >
-      <div
-        className="w-full max-w-2xl max-h-[85vh] flex flex-col rounded-md border border-[var(--border-strong)] bg-[var(--surface-panel)] shadow-2xl overflow-hidden"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="px-4 py-2.5 border-b border-[var(--border-subtle)] flex items-center justify-between shrink-0">
-          <div className="flex items-center gap-2 font-semibold text-sm text-zinc-900 dark:text-zinc-100">
-            <Keyboard className="w-4 h-4 text-indigo-400" />
+      <DialogContent className="max-w-2xl">
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2">
+            <Keyboard className="w-4 h-4 text-[var(--accent-text)] shrink-0" />
             <span>Keyboard Shortcuts</span>
-          </div>
-          <button
-            onClick={onClose}
-            title="Close (Esc)"
-            className="p-1 rounded hover:bg-[var(--surface-hover)] text-zinc-400 hover:text-zinc-200"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
+          </DialogTitle>
+        </DialogHeader>
 
-        <div className="flex-1 overflow-y-auto p-4 grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+        <DialogBody className="grid grid-cols-1 md:grid-cols-2 gap-3.5 text-xs">
           {SHORTCUT_GROUPS.map((group) => (
             <div
               key={group.title}
-              className="rounded border border-[var(--border-subtle)] bg-[var(--surface-canvas)] p-3 space-y-2"
+              className="rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-3 space-y-2"
             >
-              <div className="font-semibold text-[0.78rem] text-indigo-500 dark:text-indigo-400 uppercase tracking-wide">
+              <div className="font-semibold text-[0.72rem] text-[var(--accent-text)] uppercase tracking-wider">
                 {group.title}
               </div>
               <div className="space-y-1.5">
@@ -116,17 +103,17 @@ export const ShortcutsModal: React.FC<{
                     key={item.label}
                     className="flex items-center justify-between gap-2 py-0.5"
                   >
-                    <span className="text-zinc-700 dark:text-zinc-300">{item.label}</span>
+                    <span className="text-[var(--text-secondary)]">{item.label}</span>
                     <span className="flex items-center gap-0.5 shrink-0">
                       {item.keys.map((k, idx) =>
                         k === "/" ? (
-                          <span key={idx} className="text-zinc-500 px-0.5">
+                          <span key={idx} className="text-[var(--text-muted)] px-0.5">
                             /
                           </span>
                         ) : (
                           <kbd
                             key={idx}
-                            className="px-1.5 py-0.5 rounded bg-[var(--surface-elevated)] border border-[var(--border-strong)] font-mono text-[0.68rem] text-zinc-800 dark:text-zinc-200"
+                            className="px-1.5 py-0.5 rounded-[var(--radius-xs)] bg-[var(--surface-card)] border border-[var(--border-default)] font-mono text-[0.68rem] text-[var(--text-primary)]"
                           >
                             {k}
                           </kbd>
@@ -138,18 +125,17 @@ export const ShortcutsModal: React.FC<{
               </div>
             </div>
           ))}
-        </div>
+        </DialogBody>
 
-        <div className="px-4 py-2 border-t border-[var(--border-subtle)] bg-[var(--surface-elevated)] flex items-center justify-between text-[0.72rem] text-zinc-500 shrink-0">
-          <span>Tip: On macOS, use Cmd instead of Ctrl.</span>
-          <button
-            onClick={onClose}
-            className="h-6 px-3 rounded bg-indigo-600 hover:bg-indigo-500 text-white font-medium"
-          >
+        <DialogFooter className="justify-between">
+          <span className="text-[0.72rem] text-[var(--text-muted)]">
+            Tip: On macOS, use Cmd instead of Ctrl.
+          </span>
+          <Button size="sm" onClick={onClose}>
             Close
-          </button>
-        </div>
-      </div>
-    </div>
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 };

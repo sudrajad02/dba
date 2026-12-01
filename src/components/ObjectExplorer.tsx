@@ -1395,8 +1395,8 @@ export const ObjectExplorer: React.FC = () => {
     >
       {/* Search Filter */}
       <div className="p-2 border-b border-[var(--border-subtle)] flex items-center gap-1.5">
-        <div className="relative flex-1">
-          <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-2 top-1/2 -translate-y-1/2" />
+        <div className="relative flex-1 min-w-0">
+          <Search className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             ref={sidebarSearchRef}
             value={filter}
@@ -1408,14 +1408,17 @@ export const ObjectExplorer: React.FC = () => {
                 else e.currentTarget.blur();
               }
             }}
-            placeholder="Filter objects... (Ctrl+Shift+E)"
-            className="w-full h-7 pl-7 pr-2 text-xs rounded-md bg-[var(--surface-canvas)] border border-[var(--border-strong)] text-zinc-800 dark:text-zinc-200 placeholder:text-zinc-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+            placeholder="Filter objects..."
+            title="Filter objects (Ctrl+Shift+E)"
+            className="w-full h-7 pl-7 pr-2 text-xs rounded-[var(--radius-sm)] bg-[var(--surface-input)] border border-[var(--border-strong)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] transition-colors focus:outline-none focus:border-[var(--border-focus)] focus:shadow-[var(--ring-focus)]"
           />
         </div>
         <button
+          type="button"
           onClick={() => openConnectionModal(null)}
           title="New Connection"
-          className="h-7 w-7 flex items-center justify-center rounded-md border border-[var(--border-strong)] hover:bg-[var(--surface-hover)] text-zinc-600 dark:text-zinc-300 cursor-pointer"
+          aria-label="New Connection"
+          className="h-7 w-7 shrink-0 flex items-center justify-center rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--surface-input)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors cursor-pointer focus-visible:outline-none focus-visible:shadow-[var(--ring-focus)]"
         >
           <Plus className="w-3.5 h-3.5" />
         </button>

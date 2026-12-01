@@ -20,6 +20,19 @@ import {
   Trash2,
   X,
 } from "lucide-react";
+import {
+  Badge,
+  Button,
+  CodePreview,
+  EmptyState,
+  Input,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  Textarea,
+} from "@/components/ui";
 import { api, formatApiError } from "../lib/tauri";
 import { useWorkbenchStore } from "../store/useWorkbenchStore";
 import type { CodeSnippet, DbEngine } from "../types/dba";
@@ -41,21 +54,21 @@ const InfoSection: React.FC<SectionProps> = ({
 }) => {
   const [open, setOpen] = useState(defaultOpen);
   return (
-    <div className="border border-[var(--border-subtle)] rounded-lg overflow-hidden bg-[var(--surface-canvas)]">
+    <div className="border border-[var(--border-subtle)] rounded-[var(--radius-md)] overflow-hidden bg-[var(--surface-card)]">
       <button
         type="button"
         onClick={() => setOpen((o) => !o)}
-        className="w-full px-2.5 py-1.5 bg-[var(--surface-elevated)] flex items-center gap-1.5 text-left text-[0.74rem] font-semibold text-zinc-700 dark:text-zinc-200 hover:bg-[var(--surface-hover)] cursor-pointer"
+        className="w-full px-2.5 py-1.5 bg-[var(--surface-elevated)] flex items-center gap-1.5 text-left text-[0.74rem] font-semibold text-[var(--text-primary)] hover:bg-[var(--surface-hover)] transition-colors cursor-pointer select-none"
       >
         {open ? (
-          <ChevronDown className="w-3 h-3 text-zinc-500 shrink-0" />
+          <ChevronDown className="w-3 h-3 text-[var(--text-muted)] shrink-0" />
         ) : (
-          <ChevronRight className="w-3 h-3 text-zinc-500 shrink-0" />
+          <ChevronRight className="w-3 h-3 text-[var(--text-muted)] shrink-0" />
         )}
         {icon}
         <span className="truncate">{title}</span>
         {count !== undefined && (
-          <span className="ml-auto text-[0.68rem] font-mono text-zinc-500">
+          <span className="ml-auto text-[0.68rem] font-mono tabular-nums text-[var(--text-muted)]">
             {count}
           </span>
         )}
@@ -162,9 +175,12 @@ export const RightInspector: React.FC = () => {
   const renderCellContent = () => {
     if (!inspectedCell) {
       return (
-        <div className="p-4 text-zinc-500 text-xs">
-          Click any cell in Data Viewer or Query Results to inspect JSON, long text, or binary hex.
-        </div>
+        <EmptyState
+          compact
+          icon={<Braces className="w-5 h-5" />}
+          title="No Cell Selected"
+          description="Click any cell in Data Viewer or Query Results to inspect JSON, long text, or binary values."
+        />
       );
     }
 
@@ -197,26 +213,30 @@ export const RightInspector: React.FC = () => {
       <div className="p-3 space-y-2.5 text-xs">
         <div className="flex items-center justify-between gap-2">
           <div className="min-w-0">
-            <div className="font-semibold text-zinc-900 dark:text-zinc-100 truncate">
+            <div className="font-semibold text-[var(--text-primary)] truncate">
               {inspectedCell.column}
             </div>
-            <div className="text-[0.72rem] font-mono text-zinc-500">
+            <div className="text-[0.72rem] font-mono text-[var(--text-muted)]">
               {inspectedCell.dataType} {isJson ? "• JSON" : ""}
             </div>
           </div>
-          <button
+          <Button
+            type="button"
+            variant="outline"
+            size="xs"
             onClick={async () => {
               await navigator.clipboard.writeText(formatted);
               addLog("info", `Copied value of "${inspectedCell.column}"`);
             }}
-            className="h-6 px-2 rounded border border-[var(--border-strong)] hover:bg-[var(--surface-hover)] flex items-center gap-1 text-[0.75rem] shrink-0 cursor-pointer"
           >
             <Copy className="w-3 h-3" /> Copy
-          </button>
+          </Button>
         </div>
-        <pre className="p-2.5 rounded-lg bg-[var(--surface-canvas)] border border-[var(--border-subtle)] font-mono text-[0.78rem] overflow-auto max-h-[calc(100vh-220px)] whitespace-pre-wrap break-all">
-          {formatted}
-        </pre>
+        <CodePreview
+          code={formatted}
+          language={isJson ? "JSON" : "TEXT"}
+          maxHeightClassName="max-h-[calc(100vh-220px)]"
+        />
       </div>
     );
   };
@@ -229,14 +249,12 @@ export const RightInspector: React.FC = () => {
 
     if (!obj && !meta) {
       return (
-        <div className="p-4 text-zinc-500 text-xs space-y-1.5">
-          <div className="font-medium text-zinc-700 dark:text-zinc-300">
-            Navicat Information Pane
-          </div>
-          <p>
-            Single-click any table, view, function, procedure, or trigger in the sidebar or Objects Browser to inspect its columns, indexes, foreign keys, check constraints, and DDL.
-          </p>
-        </div>
+        <EmptyState
+          compact
+          icon={<Info className="w-5 h-5" />}
+          title="Object Inspector"
+          description="Single-click any table, view, function, procedure, or trigger in the sidebar or Objects Browser to inspect its columns, indexes, foreign keys, check constraints, and DDL."
+        />
       );
     }
 
@@ -252,54 +270,54 @@ export const RightInspector: React.FC = () => {
         {/* General */}
         <InfoSection
           title="General"
-          icon={<Info className="w-3.5 h-3.5 text-sky-400 shrink-0" />}
+          icon={<Info className="w-3.5 h-3.5 text-[var(--status-info-text)] shrink-0" />}
           defaultOpen={true}
         >
-          <div className="space-y-1 text-[0.75rem]">
+          <div className="space-y-1.5 text-[0.75rem]">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-zinc-500">Name</span>
-              <span className="font-mono font-semibold text-zinc-900 dark:text-zinc-100 truncate">
+              <span className="text-[var(--text-muted)]">Name</span>
+              <span className="font-mono font-semibold text-[var(--text-primary)] truncate">
                 {displayName}
               </span>
             </div>
             <div className="flex items-center justify-between gap-2">
-              <span className="text-zinc-500">Type</span>
-              <span className="px-1.5 py-0.5 rounded bg-[var(--surface-elevated)] font-mono text-[0.68rem] uppercase text-sky-500 dark:text-sky-400">
+              <span className="text-[var(--text-muted)]">Type</span>
+              <Badge variant="info" className="uppercase font-mono text-[0.65rem]">
                 {displayKind.replace("_", " ")}
-              </span>
+              </Badge>
             </div>
             {displayDb && (
               <div className="flex items-center justify-between gap-2">
-                <span className="text-zinc-500">Database</span>
-                <span className="font-mono text-zinc-700 dark:text-zinc-300 truncate">
+                <span className="text-[var(--text-muted)]">Database</span>
+                <span className="font-mono text-[var(--text-secondary)] truncate">
                   {displayDb}
                 </span>
               </div>
             )}
             {displaySchema && displaySchema !== displayDb && (
               <div className="flex items-center justify-between gap-2">
-                <span className="text-zinc-500">Schema</span>
-                <span className="font-mono text-zinc-700 dark:text-zinc-300 truncate">
+                <span className="text-[var(--text-muted)]">Schema</span>
+                <span className="font-mono text-[var(--text-secondary)] truncate">
                   {displaySchema}
                 </span>
               </div>
             )}
             {rowEstimate != null && (
               <div className="flex items-center justify-between gap-2">
-                <span className="text-zinc-500">Rows (Est.)</span>
-                <span className="font-mono text-zinc-700 dark:text-zinc-300">
+                <span className="text-[var(--text-muted)]">Rows (Est.)</span>
+                <span className="font-mono tabular-nums text-[var(--text-secondary)]">
                   {rowEstimate.toLocaleString()}
                 </span>
               </div>
             )}
             {comment && (
-              <div className="pt-1 border-t border-[var(--border-subtle)] text-zinc-500">
+              <div className="pt-1 border-t border-[var(--border-subtle)] text-[var(--text-secondary)]">
                 {comment}
               </div>
             )}
           </div>
           {loading && (
-            <div className="mt-2 flex items-center gap-1.5 text-[0.72rem] text-indigo-400">
+            <div className="mt-2 flex items-center gap-1.5 text-[0.72rem] text-[var(--accent-text)]">
               <Loader2 className="w-3 h-3 animate-spin" /> Loading object details...
             </div>
           )}
@@ -310,43 +328,43 @@ export const RightInspector: React.FC = () => {
           <InfoSection
             title="Columns"
             count={meta.columns.length}
-            icon={<Table2 className="w-3.5 h-3.5 text-cyan-400 shrink-0" />}
+            icon={<Table2 className="w-3.5 h-3.5 text-[var(--accent-text)] shrink-0" />}
             defaultOpen={true}
           >
             <div className="space-y-1">
               {meta.columns.map((c) => (
                 <div
                   key={c.name}
-                  className="px-2 py-1 rounded border border-[var(--border-subtle)] bg-[var(--surface-panel)] space-y-0.5"
+                  className="px-2 py-1 rounded-[var(--radius-xs)] border border-[var(--border-subtle)] bg-[var(--surface-panel)] space-y-0.5"
                 >
                   <div className="flex items-center justify-between gap-1.5">
-                    <span className="font-mono font-medium text-zinc-900 dark:text-zinc-100 truncate">
+                    <span className="font-mono font-medium text-[var(--text-primary)] truncate">
                       {c.name}
                     </span>
-                    <span className="text-[0.7rem] font-mono text-zinc-500 shrink-0">
+                    <span className="text-[0.7rem] font-mono text-[var(--text-muted)] shrink-0">
                       {c.dataType}
                     </span>
                   </div>
                   <div className="flex flex-wrap items-center gap-1 text-[0.65rem]">
                     {c.isPrimaryKey && (
-                      <span className="px-1 rounded bg-amber-500/20 text-amber-500 font-semibold">
+                      <span className="px-1 rounded bg-[var(--status-warning-subtle)] text-[var(--status-warning-text)] font-semibold">
                         PK
                       </span>
                     )}
                     {!c.nullable && (
-                      <span className="px-1 rounded bg-sky-500/15 text-sky-400 font-semibold">
+                      <span className="px-1 rounded bg-[var(--status-info-subtle)] text-[var(--status-info-text)] font-semibold">
                         NN
                       </span>
                     )}
                     {c.isAutoIncrement && (
-                      <span className="px-1 rounded bg-emerald-500/15 text-emerald-400 font-semibold">
+                      <span className="px-1 rounded bg-[var(--status-success-subtle)] text-[var(--status-success-text)] font-semibold">
                         AI
                       </span>
                     )}
                     {c.defaultValue != null && c.defaultValue !== "" && (
                       <span
                         title={`Default: ${c.defaultValue}`}
-                        className="font-mono text-zinc-500 truncate max-w-full"
+                        className="font-mono text-[var(--text-muted)] truncate max-w-full"
                       >
                         = {c.defaultValue}
                       </span>
@@ -363,39 +381,39 @@ export const RightInspector: React.FC = () => {
           <InfoSection
             title="Indexes"
             count={meta.indexes.length}
-            icon={<KeyRound className="w-3.5 h-3.5 text-emerald-400 shrink-0" />}
+            icon={<KeyRound className="w-3.5 h-3.5 text-[var(--status-success-text)] shrink-0" />}
             defaultOpen={meta.indexes.length > 0}
           >
             {meta.indexes.length === 0 ? (
-              <div className="text-[0.74rem] text-zinc-500 italic">No indexes</div>
+              <div className="text-[0.74rem] text-[var(--text-muted)] italic">No indexes</div>
             ) : (
               <div className="space-y-1">
                 {meta.indexes.map((idx) => (
                   <div
                     key={idx.name}
-                    className="px-2 py-1.5 rounded border border-[var(--border-subtle)] bg-[var(--surface-panel)] space-y-0.5"
+                    className="px-2 py-1.5 rounded-[var(--radius-xs)] border border-[var(--border-subtle)] bg-[var(--surface-panel)] space-y-0.5"
                   >
                     <div className="flex items-center gap-1.5 flex-wrap">
-                      <span className="font-mono font-medium text-zinc-900 dark:text-zinc-100 truncate">
+                      <span className="font-mono font-medium text-[var(--text-primary)] truncate">
                         {idx.name}
                       </span>
                       {idx.isPrimary && (
-                        <span className="px-1 rounded bg-amber-500/20 text-amber-500 text-[0.64rem] font-semibold">
+                        <span className="px-1 rounded bg-[var(--status-warning-subtle)] text-[var(--status-warning-text)] text-[0.64rem] font-semibold">
                           PRIMARY
                         </span>
                       )}
                       {idx.isUnique && !idx.isPrimary && (
-                        <span className="px-1 rounded bg-purple-500/20 text-purple-400 text-[0.64rem] font-semibold">
+                        <span className="px-1 rounded bg-[var(--accent-subtle)] text-[var(--accent-text)] text-[0.64rem] font-semibold">
                           UNIQUE
                         </span>
                       )}
                       {idx.method && (
-                        <span className="ml-auto text-[0.66rem] font-mono text-zinc-500 uppercase">
+                        <span className="ml-auto text-[0.66rem] font-mono text-[var(--text-muted)] uppercase">
                           {idx.method}
                         </span>
                       )}
                     </div>
-                    <div className="font-mono text-[0.7rem] text-zinc-500 truncate">
+                    <div className="font-mono text-[0.7rem] text-[var(--text-secondary)] truncate">
                       ({idx.columns.join(", ")})
                     </div>
                   </div>
@@ -410,27 +428,27 @@ export const RightInspector: React.FC = () => {
           <InfoSection
             title="Foreign Keys"
             count={meta.foreignKeys.length}
-            icon={<Link2 className="w-3.5 h-3.5 text-indigo-400 shrink-0" />}
+            icon={<Link2 className="w-3.5 h-3.5 text-[var(--accent-text)] shrink-0" />}
             defaultOpen={meta.foreignKeys.length > 0}
           >
             {meta.foreignKeys.length === 0 ? (
-              <div className="text-[0.74rem] text-zinc-500 italic">No foreign keys</div>
+              <div className="text-[0.74rem] text-[var(--text-muted)] italic">No foreign keys</div>
             ) : (
               <div className="space-y-1">
                 {meta.foreignKeys.map((fk) => (
                   <div
                     key={fk.name}
-                    className="px-2 py-1.5 rounded border border-[var(--border-subtle)] bg-[var(--surface-panel)] space-y-0.5"
+                    className="px-2 py-1.5 rounded-[var(--radius-xs)] border border-[var(--border-subtle)] bg-[var(--surface-panel)] space-y-0.5"
                   >
-                    <div className="font-mono font-medium text-zinc-900 dark:text-zinc-100 truncate">
+                    <div className="font-mono font-medium text-[var(--text-primary)] truncate">
                       {fk.name}
                     </div>
-                    <div className="font-mono text-[0.7rem] text-sky-500 dark:text-sky-400 break-all">
+                    <div className="font-mono text-[0.7rem] text-[var(--status-info-text)] break-all">
                       ({fk.columns.join(", ")}) →{" "}
                       {fk.refSchema ? `${fk.refSchema}.` : ""}
                       {fk.refTable}({fk.refColumns.join(", ")})
                     </div>
-                    <div className="text-[0.66rem] text-zinc-500">
+                    <div className="text-[0.66rem] text-[var(--text-muted)]">
                       ON UPDATE {fk.onUpdate} • ON DELETE {fk.onDelete}
                     </div>
                   </div>
@@ -445,22 +463,24 @@ export const RightInspector: React.FC = () => {
           <InfoSection
             title="Check Constraints"
             count={meta.checks.length}
-            icon={<ShieldCheck className="w-3.5 h-3.5 text-amber-400 shrink-0" />}
+            icon={<ShieldCheck className="w-3.5 h-3.5 text-[var(--status-warning-text)] shrink-0" />}
             defaultOpen={meta.checks.length > 0}
           >
             {meta.checks.length === 0 ? (
-              <div className="text-[0.74rem] text-zinc-500 italic">No check constraints</div>
+              <div className="text-[0.74rem] text-[var(--text-muted)] italic">
+                No check constraints
+              </div>
             ) : (
               <div className="space-y-1">
                 {meta.checks.map((chk) => (
                   <div
                     key={chk.name}
-                    className="px-2 py-1.5 rounded border border-[var(--border-subtle)] bg-[var(--surface-panel)] space-y-0.5"
+                    className="px-2 py-1.5 rounded-[var(--radius-xs)] border border-[var(--border-subtle)] bg-[var(--surface-panel)] space-y-0.5"
                   >
-                    <div className="font-mono font-medium text-zinc-900 dark:text-zinc-100 truncate">
+                    <div className="font-mono font-medium text-[var(--text-primary)] truncate">
                       {chk.name}
                     </div>
-                    <div className="font-mono text-[0.7rem] text-zinc-500 break-all">
+                    <div className="font-mono text-[0.7rem] text-[var(--text-secondary)] break-all">
                       {chk.expression}
                     </div>
                   </div>
@@ -473,24 +493,27 @@ export const RightInspector: React.FC = () => {
         {/* DDL Preview */}
         <InfoSection
           title="DDL Preview"
-          icon={<Code2 className="w-3.5 h-3.5 text-teal-400 shrink-0" />}
+          icon={<Code2 className="w-3.5 h-3.5 text-[var(--text-secondary)] shrink-0" />}
           defaultOpen={true}
         >
           {ddl ? (
             <div className="space-y-1.5">
               <div className="flex items-center justify-end gap-1.5">
-                <button
+                <Button
                   type="button"
+                  variant="outline"
+                  size="xs"
                   onClick={async () => {
                     await navigator.clipboard.writeText(ddl);
                     addLog("success", `Copied DDL for "${displayName}"`, undefined, true);
                   }}
-                  className="h-6 px-2 rounded border border-[var(--border-strong)] hover:bg-[var(--surface-hover)] flex items-center gap-1 text-[0.72rem] cursor-pointer"
                 >
                   <Copy className="w-3 h-3" /> Copy DDL
-                </button>
-                <button
+                </Button>
+                <Button
                   type="button"
+                  variant="secondary"
+                  size="xs"
                   onClick={() =>
                     openTab({
                       kind: "query",
@@ -501,17 +524,14 @@ export const RightInspector: React.FC = () => {
                       sql: ddl,
                     })
                   }
-                  className="h-6 px-2 rounded bg-indigo-600/20 text-indigo-400 hover:bg-indigo-600/30 flex items-center gap-1 text-[0.72rem] cursor-pointer"
                 >
                   <FileCode2 className="w-3 h-3" /> Open
-                </button>
+                </Button>
               </div>
-              <pre className="p-2 rounded bg-[var(--surface-panel)] border border-[var(--border-subtle)] font-mono text-[0.72rem] text-zinc-700 dark:text-zinc-300 overflow-x-auto max-h-64 whitespace-pre-wrap break-words">
-                {ddl}
-              </pre>
+              <CodePreview code={ddl} language="SQL" maxHeightClassName="max-h-64" copyable={false} />
             </div>
           ) : (
-            <div className="text-[0.74rem] text-zinc-500 italic">
+            <div className="text-[0.74rem] text-[var(--text-muted)] italic">
               {loading ? "Fetching DDL..." : "DDL preview unavailable for this object."}
             </div>
           )}
@@ -523,44 +543,49 @@ export const RightInspector: React.FC = () => {
   return (
     <aside
       style={{ width: rightInspectorWidth }}
-      className="shrink-0 h-full flex flex-col border-l border-[var(--border-subtle)] bg-[var(--surface-panel)]"
+      className="shrink-0 h-full flex flex-col border-l border-[var(--border-subtle)] bg-[var(--surface-sidebar)]"
     >
-      <div className="h-9 px-2 border-b border-[var(--border-subtle)] flex items-center gap-1 text-xs shrink-0">
+      <div className="h-9 px-2 border-b border-[var(--border-subtle)] flex items-center gap-1 text-xs shrink-0 select-none">
         <button
+          type="button"
           onClick={() => setTab("meta")}
-          className={`h-7 px-2 rounded flex items-center gap-1 cursor-pointer ${
+          className={`h-7 px-2 rounded-[var(--radius-sm)] flex items-center gap-1 transition-colors cursor-pointer ${
             tab === "meta"
-              ? "bg-indigo-600/20 text-indigo-400 font-medium"
-              : "text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200"
+              ? "bg-[var(--accent-subtle)] text-[var(--accent-text)] font-medium"
+              : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
           }`}
         >
           <Info className="w-3.5 h-3.5" /> Info
         </button>
         <button
+          type="button"
           onClick={() => setTab("cell")}
-          className={`h-7 px-2 rounded flex items-center gap-1 cursor-pointer ${
+          className={`h-7 px-2 rounded-[var(--radius-sm)] flex items-center gap-1 transition-colors cursor-pointer ${
             tab === "cell"
-              ? "bg-indigo-600/20 text-indigo-400 font-medium"
-              : "text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200"
+              ? "bg-[var(--accent-subtle)] text-[var(--accent-text)] font-medium"
+              : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
           }`}
         >
           <Braces className="w-3.5 h-3.5" /> Cell
         </button>
         <button
+          type="button"
           onClick={() => setTab("snippets")}
-          className={`h-7 px-2 rounded flex items-center gap-1 cursor-pointer ${
+          className={`h-7 px-2 rounded-[var(--radius-sm)] flex items-center gap-1 transition-colors cursor-pointer ${
             tab === "snippets"
-              ? "bg-indigo-600/20 text-indigo-400 font-medium"
-              : "text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200"
+              ? "bg-[var(--accent-subtle)] text-[var(--accent-text)] font-medium"
+              : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
           }`}
         >
           <Sparkles className="w-3.5 h-3.5" /> Snippets
         </button>
 
         <button
+          type="button"
           onClick={toggleRightInspector}
-          title="Close Inspector Panel"
-          className="ml-auto p-1 rounded text-zinc-500 hover:bg-[var(--surface-hover)] hover:text-zinc-900 dark:hover:text-zinc-100 cursor-pointer"
+          title="Close Object Inspector"
+          aria-label="Close Object Inspector"
+          className="ml-auto p-1 rounded-[var(--radius-xs)] text-[var(--text-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
         >
           <X className="w-3.5 h-3.5" />
         </button>
@@ -573,17 +598,17 @@ export const RightInspector: React.FC = () => {
         {tab === "snippets" && (
           <div className="p-2.5 space-y-2.5 text-xs">
             <div className="flex items-center gap-1.5">
-              <div className="relative flex-1">
-                <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-2 top-1/2 -translate-y-1/2" />
-                <input
-                  value={snippetSearch}
-                  onChange={(e) => setSnippetSearch(e.target.value)}
-                  placeholder="Filter snippets..."
-                  className="w-full h-7 pl-7 pr-2 rounded bg-[var(--surface-canvas)] border border-[var(--border-strong)] text-xs focus:outline-none focus:ring-1 focus:ring-indigo-500"
-                />
-              </div>
-              <button
+              <Input
+                inputSize="sm"
+                value={snippetSearch}
+                onChange={(e) => setSnippetSearch(e.target.value)}
+                placeholder="Filter snippets..."
+                leftIcon={<Search className="w-3.5 h-3.5" />}
+                className="flex-1"
+              />
+              <Button
                 type="button"
+                size="sm"
                 onClick={() =>
                   setEditingSnippet({
                     id: "",
@@ -594,31 +619,31 @@ export const RightInspector: React.FC = () => {
                   })
                 }
                 title="New Snippet"
-                className="h-7 px-2 rounded bg-indigo-600 hover:bg-indigo-500 text-white font-medium flex items-center gap-1 shrink-0 cursor-pointer"
               >
                 <Plus className="w-3.5 h-3.5" /> New
-              </button>
+              </Button>
             </div>
 
             {editingSnippet && (
               <form
                 onSubmit={handleSaveSnippet}
-                className="p-2.5 rounded-lg border border-indigo-500/40 bg-[var(--surface-canvas)] space-y-2"
+                className="p-2.5 rounded-[var(--radius-md)] border border-[var(--accent-border)] bg-[var(--surface-card)] space-y-2"
               >
                 <div className="flex items-center justify-between">
-                  <span className="font-semibold text-indigo-400">
+                  <span className="font-semibold text-[var(--accent-text)]">
                     {editingSnippet.id ? "Edit Snippet" : "New Snippet"}
                   </span>
                   <button
                     type="button"
                     onClick={() => setEditingSnippet(null)}
-                    className="p-0.5 rounded hover:bg-[var(--surface-hover)] text-zinc-500 cursor-pointer"
+                    className="p-0.5 rounded-[var(--radius-xs)] hover:bg-[var(--surface-hover)] text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
                 </div>
-                <input
+                <Input
                   autoFocus
+                  inputSize="sm"
                   value={editingSnippet.name}
                   onChange={(e) =>
                     setEditingSnippet((prev) =>
@@ -626,9 +651,9 @@ export const RightInspector: React.FC = () => {
                     )
                   }
                   placeholder="Snippet name"
-                  className="w-full h-7 px-2 rounded bg-[var(--surface-panel)] border border-[var(--border-strong)] focus:outline-none focus:ring-1 focus:ring-indigo-500"
                 />
-                <input
+                <Input
+                  inputSize="sm"
                   value={editingSnippet.description}
                   onChange={(e) =>
                     setEditingSnippet((prev) =>
@@ -636,25 +661,31 @@ export const RightInspector: React.FC = () => {
                     )
                   }
                   placeholder="Short description (optional)"
-                  className="w-full h-7 px-2 rounded bg-[var(--surface-panel)] border border-[var(--border-strong)] focus:outline-none focus:ring-1 focus:ring-indigo-500"
                 />
-                <select
-                  value={editingSnippet.engine}
-                  onChange={(e) =>
+                <Select
+                  value={editingSnippet.engine || "__all__"}
+                  onValueChange={(val) =>
                     setEditingSnippet((prev) =>
-                      prev ? { ...prev, engine: e.target.value as DbEngine | "" } : null
+                      prev
+                        ? { ...prev, engine: val === "__all__" ? "" : (val as DbEngine) }
+                        : null
                     )
                   }
-                  className="w-full h-7 px-2 rounded bg-[var(--surface-panel)] border border-[var(--border-strong)]"
                 >
-                  <option value="">All Engines</option>
-                  <option value="postgres">PostgreSQL</option>
-                  <option value="mysql">MySQL / MariaDB</option>
-                  <option value="mssql">SQL Server</option>
-                  <option value="mongodb">MongoDB</option>
-                </select>
-                <textarea
+                  <SelectTrigger size="sm">
+                    <SelectValue placeholder="All Engines" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="__all__">All Engines</SelectItem>
+                    <SelectItem value="postgres">PostgreSQL</SelectItem>
+                    <SelectItem value="mysql">MySQL / MariaDB</SelectItem>
+                    <SelectItem value="mssql">SQL Server</SelectItem>
+                    <SelectItem value="mongodb">MongoDB</SelectItem>
+                  </SelectContent>
+                </Select>
+                <Textarea
                   rows={5}
+                  mono
                   value={editingSnippet.body}
                   onChange={(e) =>
                     setEditingSnippet((prev) =>
@@ -662,61 +693,59 @@ export const RightInspector: React.FC = () => {
                     )
                   }
                   placeholder="SELECT * FROM ..."
-                  className="w-full p-2 rounded bg-[var(--surface-panel)] border border-[var(--border-strong)] font-mono text-[0.75rem] focus:outline-none focus:ring-1 focus:ring-indigo-500"
                 />
                 <div className="flex items-center justify-end gap-1.5">
-                  <button
+                  <Button
                     type="button"
+                    variant="outline"
+                    size="xs"
                     onClick={() => setEditingSnippet(null)}
-                    className="h-6 px-2.5 rounded border border-[var(--border-strong)] hover:bg-[var(--surface-hover)] cursor-pointer"
                   >
                     Cancel
-                  </button>
-                  <button
+                  </Button>
+                  <Button
                     type="submit"
-                    disabled={
-                      savingSnippet ||
-                      !editingSnippet.name.trim() ||
-                      !editingSnippet.body.trim()
-                    }
-                    className="h-6 px-2.5 rounded bg-indigo-600 hover:bg-indigo-500 text-white font-medium disabled:opacity-50 cursor-pointer"
+                    size="xs"
+                    loading={savingSnippet}
+                    disabled={!editingSnippet.name.trim() || !editingSnippet.body.trim()}
                   >
                     {savingSnippet ? "Saving..." : "Save"}
-                  </button>
+                  </Button>
                 </div>
               </form>
             )}
 
             {filteredSnippets.length === 0 ? (
-              <div className="py-6 text-center text-zinc-500 italic">
+              <div className="py-6 text-center text-[var(--text-muted)] italic">
                 No matching snippets
               </div>
             ) : (
               filteredSnippets.map((sn) => (
                 <div
                   key={sn.id}
-                  className="p-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-canvas)] space-y-1.5"
+                  className="p-2.5 rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--surface-card)] space-y-1.5"
                 >
                   <div className="flex items-start justify-between gap-1.5">
                     <div className="min-w-0">
-                      <div className="font-semibold text-zinc-800 dark:text-zinc-200 truncate">
+                      <div className="font-semibold text-[var(--text-primary)] truncate">
                         {sn.name}
                       </div>
                       {sn.engine && (
-                        <span className="inline-block mt-0.5 text-[0.65rem] uppercase px-1 rounded bg-[var(--surface-elevated)] text-zinc-500">
+                        <Badge variant="neutral" className="mt-0.5 uppercase text-[0.62rem]">
                           {sn.engine}
-                        </span>
+                        </Badge>
                       )}
                     </div>
                     <div className="flex items-center gap-1 shrink-0">
-                      <button
+                      <Button
                         type="button"
+                        variant="secondary"
+                        size="xs"
                         onClick={() => handleInsertSnippetAtCursor(sn)}
                         title="Insert at cursor in active Query Editor (or open new tab)"
-                        className="h-6 px-2 rounded bg-indigo-600/20 text-indigo-400 hover:bg-indigo-600/30 flex items-center gap-1 text-[0.72rem] font-medium cursor-pointer"
                       >
                         <CornerDownLeft className="w-3 h-3" /> Insert
-                      </button>
+                      </Button>
                       <button
                         type="button"
                         onClick={() =>
@@ -728,7 +757,7 @@ export const RightInspector: React.FC = () => {
                           })
                         }
                         title="Open in New Query Tab"
-                        className="h-6 w-6 rounded hover:bg-[var(--surface-hover)] text-zinc-500 hover:text-sky-400 flex items-center justify-center cursor-pointer"
+                        className="h-6 w-6 rounded-[var(--radius-xs)] hover:bg-[var(--surface-hover)] text-[var(--text-muted)] hover:text-[var(--accent-text)] flex items-center justify-center transition-colors cursor-pointer"
                       >
                         <FileCode2 className="w-3 h-3" />
                       </button>
@@ -744,7 +773,7 @@ export const RightInspector: React.FC = () => {
                           })
                         }
                         title="Edit Snippet"
-                        className="h-6 w-6 rounded hover:bg-[var(--surface-hover)] text-zinc-500 hover:text-zinc-200 flex items-center justify-center cursor-pointer"
+                        className="h-6 w-6 rounded-[var(--radius-xs)] hover:bg-[var(--surface-hover)] text-[var(--text-muted)] hover:text-[var(--text-primary)] flex items-center justify-center transition-colors cursor-pointer"
                       >
                         <Edit3 className="w-3 h-3" />
                       </button>
@@ -752,16 +781,18 @@ export const RightInspector: React.FC = () => {
                         type="button"
                         onClick={() => handleDeleteSnippet(sn)}
                         title="Delete Snippet"
-                        className="h-6 w-6 rounded hover:bg-red-500/15 text-zinc-500 hover:text-red-400 flex items-center justify-center cursor-pointer"
+                        className="h-6 w-6 rounded-[var(--radius-xs)] hover:bg-[var(--status-danger-subtle)] text-[var(--text-muted)] hover:text-[var(--status-danger-text)] flex items-center justify-center transition-colors cursor-pointer"
                       >
                         <Trash2 className="w-3 h-3" />
                       </button>
                     </div>
                   </div>
                   {sn.description && (
-                    <div className="text-[0.74rem] text-zinc-500">{sn.description}</div>
+                    <div className="text-[0.74rem] text-[var(--text-secondary)]">
+                      {sn.description}
+                    </div>
                   )}
-                  <pre className="p-1.5 rounded bg-[var(--surface-panel)] border border-[var(--border-subtle)] font-mono text-[0.68rem] text-zinc-500 max-h-20 overflow-hidden whitespace-pre-wrap">
+                  <pre className="p-1.5 rounded-[var(--radius-xs)] bg-[var(--surface-code)] border border-[var(--border-subtle)] font-mono text-[0.68rem] text-[var(--text-secondary)] max-h-20 overflow-hidden whitespace-pre-wrap">
                     {sn.body}
                   </pre>
                 </div>

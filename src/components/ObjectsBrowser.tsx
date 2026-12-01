@@ -30,6 +30,7 @@ import {
   Wrench,
   Zap,
 } from "lucide-react";
+import { Badge, Button, EmptyState, Input } from "@/components/ui";
 import { api, formatApiError } from "../lib/tauri";
 import {
   buildTabFromSavedQuery,
@@ -83,6 +84,7 @@ export const ObjectsBrowser: React.FC = () => {
   const [sortKey, setSortKey] = useState<SortKey>("name");
   const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
   const [selectedName, setSelectedName] = useState<string | null>(null);
+  const [selectedConnectionId, setSelectedConnectionId] = useState<string | null>(null);
   const [selectedQueryPath, setSelectedQueryPath] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [pasting, setPasting] = useState(false);
@@ -670,22 +672,22 @@ export const ObjectsBrowser: React.FC = () => {
     const cls = size === "lg" ? "w-8 h-8 shrink-0" : "w-4 h-4 shrink-0";
     switch (kind) {
       case "table":
-        return <Table2 className={`${cls} text-sky-400`} />;
+        return <Table2 className={`${cls} text-sky-600 dark:text-sky-400`} />;
       case "collection":
-        return <Layers className={`${cls} text-emerald-400`} />;
+        return <Layers className={`${cls} text-[var(--status-success-text)]`} />;
       case "view":
       case "materialized_view":
-        return <Eye className={`${cls} text-purple-400`} />;
+        return <Eye className={`${cls} text-purple-600 dark:text-purple-400`} />;
       case "function":
       case "procedure":
-        return <FunctionSquare className={`${cls} text-amber-400`} />;
+        return <FunctionSquare className={`${cls} text-[var(--status-warning-text)]`} />;
       case "trigger":
       case "event":
-        return <Zap className={`${cls} text-orange-400`} />;
+        return <Zap className={`${cls} text-orange-600 dark:text-orange-400`} />;
       case "index":
-        return <KeyRound className={`${cls} text-emerald-400`} />;
+        return <KeyRound className={`${cls} text-[var(--status-success-text)]`} />;
       default:
-        return <ListTree className={`${cls} text-zinc-400`} />;
+        return <ListTree className={`${cls} text-[var(--text-muted)]`} />;
     }
   };
 
@@ -799,46 +801,53 @@ export const ObjectsBrowser: React.FC = () => {
     return (
       <div className="h-full flex flex-col bg-[var(--surface-canvas)]">
         <div className="px-3 py-2 border-b border-[var(--border-subtle)] bg-[var(--surface-panel)] flex items-center justify-between text-xs">
-          <div className="font-semibold text-zinc-700 dark:text-zinc-200">
-            All Connections ({connections.length})
+          <div className="font-semibold text-[var(--text-primary)]">
+            All Connections <span className="text-[var(--text-muted)] font-normal tabular-nums">({connections.length})</span>
           </div>
-          <button
-            onClick={() => openConnectionModal(null)}
-            className="h-7 px-2.5 rounded bg-indigo-600 hover:bg-indigo-500 text-white font-medium flex items-center gap-1.5 cursor-pointer"
-          >
+          <Button size="sm" onClick={() => openConnectionModal(null)}>
             <Plus className="w-3.5 h-3.5" /> New Connection
-          </button>
+          </Button>
         </div>
 
         <div
           className="flex-1 overflow-auto p-4"
+          onClick={() => setSelectedConnectionId(null)}
           onContextMenu={(e) => {
             e.preventDefault();
             setCtxMenu({ x: e.clientX, y: e.clientY, type: "empty_connections" });
           }}
         >
           {connections.length === 0 ? (
-            <div className="h-full flex flex-col items-center justify-center text-center text-zinc-500 gap-3">
-              <Database className="w-12 h-12 text-sky-400/70" />
-              <div className="text-sm font-semibold text-zinc-700 dark:text-zinc-200">
-                No Connections Configured
-              </div>
-              <p className="text-xs max-w-sm">
-                Click <strong>Connection</strong> in the top toolbar to add a PostgreSQL, MySQL/MariaDB, SQL Server, or MongoDB server.
-              </p>
-            </div>
+            <EmptyState
+              icon={<Database className="w-6 h-6" />}
+              title="No Connections Configured"
+              description="Add a PostgreSQL, MySQL/MariaDB, SQL Server, or MongoDB server to start exploring and querying your databases."
+              action={
+                <Button size="md" onClick={() => openConnectionModal(null)}>
+                  <Plus className="w-4 h-4" /> New Connection
+                </Button>
+              }
+            />
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
               {connections.map((c) => {
                 const active = connectedIds.has(c.id);
+                const isCardSelected = selectedConnectionId === c.id;
                 return (
                   <div
                     key={c.id}
-                    onDoubleClick={() => connectTo(c.id)}
-                    onClick={() => connectTo(c.id)}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setSelectedConnectionId(c.id);
+                    }}
+                    onDoubleClick={(e) => {
+                      e.stopPropagation();
+                      connectTo(c.id);
+                    }}
                     onContextMenu={(e) => {
                       e.preventDefault();
                       e.stopPropagation();
+                      setSelectedConnectionId(c.id);
                       setCtxMenu({
                         x: e.clientX,
                         y: e.clientY,
@@ -846,38 +855,57 @@ export const ObjectsBrowser: React.FC = () => {
                         connection: c,
                       });
                     }}
-                    className="p-3.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-panel)] hover:border-sky-500/70 transition cursor-pointer flex items-start gap-3"
+                    className={`group p-3.5 rounded-[var(--radius-lg)] border transition-colors cursor-pointer flex items-start gap-3 select-none ${
+                      isCardSelected
+                        ? "border-[var(--accent-border)] bg-[var(--accent-subtle)]"
+                        : "border-[var(--border-subtle)] bg-[var(--surface-card)] hover:border-[var(--border-strong)] hover:bg-[var(--surface-panel)]"
+                    }`}
                   >
                     <EngineIcon engine={c.engine} connected={active} size="lg" />
                     <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1.5">
-                        <span
-                          className={`w-2 h-2 rounded-full shrink-0 ${
-                            active ? "bg-emerald-400" : "bg-zinc-500"
-                          }`}
-                        />
-                        <span className="font-semibold text-xs truncate text-zinc-900 dark:text-zinc-100">
-                          {c.name}
-                        </span>
+                      <div className="flex items-center justify-between gap-1.5">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span
+                            className={`w-2 h-2 rounded-full shrink-0 ${
+                              active ? "bg-[var(--status-success)]" : "bg-[var(--text-disabled)]"
+                            }`}
+                          />
+                          <span className="font-semibold text-xs truncate text-[var(--text-primary)]">
+                            {c.name}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            if (active) disconnectFrom(c.id);
+                            else connectTo(c.id);
+                          }}
+                          title={active ? "Disconnect" : "Connect"}
+                          className="opacity-0 group-hover:opacity-100 focus:opacity-100 px-1.5 py-0.5 rounded-[var(--radius-xs)] text-[10px] font-medium bg-[var(--surface-elevated)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)] transition-all shrink-0 cursor-pointer"
+                        >
+                          {active ? "Disconnect" : "Connect"}
+                        </button>
                       </div>
-                      <div className="text-[0.72rem] font-mono text-zinc-500 truncate mt-0.5">
+                      <div className="text-[0.72rem] font-mono text-[var(--text-muted)] truncate mt-0.5">
                         {c.host}:{c.port}
                       </div>
-                      <div className="mt-1.5 flex items-center gap-1.5">
-                        <span className="text-[0.68rem] uppercase px-1.5 py-0.2 rounded bg-[var(--surface-elevated)] text-zinc-600 dark:text-zinc-400">
+                      <div className="mt-2 flex items-center gap-1.5">
+                        <Badge variant="neutral" className="uppercase text-[0.65rem]">
                           {c.engine}
-                        </span>
-                        <span
-                          className={`text-[0.68rem] uppercase px-1.5 py-0.2 rounded ${
+                        </Badge>
+                        <Badge
+                          variant={
                             c.environment === "production"
-                              ? "bg-red-500/20 text-red-400"
+                              ? "destructive"
                               : c.environment === "staging"
-                              ? "bg-amber-500/20 text-amber-400"
-                              : "bg-emerald-500/20 text-emerald-400"
-                          }`}
+                              ? "warning"
+                              : "success"
+                          }
+                          className="uppercase text-[0.65rem]"
                         >
                           {c.environment}
-                        </span>
+                        </Badge>
                       </div>
                     </div>
                   </div>
@@ -1007,9 +1035,9 @@ export const ObjectsBrowser: React.FC = () => {
   const renderSortIcon = (key: SortKey) => {
     if (sortKey !== key) return null;
     return sortDir === "asc" ? (
-      <ArrowUp className="w-3 h-3 inline ml-1 text-sky-400" />
+      <ArrowUp className="w-3 h-3 inline ml-1 text-[var(--accent-text)]" />
     ) : (
-      <ArrowDown className="w-3 h-3 inline ml-1 text-sky-400" />
+      <ArrowDown className="w-3 h-3 inline ml-1 text-[var(--accent-text)]" />
     );
   };
 
@@ -1192,44 +1220,45 @@ export const ObjectsBrowser: React.FC = () => {
         </div>
 
         <div className="flex items-center gap-2">
-          <div className="relative">
-            <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-2 top-1/2 -translate-y-1/2" />
-            <input
-              ref={searchInputRef}
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Escape") {
-                  e.preventDefault();
-                  if (search) setSearch("");
-                  else e.currentTarget.blur();
-                }
-              }}
-              placeholder="Search objects... (Ctrl+F)"
-              className="h-7 pl-7 pr-2.5 w-44 rounded border border-[var(--border-strong)] bg-[var(--surface-canvas)] focus:outline-none focus:ring-1 focus:ring-sky-500"
-            />
-          </div>
+          <Input
+            ref={searchInputRef}
+            inputSize="sm"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                e.preventDefault();
+                if (search) setSearch("");
+                else e.currentTarget.blur();
+              }
+            }}
+            placeholder="Search objects... (Ctrl+F)"
+            leftIcon={<Search className="w-3.5 h-3.5" />}
+            className="w-44"
+          />
 
           {cat !== "query" && (
-            <div className="flex rounded border border-[var(--border-strong)] overflow-hidden">
+            <div className="inline-flex items-center gap-0.5 rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-0.5 select-none">
               <button
+                type="button"
                 onClick={() => setViewMode("list")}
                 title="Details List View"
-                className={`h-7 px-2 cursor-pointer ${
+                className={`h-6 px-2 rounded-[var(--radius-sm)] transition-all cursor-pointer ${
                   viewMode === "list"
-                    ? "bg-sky-600 text-white"
-                    : "hover:bg-[var(--surface-hover)]"
+                    ? "bg-[var(--surface-card)] text-[var(--text-primary)] shadow-xs ring-1 ring-[var(--border-default)]"
+                    : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                 }`}
               >
                 <List className="w-3.5 h-3.5" />
               </button>
               <button
+                type="button"
                 onClick={() => setViewMode("grid")}
                 title="Icon Grid View"
-                className={`h-7 px-2 cursor-pointer ${
+                className={`h-6 px-2 rounded-[var(--radius-sm)] transition-all cursor-pointer ${
                   viewMode === "grid"
-                    ? "bg-sky-600 text-white"
-                    : "hover:bg-[var(--surface-hover)]"
+                    ? "bg-[var(--surface-card)] text-[var(--text-primary)] shadow-xs ring-1 ring-[var(--border-default)]"
+                    : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                 }`}
               >
                 <LayoutGrid className="w-3.5 h-3.5" />
@@ -1433,12 +1462,12 @@ export const ObjectsBrowser: React.FC = () => {
                       handleSelectObject(obj);
                       setCtxMenu({ x: e.clientX, y: e.clientY, type: "object", object: obj });
                     }}
-                    className={`h-[26px] border-b border-[var(--border-subtle)]/50 cursor-pointer select-none ${
+                    className={`h-[26px] border-b border-[var(--border-subtle)]/60 cursor-pointer select-none transition-colors ${
                       isSelected
-                        ? "bg-sky-600/25 text-zinc-900 dark:text-white"
+                        ? "bg-[var(--accent-subtle)] text-[var(--text-primary)]"
                         : idx % 2 === 1
-                        ? "bg-[var(--surface-panel)]/45 hover:bg-sky-500/10"
-                        : "hover:bg-sky-500/10"
+                        ? "bg-[var(--surface-panel)]/45 hover:bg-[var(--surface-hover)]"
+                        : "hover:bg-[var(--surface-hover)]"
                     }`}
                   >
                     <td className="px-3 py-1 flex items-center gap-2 font-medium">
@@ -1475,9 +1504,9 @@ export const ObjectsBrowser: React.FC = () => {
                     handleSelectObject(obj);
                     setCtxMenu({ x: e.clientX, y: e.clientY, type: "object", object: obj });
                   }}
-                  className={`p-3 rounded-lg border flex flex-col items-center text-center gap-1.5 cursor-pointer select-none transition ${
+                  className={`p-3 rounded-[var(--radius-md)] border flex flex-col items-center text-center gap-1.5 cursor-pointer select-none transition-colors ${
                     isSelected
-                      ? "border-sky-500 bg-sky-500/20"
+                      ? "border-[var(--accent-border)] bg-[var(--accent-subtle)]"
                       : "border-transparent hover:bg-[var(--surface-hover)]"
                   }`}
                 >

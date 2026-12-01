@@ -9,6 +9,15 @@ import {
   SlidersHorizontal,
   Trash2,
 } from "lucide-react";
+import {
+  Checkbox,
+  Combobox,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui";
 import { api, formatApiError } from "../lib/tauri";
 import { useWorkbenchStore, type WorkbenchTab } from "../store/useWorkbenchStore";
 import type {
@@ -535,21 +544,21 @@ export const TableDesigner: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
                           />
                         </td>
                         <td className="p-1">
-                          <select
+                          <Combobox
+                            size="xs"
+                            allowCustomValue
+                            className="w-full font-mono"
+                            placeholder="Type..."
+                            searchPlaceholder="Search SQL type..."
                             value={col.dataType}
-                            onFocus={() => setSelectedColIdx(idx)}
-                            onChange={(e) => updateColumn(idx, { dataType: e.target.value })}
-                            className="w-full h-6 px-2 rounded bg-[var(--surface-panel)] border border-[var(--border-strong)] font-mono"
-                          >
-                            {!typeList.includes(col.dataType) && (
-                              <option value={col.dataType}>{col.dataType}</option>
-                            )}
-                            {typeList.map((t) => (
-                              <option key={t} value={t}>
-                                {t}
-                              </option>
-                            ))}
-                          </select>
+                            onValueChange={(val) => {
+                              setSelectedColIdx(idx);
+                              updateColumn(idx, { dataType: val });
+                            }}
+                            options={Array.from(
+                              new Set([col.dataType, ...typeList].filter(Boolean))
+                            ).map((t) => ({ value: t, label: t }))}
+                          />
                         </td>
                         <td className="p-1">
                           <input
@@ -557,38 +566,42 @@ export const TableDesigner: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
                             onFocus={() => setSelectedColIdx(idx)}
                             onChange={(e) => updateColumn(idx, { length: e.target.value })}
                             placeholder="255"
-                            className="w-full h-6 px-2 rounded bg-[var(--surface-panel)] border border-[var(--border-strong)] font-mono"
+                            className="w-full h-6 px-2 rounded-[var(--radius-xs)] bg-[var(--surface-input)] border border-[var(--border-strong)] font-mono text-[var(--text-primary)]"
                           />
                         </td>
                         <td className="p-1 text-center">
-                          <input
-                            type="checkbox"
-                            checked={col.isPrimaryKey}
-                            onChange={(e) =>
-                              updateColumn(idx, {
-                                isPrimaryKey: e.target.checked,
-                                nullable: e.target.checked ? false : col.nullable,
-                              })
-                            }
-                          />
+                          <div className="flex justify-center">
+                            <Checkbox
+                              checked={col.isPrimaryKey}
+                              onCheckedChange={(v) => {
+                                const checked = v === true;
+                                updateColumn(idx, {
+                                  isPrimaryKey: checked,
+                                  nullable: checked ? false : col.nullable,
+                                });
+                              }}
+                            />
+                          </div>
                         </td>
                         <td className="p-1 text-center">
-                          <input
-                            type="checkbox"
-                            checked={col.nullable}
-                            onChange={(e) =>
-                              updateColumn(idx, { nullable: e.target.checked })
-                            }
-                          />
+                          <div className="flex justify-center">
+                            <Checkbox
+                              checked={col.nullable}
+                              onCheckedChange={(v) =>
+                                updateColumn(idx, { nullable: v === true })
+                              }
+                            />
+                          </div>
                         </td>
                         <td className="p-1 text-center">
-                          <input
-                            type="checkbox"
-                            checked={col.isAutoIncrement}
-                            onChange={(e) =>
-                              updateColumn(idx, { isAutoIncrement: e.target.checked })
-                            }
-                          />
+                          <div className="flex justify-center">
+                            <Checkbox
+                              checked={col.isAutoIncrement}
+                              onCheckedChange={(v) =>
+                                updateColumn(idx, { isAutoIncrement: v === true })
+                              }
+                            />
+                          </div>
                         </td>
                         <td className="p-1">
                           <input
@@ -620,60 +633,60 @@ export const TableDesigner: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
               </table>
             </div>
 
-            {/* Navicat Column Properties Detail Panel */}
+            {/* Column Properties Detail Panel */}
             {selectedCol && selectedColIdx !== null && (
               <div className="px-3 py-2 border-t border-[var(--border-subtle)] bg-[var(--surface-panel)] shrink-0">
-                <div className="flex items-center gap-1.5 text-[0.7rem] font-semibold text-zinc-400 mb-2">
-                  <SlidersHorizontal className="w-3.5 h-3.5 text-indigo-400" />
+                <div className="flex items-center gap-1.5 text-[0.72rem] font-semibold text-[var(--text-secondary)] mb-2">
+                  <SlidersHorizontal className="w-3.5 h-3.5 text-[var(--accent-text)]" />
                   <span>
                     Column Properties —{" "}
-                    <span className="font-mono text-zinc-200">{selectedCol.name || "(unnamed)"}</span>
+                    <span className="font-mono text-[var(--text-primary)]">
+                      {selectedCol.name || "(unnamed)"}
+                    </span>
                   </span>
                 </div>
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
                   <label className="block">
-                    <span className="text-[0.68rem] text-zinc-500">Default Expression</span>
+                    <span className="text-[0.68rem] text-[var(--text-muted)]">Default Expression</span>
                     <input
                       value={selectedCol.defaultValue ?? ""}
                       onChange={(e) =>
                         updateColumn(selectedColIdx, { defaultValue: e.target.value })
                       }
                       placeholder="e.g. 0, 'active', CURRENT_TIMESTAMP"
-                      className="mt-0.5 w-full h-6 px-2 rounded bg-[var(--surface-canvas)] border border-[var(--border-strong)] font-mono"
+                      className="mt-0.5 w-full h-7 px-2 rounded-[var(--radius-xs)] bg-[var(--surface-input)] border border-[var(--border-strong)] font-mono text-[var(--text-primary)]"
                     />
                   </label>
                   <label className="block">
-                    <span className="text-[0.68rem] text-zinc-500">Comment</span>
+                    <span className="text-[0.68rem] text-[var(--text-muted)]">Comment</span>
                     <input
                       value={selectedCol.comment ?? ""}
                       onChange={(e) =>
                         updateColumn(selectedColIdx, { comment: e.target.value })
                       }
                       placeholder="Column description..."
-                      className="mt-0.5 w-full h-6 px-2 rounded bg-[var(--surface-canvas)] border border-[var(--border-strong)]"
+                      className="mt-0.5 w-full h-7 px-2 rounded-[var(--radius-xs)] bg-[var(--surface-input)] border border-[var(--border-strong)] text-[var(--text-primary)]"
                     />
                   </label>
-                  <div className="flex items-end gap-4 pb-0.5">
-                    <label className="flex items-center gap-1.5 cursor-pointer select-none">
-                      <input
-                        type="checkbox"
+                  <div className="flex items-end gap-4 pb-1">
+                    <label className="flex items-center gap-1.5 cursor-pointer select-none text-[var(--text-primary)]">
+                      <Checkbox
                         checked={selectedCol.isAutoIncrement}
-                        onChange={(e) =>
+                        onCheckedChange={(v) =>
                           updateColumn(selectedColIdx, {
-                            isAutoIncrement: e.target.checked,
+                            isAutoIncrement: v === true,
                           })
                         }
                       />
                       <span>Auto-Increment / Identity</span>
                     </label>
                     {engine === "mysql" && (
-                      <label className="flex items-center gap-1.5 cursor-pointer select-none">
-                        <input
-                          type="checkbox"
+                      <label className="flex items-center gap-1.5 cursor-pointer select-none text-[var(--text-primary)]">
+                        <Checkbox
                           checked={Boolean(selectedCol.unsigned)}
-                          onChange={(e) =>
+                          onCheckedChange={(v) =>
                             updateColumn(selectedColIdx, {
-                              unsigned: e.target.checked,
+                              unsigned: v === true,
                             })
                           }
                         />
@@ -685,38 +698,42 @@ export const TableDesigner: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
 
                 {engine === "mysql" && (
                   <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 mt-2">
-                    <label className="block">
-                      <span className="text-[0.68rem] text-zinc-500">Character Set</span>
-                      <select
+                    <div className="space-y-0.5">
+                      <span className="block text-[0.68rem] text-[var(--text-muted)]">Character Set</span>
+                      <Combobox
+                        size="xs"
+                        allowCustomValue
+                        className="w-full font-mono"
+                        placeholder="(Table Default)"
+                        searchPlaceholder="Search charset..."
                         value={selectedCol.charset ?? ""}
-                        onChange={(e) =>
-                          updateColumn(selectedColIdx, { charset: e.target.value })
+                        onValueChange={(val) =>
+                          updateColumn(selectedColIdx, { charset: val })
                         }
-                        className="mt-0.5 w-full h-6 px-2 rounded bg-[var(--surface-canvas)] border border-[var(--border-strong)] font-mono"
-                      >
-                        {MYSQL_CHARSETS.map((cs) => (
-                          <option key={cs || "default"} value={cs}>
-                            {cs || "(Table Default)"}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    <label className="block">
-                      <span className="text-[0.68rem] text-zinc-500">Collation</span>
-                      <select
+                        options={MYSQL_CHARSETS.map((cs) => ({
+                          value: cs,
+                          label: cs || "(Table Default)",
+                        }))}
+                      />
+                    </div>
+                    <div className="space-y-0.5">
+                      <span className="block text-[0.68rem] text-[var(--text-muted)]">Collation</span>
+                      <Combobox
+                        size="xs"
+                        allowCustomValue
+                        className="w-full font-mono"
+                        placeholder="(Charset Default)"
+                        searchPlaceholder="Search collation..."
                         value={selectedCol.collation ?? ""}
-                        onChange={(e) =>
-                          updateColumn(selectedColIdx, { collation: e.target.value })
+                        onValueChange={(val) =>
+                          updateColumn(selectedColIdx, { collation: val })
                         }
-                        className="mt-0.5 w-full h-6 px-2 rounded bg-[var(--surface-canvas)] border border-[var(--border-strong)] font-mono"
-                      >
-                        {MYSQL_COLLATIONS.map((col) => (
-                          <option key={col || "default"} value={col}>
-                            {col || "(Charset Default)"}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
+                        options={MYSQL_COLLATIONS.map((c) => ({
+                          value: c,
+                          label: c || "(Charset Default)",
+                        }))}
+                      />
+                    </div>
                   </div>
                 )}
               </div>
@@ -766,14 +783,13 @@ export const TableDesigner: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
                   </span>
                 ) : (
                   <>
-                    <label className="flex items-center gap-1">
-                      <input
-                        type="checkbox"
+                    <label className="flex items-center gap-1.5 cursor-pointer select-none">
+                      <Checkbox
                         checked={idx.isUnique}
-                        onChange={(e) =>
+                        onCheckedChange={(v) =>
                           setIndexes((prev) =>
                             prev.map((x, k) =>
-                              k === i ? { ...x, isUnique: e.target.checked } : x
+                              k === i ? { ...x, isUnique: v === true } : x
                             )
                           )
                         }
@@ -865,20 +881,24 @@ export const TableDesigner: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
                   placeholder="ref_col"
                   className="h-7 px-2 rounded bg-[var(--surface-canvas)] border border-[var(--border-strong)] font-mono"
                 />
-                <select
+                <Select
                   value={fk.onDelete}
-                  onChange={(e) =>
+                  onValueChange={(val) =>
                     setForeignKeys((prev) =>
-                      prev.map((x, k) => (k === i ? { ...x, onDelete: e.target.value } : x))
+                      prev.map((x, k) => (k === i ? { ...x, onDelete: val } : x))
                     )
                   }
-                  className="h-7 px-2 rounded bg-[var(--surface-canvas)] border border-[var(--border-strong)]"
                 >
-                  <option value="NO ACTION">ON DELETE NO ACTION</option>
-                  <option value="CASCADE">ON DELETE CASCADE</option>
-                  <option value="SET NULL">ON DELETE SET NULL</option>
-                  <option value="RESTRICT">ON DELETE RESTRICT</option>
-                </select>
+                  <SelectTrigger size="sm">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="NO ACTION">ON DELETE NO ACTION</SelectItem>
+                    <SelectItem value="CASCADE">ON DELETE CASCADE</SelectItem>
+                    <SelectItem value="SET NULL">ON DELETE SET NULL</SelectItem>
+                    <SelectItem value="RESTRICT">ON DELETE RESTRICT</SelectItem>
+                  </SelectContent>
+                </Select>
                 <button
                   onClick={() => setForeignKeys((prev) => prev.filter((_, k) => k !== i))}
                   className="text-zinc-500 hover:text-red-400 cursor-pointer"
@@ -958,13 +978,13 @@ export const TableDesigner: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
         )}
       </div>
 
-      {/* Live DDL Preview Pane */}
-      <div className="h-44 border-t border-[var(--border-subtle)] bg-[#1e1f22] flex flex-col shrink-0">
-        <div className="px-3 py-1.5 border-b border-zinc-800 text-[0.8rem] font-semibold text-zinc-400 flex items-center gap-1.5">
-          <Code2 className="w-3.5 h-3.5 text-cyan-500 dark:text-cyan-400" />
+      {/* Live DDL Preview Pane (Theme-Adaptive) */}
+      <div className="h-44 border-t border-[var(--border-subtle)] bg-[var(--surface-code)] flex flex-col shrink-0">
+        <div className="px-3 py-1.5 border-b border-[var(--border-subtle)] bg-[var(--surface-panel)] text-xs font-semibold text-[var(--text-secondary)] flex items-center gap-1.5">
+          <Code2 className="w-3.5 h-3.5 text-[var(--accent-text)]" />
           Live DDL Preview ({engine.toUpperCase()})
         </div>
-        <pre className="flex-1 p-3 overflow-auto font-mono text-[0.8rem] text-neutral-200 whitespace-pre-wrap">
+        <pre className="flex-1 p-3 overflow-auto font-mono text-xs text-[var(--text-primary)] whitespace-pre-wrap">
           {ddlPreview}
         </pre>
       </div>

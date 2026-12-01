@@ -1,5 +1,17 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { Check, KeyRound, Plus, RefreshCw, ShieldCheck, Trash2 } from "lucide-react";
+import {
+  Button,
+  Checkbox,
+  Input,
+  Label,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  Textarea,
+} from "@/components/ui";
 import { api, formatApiError } from "../lib/tauri";
 import { useWorkbenchStore, type WorkbenchTab } from "../store/useWorkbenchStore";
 import type { MongoCollectionMetadata } from "../types/dba";
@@ -260,108 +272,107 @@ export const MongoCollectionDesigner: React.FC<{ tab: WorkbenchTab }> = ({ tab }
             </table>
 
             {/* Create Index Panel */}
-            <div className="p-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-panel)]/50 space-y-2.5 max-w-2xl">
-              <div className="font-semibold">Create New Index</div>
-              <div className="grid grid-cols-2 gap-2">
-                <input
+            <div className="p-3.5 rounded-[var(--radius-lg)] border border-[var(--border-subtle)] bg-[var(--surface-panel)] space-y-2.5">
+              <div className="font-semibold text-[var(--text-primary)]">Create New Index</div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                <Input
+                  inputSize="sm"
+                  mono
                   value={idxName}
                   onChange={(e) => setIdxName(e.target.value)}
                   placeholder="Index name (optional)"
-                  className="h-7 px-2 rounded bg-[var(--surface-canvas)] border border-[var(--border-strong)] font-mono"
                 />
-                <input
+                <Input
+                  inputSize="sm"
+                  mono
                   value={idxKeys}
                   onChange={(e) => setIdxKeys(e.target.value)}
                   placeholder='{ "email": 1 }'
-                  className="h-7 px-2 rounded bg-[var(--surface-canvas)] border border-[var(--border-strong)] font-mono"
                 />
               </div>
-              <div className="grid grid-cols-2 gap-2">
-                <input
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                <Input
+                  inputSize="sm"
+                  mono
                   value={idxTtl}
                   onChange={(e) => setIdxTtl(e.target.value)}
                   placeholder="TTL expireAfterSeconds (optional)"
-                  className="h-7 px-2 rounded bg-[var(--surface-canvas)] border border-[var(--border-strong)] font-mono"
                 />
-                <input
+                <Input
+                  inputSize="sm"
+                  mono
                   value={idxPartial}
                   onChange={(e) => setIdxPartial(e.target.value)}
-                  placeholder='Partial Filter JSON (optional)'
-                  className="h-7 px-2 rounded bg-[var(--surface-canvas)] border border-[var(--border-strong)] font-mono"
+                  placeholder="Partial Filter JSON (optional)"
                 />
               </div>
               <div className="flex items-center justify-between pt-1">
                 <div className="flex items-center gap-4">
-                  <label className="flex items-center gap-1.5">
-                    <input
-                      type="checkbox"
+                  <label className="flex items-center gap-1.5 cursor-pointer select-none text-[var(--text-primary)]">
+                    <Checkbox
                       checked={idxUnique}
-                      onChange={(e) => setIdxUnique(e.target.checked)}
+                      onCheckedChange={(v) => setIdxUnique(v === true)}
                     />
                     Unique
                   </label>
-                  <label className="flex items-center gap-1.5">
-                    <input
-                      type="checkbox"
+                  <label className="flex items-center gap-1.5 cursor-pointer select-none text-[var(--text-primary)]">
+                    <Checkbox
                       checked={idxSparse}
-                      onChange={(e) => setIdxSparse(e.target.checked)}
+                      onCheckedChange={(v) => setIdxSparse(v === true)}
                     />
                     Sparse
                   </label>
                 </div>
-                <button
-                  onClick={handleCreateIndex}
-                  className="h-7 px-3 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-medium flex items-center gap-1"
-                >
+                <Button type="button" size="sm" onClick={handleCreateIndex}>
                   <Plus className="w-3.5 h-3.5" /> Create Index
-                </button>
+                </Button>
               </div>
             </div>
           </>
         ) : (
-          <div className="space-y-3 max-w-3xl">
-            <div className="flex items-center gap-3">
-              <div>
-                <label className="block text-zinc-500 mb-1">Validation Level</label>
-                <select
-                  value={validationLevel}
-                  onChange={(e) => setValidationLevel(e.target.value)}
-                  className="h-7 px-2 rounded bg-[var(--surface-panel)] border border-[var(--border-strong)]"
-                >
-                  <option value="off">off</option>
-                  <option value="moderate">moderate</option>
-                  <option value="strict">strict</option>
-                </select>
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-end gap-3">
+              <div className="space-y-1 w-44">
+                <Label>Validation Level</Label>
+                <Select value={validationLevel} onValueChange={setValidationLevel}>
+                  <SelectTrigger size="sm">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="off">off</SelectItem>
+                    <SelectItem value="moderate">moderate</SelectItem>
+                    <SelectItem value="strict">strict</SelectItem>
+                  </SelectContent>
+                </Select>
               </div>
-              <div>
-                <label className="block text-zinc-500 mb-1">Validation Action</label>
-                <select
-                  value={validationAction}
-                  onChange={(e) => setValidationAction(e.target.value)}
-                  className="h-7 px-2 rounded bg-[var(--surface-panel)] border border-[var(--border-strong)]"
-                >
-                  <option value="error">error</option>
-                  <option value="warn">warn</option>
-                </select>
+              <div className="space-y-1 w-44">
+                <Label>Validation Action</Label>
+                <Select value={validationAction} onValueChange={setValidationAction}>
+                  <SelectTrigger size="sm">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="error">error</SelectItem>
+                    <SelectItem value="warn">warn</SelectItem>
+                  </SelectContent>
+                </Select>
               </div>
             </div>
 
-            <div>
-              <label className="block text-zinc-500 mb-1">Validator ($jsonSchema / Query)</label>
-              <textarea
+            <div className="space-y-1">
+              <Label>Validator ($jsonSchema / Query)</Label>
+              <Textarea
+                mono
                 value={validatorJson}
                 onChange={(e) => setValidatorJson(e.target.value)}
                 rows={14}
-                className="w-full p-3 rounded bg-[var(--surface-panel)] border border-[var(--border-strong)] font-mono text-xs"
+                className="bg-[var(--surface-code)]"
               />
             </div>
 
-            <button
-              onClick={handleSaveValidation}
-              className="h-8 px-4 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-medium flex items-center gap-1.5"
-            >
+            <Button type="button" size="md" onClick={handleSaveValidation}>
               <Check className="w-3.5 h-3.5" /> Save Validation Rules (collMod)
-            </button>
+            </Button>
           </div>
         )}
       </div>

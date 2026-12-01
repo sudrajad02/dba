@@ -1,5 +1,16 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, FileCode2, Folder, Save, X } from "lucide-react";
+import { AlertTriangle, FileCode2, Folder, Save } from "lucide-react";
+import {
+  Button,
+  Dialog,
+  DialogBody,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  Input,
+  Label,
+} from "@/components/ui";
 import { validateQueryName } from "../lib/savedQueries";
 
 export interface SaveQueryModalProps {
@@ -45,7 +56,7 @@ export const SaveQueryModal: React.FC<SaveQueryModalProps> = ({
     window.setTimeout(() => {
       inputRef.current?.focus();
       inputRef.current?.select();
-    }, 10);
+    }, 30);
   }, [open, initialName]);
 
   const normalizedName = useMemo(
@@ -65,8 +76,6 @@ export const SaveQueryModal: React.FC<SaveQueryModalProps> = ({
     const lower = normalizedName.toLowerCase();
     return existingNames.some((n) => n.toLowerCase() === lower);
   }, [normalizedName, existingNames]);
-
-  if (!open) return null;
 
   const title =
     mode === "save_as"
@@ -119,104 +128,97 @@ export const SaveQueryModal: React.FC<SaveQueryModalProps> = ({
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4"
-      onClick={() => !submitting && onClose()}
-      onKeyDown={(e) => {
-        if (e.key === "Escape" && !submitting) onClose();
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!next && !submitting) onClose();
       }}
     >
-      <form
-        onSubmit={handleSubmit}
-        onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-md rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] shadow-2xl overflow-hidden text-xs"
-      >
-        <div className="flex items-center justify-between px-4 py-3 border-b border-[var(--border-subtle)]">
-          <div className="flex items-center gap-2">
-            <FileCode2 className="w-4 h-4 text-emerald-500" />
-            <h3 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
-              {title}
-            </h3>
-          </div>
-          <button
-            type="button"
-            disabled={submitting}
-            onClick={onClose}
-            className="p-1 rounded hover:bg-[var(--surface-hover)] text-zinc-500"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
+      <DialogContent className="max-w-md">
+        <form onSubmit={handleSubmit} className="flex flex-col">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <FileCode2 className="w-4 h-4 text-[var(--accent-text)] shrink-0" />
+              <span>{title}</span>
+            </DialogTitle>
+          </DialogHeader>
 
-        <div className="p-4 space-y-3">
-          {/* Location preview */}
-          <div className="flex items-center gap-2 px-2.5 py-2 rounded-lg bg-[var(--surface-canvas)] border border-[var(--border-subtle)] text-zinc-600 dark:text-zinc-400">
-            <Folder className="w-3.5 h-3.5 text-sky-500 shrink-0" />
-            <span className="truncate font-medium">{locationLabel}</span>
-          </div>
-
-          <div>
-            <label className="block text-zinc-500 mb-1">Query Name</label>
-            <div className="flex items-center">
-              <input
-                ref={inputRef}
-                value={name}
-                onChange={(e) => {
-                  setName(e.target.value);
-                  setError(null);
-                  setConfirmOverwrite(false);
-                }}
-                placeholder={extension === ".mongodb.json" ? "active_users" : "report_monthly"}
-                className="flex-1 h-8 px-2.5 rounded-l bg-[var(--surface-canvas)] border border-r-0 border-[var(--border-strong)] font-mono focus:outline-none focus:border-indigo-500"
-              />
-              <span className="h-8 px-2.5 flex items-center rounded-r bg-zinc-100 dark:bg-zinc-800 border border-[var(--border-strong)] font-mono text-zinc-500">
-                {extension}
-              </span>
+          <DialogBody className="space-y-3 text-xs">
+            {/* Location preview */}
+            <div className="flex items-center gap-2 px-2.5 py-2 rounded-[var(--radius-md)] bg-[var(--surface-panel)] border border-[var(--border-subtle)] text-[var(--text-secondary)]">
+              <Folder className="w-3.5 h-3.5 text-[var(--status-info-text)] shrink-0" />
+              <span className="truncate font-medium">{locationLabel}</span>
             </div>
-          </div>
 
-          {alreadyExists && allowOverwrite && (
-            <div className="rounded-lg border border-amber-400/50 bg-amber-500/10 px-3 py-2 text-amber-600 dark:text-amber-300 flex items-start gap-2">
-              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-              <div>
-                <strong>{normalizedName}{extension}</strong> already exists in this location.
-                {confirmOverwrite
-                  ? " Click Overwrite & Save again to confirm replacing it."
-                  : " Submitting will overwrite the existing file."}
+            <div className="space-y-1.5">
+              <Label htmlFor="save-query-name">Query Name</Label>
+              <div className="flex items-center">
+                <Input
+                  id="save-query-name"
+                  ref={inputRef}
+                  mono
+                  inputSize="md"
+                  value={name}
+                  onChange={(e) => {
+                    setName(e.target.value);
+                    setError(null);
+                    setConfirmOverwrite(false);
+                  }}
+                  placeholder={extension === ".mongodb.json" ? "active_users" : "report_monthly"}
+                  className="rounded-r-none border-r-0 flex-1"
+                />
+                <span className="h-8 px-2.5 flex items-center rounded-r-[var(--radius-sm)] bg-[var(--surface-elevated)] border border-[var(--border-strong)] font-mono text-xs text-[var(--text-muted)] select-none">
+                  {extension}
+                </span>
               </div>
             </div>
-          )}
 
-          {error && (
-            <div className="rounded-lg border border-red-300 dark:border-red-900/60 bg-red-50 dark:bg-red-950/40 px-3 py-2 text-red-600 dark:text-red-400">
-              {error}
-            </div>
-          )}
-        </div>
+            {alreadyExists && allowOverwrite && (
+              <div className="rounded-[var(--radius-md)] border border-[var(--status-warning)]/35 bg-[var(--status-warning-subtle)] px-3 py-2 text-[var(--status-warning-text)] flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                <div>
+                  <strong>
+                    {normalizedName}
+                    {extension}
+                  </strong>{" "}
+                  already exists in this location.
+                  {confirmOverwrite
+                    ? " Click Overwrite & Save again to confirm replacing it."
+                    : " Submitting will overwrite the existing file."}
+                </div>
+              </div>
+            )}
 
-        <div className="flex items-center justify-end gap-2 px-4 py-3 border-t border-[var(--border-subtle)] bg-[var(--surface-elevated)]">
-          <button
-            type="button"
-            disabled={submitting}
-            onClick={onClose}
-            className="px-3 py-1.5 rounded-lg border border-[var(--border-strong)] hover:bg-[var(--surface-hover)]"
-          >
-            Cancel
-          </button>
-          <button
-            type="submit"
-            disabled={submitting || !normalizedName}
-            className={`px-3.5 py-1.5 rounded-lg text-white font-medium disabled:opacity-50 flex items-center gap-1.5 ${
-              alreadyExists && allowOverwrite
-                ? "bg-amber-600 hover:bg-amber-500"
-                : "bg-indigo-600 hover:bg-indigo-500"
-            }`}
-          >
-            <Save className="w-3.5 h-3.5" />
-            {submitting ? "Saving..." : submitLabel}
-          </button>
-        </div>
-      </form>
-    </div>
+            {error && (
+              <div className="rounded-[var(--radius-md)] border border-[var(--status-danger)]/35 bg-[var(--status-danger-subtle)] px-3 py-2 text-[var(--status-danger-text)]">
+                {error}
+              </div>
+            )}
+          </DialogBody>
+
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              size="md"
+              disabled={submitting}
+              onClick={onClose}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              variant={alreadyExists && allowOverwrite ? "destructive" : "default"}
+              size="md"
+              loading={submitting}
+              disabled={!normalizedName}
+            >
+              <Save className="w-3.5 h-3.5" />
+              {submitting ? "Saving..." : submitLabel}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
   );
 };

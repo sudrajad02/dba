@@ -36,6 +36,25 @@ import {
   formatRawClipboardValue,
   formatTsv,
 } from "../lib/gridFormatters";
+import {
+  Badge,
+  Button,
+  Checkbox,
+  CodePreview,
+  Dialog,
+  DialogBody,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  Input,
+  SegmentedControl,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui";
 import { api, formatApiError } from "../lib/tauri";
 import { useTableRangeSelection } from "../hooks/useTableRangeSelection";
 import { useWorkbenchStore, type WorkbenchTab } from "../store/useWorkbenchStore";
@@ -646,12 +665,7 @@ export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
     }
   };
 
-  // Switch Connection / Database / Schema safely
-  const confirmDiscardBeforeSwitch = (label: string): boolean => {
-    if (totalStagedCount === 0) return true;
-    return window.confirm(`Discard ${totalStagedCount} unsaved change(s) and switch ${label}?`);
-  };
-
+  // Reset grid state when switching table from error banner
   const resetStateForSwitch = () => {
     setStagedUpdates({});
     setStagedDeletes(new Set());
@@ -661,87 +675,6 @@ export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
     setActiveCell(null);
     setHiddenColumns(new Set());
     setPage(1);
-  };
-
-  const handleSwitchConnection = async (newConnId: string) => {
-    if (!newConnId || newConnId === tab.connectionId) return;
-    if (!confirmDiscardBeforeSwitch("connection")) return;
-    setSwitchingDb(true);
-    try {
-      if (!connectedIds.has(newConnId)) {
-        const ok = await connectTo(newConnId);
-        if (!ok) return;
-      }
-      const targetConn = connections.find((c) => c.id === newConnId);
-      const dbList =
-        databasesByConn[newConnId] && databasesByConn[newConnId].length > 0
-          ? databasesByConn[newConnId]
-          : await loadDatabases(newConnId);
-      const nextDb =
-        (tab.database && dbList.some((d) => d.name === tab.database)
-          ? tab.database
-          : targetConn?.database) ??
-        dbList[0]?.name ??
-        undefined;
-      let nextSchema: string | undefined = undefined;
-      if (
-        nextDb &&
-        (targetConn?.engine === "postgres" || targetConn?.engine === "mssql")
-      ) {
-        const schemaList = await loadSchemas(newConnId, nextDb);
-        const preferred = targetConn.engine === "postgres" ? "public" : "dbo";
-        nextSchema =
-          (tab.schema && schemaList.some((s) => s.name === tab.schema)
-            ? tab.schema
-            : schemaList.find((s) => s.name === preferred)?.name) ??
-          schemaList[0]?.name ??
-          preferred;
-      }
-      resetStateForSwitch();
-      updateTab(tab.id, {
-        connectionId: newConnId,
-        database: nextDb,
-        schema: nextSchema,
-      });
-    } finally {
-      setSwitchingDb(false);
-    }
-  };
-
-  const handleSwitchDatabase = async (newDb: string) => {
-    if (!newDb || newDb === activeDb || !tab.connectionId) return;
-    if (!confirmDiscardBeforeSwitch("database")) return;
-    setSwitchingDb(true);
-    try {
-      if (!connectedIds.has(tab.connectionId)) {
-        const ok = await connectTo(tab.connectionId);
-        if (!ok) return;
-      }
-      let nextSchema = tab.schema;
-      if (supportsSchemas) {
-        const schemaList = await loadSchemas(tab.connectionId, newDb);
-        const preferred = conn?.engine === "postgres" ? "public" : "dbo";
-        nextSchema =
-          (tab.schema && schemaList.some((s) => s.name === tab.schema)
-            ? tab.schema
-            : schemaList.find((s) => s.name === preferred)?.name) ??
-          schemaList[0]?.name ??
-          preferred;
-      } else {
-        nextSchema = undefined;
-      }
-      resetStateForSwitch();
-      updateTab(tab.id, { database: newDb, schema: nextSchema });
-    } finally {
-      setSwitchingDb(false);
-    }
-  };
-
-  const handleSwitchSchema = (newSchema: string) => {
-    if (!newSchema || newSchema === tab.schema) return;
-    if (!confirmDiscardBeforeSwitch("schema")) return;
-    resetStateForSwitch();
-    updateTab(tab.id, { schema: newSchema });
   };
 
   // Single-cell value mutation (supports NULL and "" explicitly)
@@ -1452,18 +1385,13 @@ export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
 
   return (
     <div className="h-full flex flex-col bg-[var(--surface-canvas)] text-xs">
-      {/* Toolbar */}
-      <div className="px-2.5 py-1.5 border-b border-[var(--border-subtle)] bg-[var(--surface-panel)] flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-1.5 flex-wrap">
-          <button
-            onClick={fetchData}
-            title="Refresh Data"
-            className="h-7 px-2 rounded border border-[var(--border-strong)] hover:bg-[var(--surface-hover)] flex items-center gap-1"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
-          </button>
-
-          <button
+      {/* Top Toolbar — View, Filter, Staged Actions & Read-Only Context */}
+      <div className="h-9 px-2.5 border-b border-[var(--border-subtle)] bg-[var(--surface-panel)] flex items-center justify-between gap-2 shrink-0 select-none">
+        <div className="flex items-center gap-1.5 min-w-0">
+          <Button
+            type="button"
+            variant={showFilters || appliedFilters.length > 0 ? "secondary" : "outline"}
+            size="sm"
             onClick={() => {
               setShowFilters((prev) => {
                 const next = !prev;
@@ -1473,27 +1401,55 @@ export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
                 return next;
               });
             }}
-            className={`h-7 px-2.5 rounded border flex items-center gap-1.5 ${
+            className={
               showFilters || appliedFilters.length > 0
-                ? "border-indigo-500 bg-indigo-500/15 text-indigo-500 dark:text-indigo-400"
-                : "border-[var(--border-strong)] hover:bg-[var(--surface-hover)]"
-            }`}
+                ? "border-[var(--accent-border)] bg-[var(--accent-subtle)] text-[var(--accent-text)]"
+                : ""
+            }
           >
             <Filter className="w-3.5 h-3.5" />
-            Filter {appliedFilters.length > 0 ? `(${appliedFilters.length})` : ""}
-          </button>
+            <span>Filter</span>
+            {appliedFilters.length > 0 && (
+              <span className="px-1 rounded-full bg-[var(--accent)] text-white text-[10px] font-semibold tabular-nums">
+                {appliedFilters.length}
+              </span>
+            )}
+          </Button>
 
-          {!isReadOnly && (
-            <button
-              onClick={addBlankRow}
-              className="h-7 px-2.5 rounded border border-[var(--border-strong)] hover:bg-[var(--surface-hover)] flex items-center gap-1"
+          {/* Neutral-Modern Grid / Form SegmentedControl */}
+          <SegmentedControl
+            size="xs"
+            value={viewMode}
+            onValueChange={(v) => setViewMode(v as "grid" | "form")}
+            options={[
+              { value: "grid", label: "Grid", icon: <LayoutGrid className="w-3 h-3" /> },
+              { value: "form", label: "Form", icon: <List className="w-3 h-3" /> },
+            ]}
+          />
+
+          {/* Instant Row-Commit Toggle (Non-Prod Only) */}
+          {!isReadOnly && !isProd && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setInstantCommit((v) => !v)}
+              title="Toggle Instant Row-Commit Mode"
+              className={
+                instantCommit
+                  ? "border-[var(--status-warning)]/50 bg-[var(--status-warning-subtle)] text-[var(--status-warning-text)]"
+                  : "text-[var(--text-secondary)]"
+              }
             >
-              <Plus className="w-3.5 h-3.5 text-emerald-500 dark:text-emerald-400" />
-              Add Row
-            </button>
+              <Zap className="w-3 h-3" />
+              {instantCommit ? "Instant Commit" : "Staged Mode"}
+            </Button>
           )}
 
-          <button
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
             onClick={() =>
               openTab({
                 kind: "import_export",
@@ -1506,153 +1462,79 @@ export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
               })
             }
             title="Export Table Data (CSV / JSON / SQL / Excel)"
-            className="h-7 px-2.5 rounded border border-[var(--border-strong)] hover:bg-[var(--surface-hover)] flex items-center gap-1"
           >
-            <Download className="w-3.5 h-3.5 text-sky-400" />
+            <Download className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
             Export
-          </button>
-
-          {/* Grid / Form View Toggle */}
-          <div className="flex rounded border border-[var(--border-strong)] overflow-hidden ml-1">
-            <button
-              onClick={() => setViewMode("grid")}
-              title="Spreadsheet Grid View"
-              className={`h-7 px-2 flex items-center ${
-                viewMode === "grid"
-                  ? "bg-indigo-600 text-white"
-                  : "hover:bg-[var(--surface-hover)]"
-              }`}
-            >
-              <LayoutGrid className="w-3.5 h-3.5" />
-            </button>
-            <button
-              onClick={() => setViewMode("form")}
-              title="Form View (Single Row)"
-              className={`h-7 px-2 flex items-center ${
-                viewMode === "form"
-                  ? "bg-indigo-600 text-white"
-                  : "hover:bg-[var(--surface-hover)]"
-              }`}
-            >
-              <List className="w-3.5 h-3.5" />
-            </button>
-          </div>
-
-          {/* Instant Row-Commit Toggle (Non-Prod Only) */}
-          {!isReadOnly && !isProd && (
-            <button
-              onClick={() => setInstantCommit((v) => !v)}
-              title="Toggle Navicat Instant Row-Commit Mode"
-              className={`h-7 px-2 rounded border flex items-center gap-1 text-[0.8rem] ${
-                instantCommit
-                  ? "border-amber-500 bg-amber-500/15 text-amber-500 dark:text-amber-400"
-                  : "border-[var(--border-strong)] text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-300"
-              }`}
-            >
-              <Zap className="w-3 h-3" />
-              {instantCommit ? "Instant Commit" : "Staged Mode"}
-            </button>
-          )}
+          </Button>
 
           {hiddenColumns.size > 0 && (
-            <button
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
               onClick={() => setHiddenColumns(new Set())}
               title="Restore all hidden columns"
-              className="h-7 px-2 rounded border border-indigo-500/50 bg-indigo-500/10 text-indigo-400 hover:bg-indigo-500/20 flex items-center gap-1"
+              className="border-[var(--accent-border)] bg-[var(--accent-subtle)] text-[var(--accent-text)]"
             >
               <Eye className="w-3.5 h-3.5" />
-              Show All Columns ({hiddenColumns.size} hidden)
-            </button>
+              Show All ({hiddenColumns.size} hidden)
+            </Button>
           )}
         </div>
 
-        {/* Right: Staged Changes Actions + Interactive Connection/Database/Schema Switcher */}
-        <div className="flex items-center gap-1.5 flex-wrap">
+        {/* Right: Staged Changes Pill + Read-Only Context Badge */}
+        <div className="flex items-center gap-1.5 min-w-0 shrink-0">
           {totalStagedCount > 0 && (
-            <>
-              <span className="px-2 py-0.5 rounded bg-amber-500/15 text-amber-400 font-medium">
+            <div className="flex items-center gap-1.5 pr-1.5 border-r border-[var(--border-subtle)]">
+              <Badge variant="warning" className="tabular-nums">
                 {totalStagedCount} staged
-              </span>
-              <button
-                onClick={handlePreviewSql}
-                className="h-7 px-2.5 rounded border border-[var(--border-strong)] hover:bg-[var(--surface-hover)] flex items-center gap-1"
-              >
-                <Code2 className="w-3.5 h-3.5" />
+              </Badge>
+              <Button type="button" variant="outline" size="xs" onClick={handlePreviewSql}>
+                <Code2 className="w-3 h-3" />
                 Preview SQL
-              </button>
-              <button
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
                 onClick={() => {
                   setStagedUpdates({});
                   setStagedDeletes(new Set());
                   setStagedInserts([]);
                 }}
-                className="h-7 px-2 rounded border border-[var(--border-strong)] hover:bg-[var(--surface-hover)] text-zinc-400 flex items-center gap-1"
               >
-                <RotateCcw className="w-3.5 h-3.5" />
+                <RotateCcw className="w-3 h-3" />
                 Discard
-              </button>
-              <button
-                onClick={handleApplyChanges}
-                className="h-7 px-3 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-medium flex items-center gap-1"
-              >
-                <Save className="w-3.5 h-3.5" />
+              </Button>
+              <Button type="button" size="xs" onClick={handleApplyChanges}>
+                <Save className="w-3 h-3" />
                 Apply (Ctrl+S)
-              </button>
-            </>
+              </Button>
+            </div>
           )}
 
-          {/* Navicat-Style Connection / Database / Schema Switcher */}
-          <div className="flex items-center gap-1 pl-1.5 border-l border-[var(--border-strong)]">
+          {/* Read-Only Context Badge */}
+          <div
+            title={`${conn?.name ?? "Connection"}${activeDb ? ` · ${activeDb}` : ""}${
+              tab.schema && tab.schema !== activeDb ? `.${tab.schema}` : ""
+            }`}
+            className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-[var(--surface-canvas)] text-xs text-[var(--text-secondary)] max-w-[300px]"
+          >
             <span
               className={`w-2 h-2 rounded-full shrink-0 ${envDotClass}`}
               title={`Environment: ${conn?.environment ?? "local"}`}
             />
-            <select
-              value={tab.connectionId ?? ""}
-              disabled={switchingDb}
-              onChange={(e) => handleSwitchConnection(e.target.value)}
-              title="Switch SQL Connection"
-              className="h-7 px-2 rounded bg-[var(--surface-canvas)] border border-[var(--border-strong)] max-w-[150px] truncate"
-            >
-              {sqlConnections.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name} ({c.engine.toUpperCase()})
-                </option>
-              ))}
-            </select>
-            <select
-              value={activeDb}
-              disabled={switchingDb || !tab.connectionId}
-              onChange={(e) => handleSwitchDatabase(e.target.value)}
-              title="Switch Database"
-              className="h-7 px-2 rounded bg-[var(--surface-canvas)] border border-[var(--border-strong)] max-w-[140px] truncate font-mono"
-            >
-              {activeDb && !dbs.some((d) => d.name === activeDb) && (
-                <option value={activeDb}>{activeDb}</option>
-              )}
-              {dbs.map((d) => (
-                <option key={d.name} value={d.name}>
-                  {d.name}
-                </option>
-              ))}
-            </select>
-            {supportsSchemas && (
-              <select
-                value={tab.schema ?? ""}
-                disabled={switchingDb || !activeDb}
-                onChange={(e) => handleSwitchSchema(e.target.value)}
-                title="Switch Schema"
-                className="h-7 px-2 rounded bg-[var(--surface-canvas)] border border-[var(--border-strong)] max-w-[120px] truncate font-mono"
-              >
-                {tab.schema && !schemas.some((s) => s.name === tab.schema) && (
-                  <option value={tab.schema}>{tab.schema}</option>
-                )}
-                {schemas.map((s) => (
-                  <option key={s.name} value={s.name}>
-                    {s.name}
-                  </option>
-                ))}
-              </select>
+            <span className="font-medium text-[var(--text-primary)] truncate">
+              {conn?.name ?? "Unknown"}
+            </span>
+            {activeDb && (
+              <>
+                <span className="text-[var(--text-muted)]">·</span>
+                <span className="font-mono text-[var(--text-secondary)] truncate">
+                  {activeDb}
+                  {tab.schema && tab.schema !== activeDb ? `.${tab.schema}` : ""}
+                </span>
+              </>
             )}
           </div>
         </div>
@@ -1663,39 +1545,49 @@ export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
         <div className="px-3 py-2 border-b border-[var(--border-subtle)] bg-[var(--surface-panel)] space-y-1.5">
           {draftFilters.map((f, idx) => (
             <div key={idx} className="flex items-center gap-1.5">
-              <select
+              <Select
                 value={f.column}
-                onChange={(e) =>
+                onValueChange={(val) =>
                   setDraftFilters((prev) =>
-                    prev.map((x, i) => (i === idx ? { ...x, column: e.target.value } : x))
+                    prev.map((x, i) => (i === idx ? { ...x, column: val } : x))
                   )
                 }
-                className="h-7 px-2 rounded bg-[var(--surface-canvas)] border border-[var(--border-strong)]"
               >
-                {columns.map((c) => (
-                  <option key={c.name} value={c.name}>
-                    {c.name}
-                  </option>
-                ))}
-              </select>
-              <select
+                <SelectTrigger size="sm" className="w-44 font-mono">
+                  <SelectValue placeholder="Column" />
+                </SelectTrigger>
+                <SelectContent>
+                  {columns.map((c) => (
+                    <SelectItem key={c.name} value={c.name}>
+                      {c.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <Select
                 value={f.operator}
-                onChange={(e) =>
+                onValueChange={(val) =>
                   setDraftFilters((prev) =>
-                    prev.map((x, i) => (i === idx ? { ...x, operator: e.target.value } : x))
+                    prev.map((x, i) => (i === idx ? { ...x, operator: val } : x))
                   )
                 }
-                className="h-7 px-2 rounded bg-[var(--surface-canvas)] border border-[var(--border-strong)] font-mono"
               >
-                {FILTER_OPS.map((op) => (
-                  <option key={op} value={op}>
-                    {op}
-                  </option>
-                ))}
-              </select>
+                <SelectTrigger size="sm" className="w-32 font-mono">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {FILTER_OPS.map((op) => (
+                    <SelectItem key={op} value={op}>
+                      {op}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
               {f.operator !== "IS NULL" && f.operator !== "IS NOT NULL" && (
-                <input
+                <Input
                   ref={idx === 0 ? filterInputRef : undefined}
+                  inputSize="sm"
+                  mono
                   value={f.value ?? ""}
                   onChange={(e) =>
                     setDraftFilters((prev) =>
@@ -1715,11 +1607,13 @@ export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
                     }
                   }}
                   placeholder={f.operator === "IN" ? "1, 2, 3" : "Value... (Enter to apply)"}
-                  className="h-7 px-2 w-52 rounded bg-[var(--surface-canvas)] border border-[var(--border-strong)] font-mono"
+                  className="w-52"
                 />
               )}
               {f.operator === "BETWEEN" && (
-                <input
+                <Input
+                  inputSize="sm"
+                  mono
                   value={f.value2 ?? ""}
                   onChange={(e) =>
                     setDraftFilters((prev) =>
@@ -1733,78 +1627,84 @@ export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
                     }
                   }}
                   placeholder="End value..."
-                  className="h-7 px-2 w-40 rounded bg-[var(--surface-canvas)] border border-[var(--border-strong)] font-mono"
+                  className="w-40"
                 />
               )}
               <button
+                type="button"
                 onClick={() => setDraftFilters((prev) => prev.filter((_, i) => i !== idx))}
-                className="p-1 text-zinc-500 hover:text-red-400"
+                aria-label="Remove condition"
+                className="p-1 rounded-[var(--radius-xs)] text-[var(--text-muted)] hover:text-[var(--status-danger-text)] hover:bg-[var(--status-danger-subtle)] transition-colors cursor-pointer"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
             </div>
           ))}
-          <div className="flex items-center gap-2 pt-0.5">
-            <button
+          <div className="flex items-center gap-1.5 pt-0.5">
+            <Button
+              type="button"
+              variant="outline"
+              size="xs"
               onClick={() =>
                 setDraftFilters((prev) => [
                   ...prev,
                   { column: columns[0]?.name ?? "", operator: "=", value: "" },
                 ])
               }
-              className="h-6 px-2 rounded border border-[var(--border-strong)] hover:bg-[var(--surface-hover)] flex items-center gap-1"
             >
               <Plus className="w-3 h-3" /> Add Condition
-            </button>
-            <button
-              onClick={applyDraftFilters}
-              className="h-6 px-2.5 rounded bg-indigo-600 hover:bg-indigo-500 text-white font-medium flex items-center gap-1 cursor-pointer"
-            >
+            </Button>
+            <Button type="button" size="xs" onClick={applyDraftFilters}>
               <Check className="w-3 h-3" /> Apply Filter
-            </button>
+            </Button>
             {(draftFilters.length > 0 || appliedFilters.length > 0) && (
-              <button
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
                 onClick={() => {
                   setDraftFilters([]);
                   setAppliedFilters([]);
                   setPage(1);
                 }}
-                className="h-6 px-2 rounded border border-[var(--border-strong)] hover:bg-[var(--surface-hover)] text-zinc-500"
               >
                 Clear
-              </button>
+              </Button>
             )}
           </div>
         </div>
       )}
 
       {error && (
-        <div className="px-3 py-2 bg-red-500/10 border-b border-red-500/30 text-red-400 font-mono flex flex-wrap items-center justify-between gap-2">
+        <div className="px-3 py-2 bg-[var(--status-danger-subtle)] border-b border-[var(--status-danger)]/30 text-[var(--status-danger-text)] font-mono flex flex-wrap items-center justify-between gap-2">
           <span>{error}</span>
           {availableTables.length > 0 && (
-            <div className="flex items-center gap-1.5 text-zinc-200 font-sans">
-              <span className="text-[0.75rem] text-zinc-400">
+            <div className="flex items-center gap-1.5 text-[var(--text-primary)] font-sans">
+              <span className="text-[0.75rem] text-[var(--text-secondary)]">
                 Switch table in {activeDb}:
               </span>
-              <select
+              <Select
                 value=""
-                onChange={(e) => {
-                  if (!e.target.value) return;
+                onValueChange={(val) => {
+                  if (!val) return;
                   resetStateForSwitch();
                   updateTab(tab.id, {
-                    table: e.target.value,
-                    title: e.target.value,
+                    table: val,
+                    title: val,
                   });
                 }}
-                className="h-6 px-2 rounded bg-[var(--surface-canvas)] border border-[var(--border-strong)] text-xs font-mono"
               >
-                <option value="">Select table...</option>
-                {availableTables.map((t) => (
-                  <option key={t.name} value={t.name}>
-                    {t.name}
-                  </option>
-                ))}
-              </select>
+                <SelectTrigger size="xs" className="w-44 font-mono">
+                  <SelectValue placeholder="Select table..." />
+                </SelectTrigger>
+                <SelectContent>
+                  {availableTables.map((t) => (
+                    <SelectItem key={t.name} value={t.name}>
+                      {t.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </div>
           )}
         </div>
@@ -1814,12 +1714,12 @@ export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
       {viewMode === "grid" ? (
         <div ref={scrollContainerRef} className="flex-1 overflow-auto relative select-none">
           <table className="w-max min-w-full border-collapse text-left">
-            <thead className="sticky top-0 z-20 bg-[var(--surface-panel)] border-b border-[var(--border-subtle)]">
+            <thead className="sticky top-0 z-20 bg-[var(--surface-elevated)] border-b border-[var(--border-default)]">
               <tr>
                 <th
                   onClick={() => rangeSel.selectAll()}
                   title="Select all cells (Ctrl+A)"
-                  className="sticky left-0 z-30 w-12 px-2 py-1.5 text-[0.72rem] font-semibold text-zinc-500 bg-[var(--surface-panel)] hover:bg-[var(--surface-hover)] border-r border-[var(--border-subtle)] cursor-pointer select-none"
+                  className="sticky left-0 z-30 w-11 px-2 py-1.5 text-right text-[0.72rem] font-semibold text-[var(--text-muted)] bg-[var(--surface-elevated)] hover:bg-[var(--surface-hover)] border-r border-[var(--border-subtle)] cursor-pointer select-none"
                 >
                   #
                 </th>
@@ -1842,23 +1742,23 @@ export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
                       onMouseEnter={() => handleHeaderMouseEnter(vColIdx)}
                       onDoubleClick={() => toggleSort(col.name)}
                       onContextMenu={(e) => handleHeaderContextMenu(e, vColIdx)}
-                      className={`relative px-2.5 py-1 font-semibold border-r border-[var(--border-subtle)] cursor-pointer whitespace-nowrap select-none transition-colors ${
+                      className={`relative px-2.5 py-1.5 font-semibold border-r border-[var(--border-subtle)] cursor-pointer whitespace-nowrap select-none transition-colors ${
                         isColSel
-                          ? "bg-indigo-500/25 text-indigo-700 dark:text-indigo-200"
+                          ? "bg-[var(--accent-subtle)] text-[var(--accent-text)]"
                           : isColHighlight
-                          ? "bg-indigo-500/10 text-indigo-600 dark:text-indigo-300"
-                          : "text-zinc-700 dark:text-zinc-200 hover:bg-[var(--surface-hover)]"
+                          ? "text-[var(--text-primary)] after:absolute after:inset-x-0 after:bottom-0 after:h-[2px] after:bg-[var(--accent)]"
+                          : "text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
                       }`}
                     >
                       <div className="flex items-center justify-between gap-1.5 pr-1">
                         <div className="flex items-center gap-1.5 min-w-0 truncate">
                           {col.isPrimaryKey && (
-                            <span className="text-[0.68rem] px-1 rounded bg-amber-500/20 text-amber-400 shrink-0">
+                            <span className="text-[0.65rem] px-1 rounded bg-[var(--status-warning-subtle)] text-[var(--status-warning-text)] font-semibold shrink-0">
                               PK
                             </span>
                           )}
                           <span className="truncate">{col.name}</span>
-                          <span className="text-[0.68rem] font-normal text-neutral-400 dark:text-neutral-500 shrink-0">
+                          <span className="text-[0.68rem] font-normal text-[var(--text-muted)] shrink-0">
                             {formatDataType(col.dataType)}
                           </span>
                         </div>
@@ -1983,12 +1883,10 @@ export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
                     onClick={() => setSelectedRowIdx(rowIdx)}
                     className={`border-b border-[var(--border-subtle)] ${
                       isDeleted
-                        ? "bg-red-500/15 line-through text-red-400"
-                        : rowIdx === selectedRowIdx
-                        ? "bg-indigo-500/10"
+                        ? "bg-[var(--status-danger-subtle)] line-through text-[var(--status-danger-text)]"
                         : rowIdx % 2 === 1
-                        ? "bg-black/[0.025] dark:bg-white/[0.02] hover:bg-[var(--surface-hover)]"
-                        : "hover:bg-[var(--surface-hover)]"
+                        ? "bg-[var(--surface-panel)]/45 hover:bg-[var(--surface-hover)]/60"
+                        : "hover:bg-[var(--surface-hover)]/60"
                     }`}
                   >
                     <td
@@ -1996,33 +1894,26 @@ export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
                       data-row={rowIdx}
                       onMouseDown={(e) => rangeSel.handleRowHeaderMouseDown(e, rowIdx)}
                       onMouseEnter={() => rangeSel.handleRowHeaderMouseEnter(rowIdx)}
-                      className={`sticky left-0 z-10 px-2 py-0.5 h-[26px] text-[0.72rem] border-r border-[var(--border-subtle)] font-mono cursor-pointer select-none transition-colors ${
+                      className={`sticky left-0 z-10 w-11 px-2 py-0.5 h-[26px] text-right text-[0.72rem] border-r border-[var(--border-subtle)] font-mono tabular-nums cursor-pointer select-none transition-colors ${
                         rangeSel.selectedRows.has(rowIdx)
-                          ? "bg-indigo-500/25 text-indigo-700 dark:text-indigo-200 font-semibold"
+                          ? "bg-[var(--accent-subtle)] text-[var(--accent-text)] font-semibold"
                           : rangeSel.isRowHighlighted(rowIdx)
-                          ? "bg-indigo-500/10 text-indigo-500 dark:text-indigo-300"
-                          : "text-zinc-500 bg-[var(--surface-panel)] hover:bg-[var(--surface-hover)]"
+                          ? "bg-[var(--surface-elevated)] text-[var(--text-primary)] font-medium"
+                          : "text-[var(--text-muted)] bg-[var(--surface-panel)] hover:bg-[var(--surface-hover)]"
                       }`}
                     >
-                      <div className="flex items-center justify-between gap-1">
-                        <span>{(page - 1) * pageSize + rowIdx + 1}</span>
-                        {!isReadOnly && (
-                          <button
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setStagedDeletes((prev) => {
-                                const next = new Set(prev);
-                                if (next.has(rowIdx)) next.delete(rowIdx);
-                                else next.add(rowIdx);
-                                return next;
-                              });
-                            }}
-                            title={isDeleted ? "Undo Delete" : "Stage Delete Row"}
-                            className="text-zinc-500 hover:text-red-400"
-                          >
-                            <Trash2 className="w-3 h-3" />
-                          </button>
+                      <div className="flex items-center justify-end gap-1.5">
+                        {(isDeleted || (rowPatch && Object.keys(rowPatch).length > 0)) && (
+                          <span
+                            className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                              isDeleted
+                                ? "bg-[var(--status-danger)]"
+                                : "bg-[var(--status-warning)]"
+                            }`}
+                            title={isDeleted ? "Staged for deletion" : "Staged edit"}
+                          />
                         )}
+                        <span>{(page - 1) * pageSize + rowIdx + 1}</span>
                       </div>
                     </td>
                     {visibleCols.map(({ col, origIdx }, vColIdx) => {
@@ -2076,15 +1967,15 @@ export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
                           onContextMenu={(e) =>
                             handleCellContextMenu(e, rowIdx, vColIdx, false)
                           }
-                          className={`px-2.5 py-0.5 h-[26px] border-r border-[var(--border-subtle)]/70 font-mono truncate select-none ${
+                          className={`px-2.5 py-0.5 h-[26px] border-r border-[var(--border-subtle)] font-mono truncate select-none ${
                             customW ? "" : "max-w-[300px]"
-                          } ${isNumericCell ? "text-right" : ""} ${
+                          } ${isNumericCell ? "text-right tabular-nums" : ""} ${
                             hasPatch
-                              ? "bg-amber-500/20 text-amber-300"
+                              ? "bg-[var(--status-warning-subtle)] text-[var(--status-warning-text)]"
                               : inSelection
-                              ? "bg-indigo-500/20"
+                              ? "bg-[var(--accent-subtle)]"
                               : ""
-                          } ${edgeClasses} ${isActive ? "ring-2 ring-inset ring-indigo-500" : ""}`}
+                          } ${edgeClasses} ${isActive ? "ring-[1.5px] ring-inset ring-[var(--accent)]" : ""}`}
                         >
                           {isEditing ? (
                             <input
@@ -2101,7 +1992,7 @@ export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
                               onKeyDown={(e) =>
                                 handleEditInputKeyDown(e, rowIdx, col.name, false)
                               }
-                              className="w-full bg-[var(--surface-canvas)] text-zinc-900 dark:text-zinc-100 px-1 py-0.5 rounded border border-indigo-500 focus:outline-none select-text"
+                              className="w-full bg-[var(--surface-input)] text-[var(--text-primary)] px-1 py-0.5 rounded-[var(--radius-xs)] border border-[var(--border-focus)] focus:outline-none select-text"
                             />
                           ) : isBoolCell ? (
                             <div className="flex items-center justify-between gap-1.5">
@@ -2110,12 +2001,11 @@ export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
                                 onDoubleClick={(e) => e.stopPropagation()}
                                 className="inline-flex items-center gap-1.5 cursor-pointer select-none"
                               >
-                                <input
-                                  type="checkbox"
+                                <Checkbox
                                   disabled={isReadOnly || isDeleted}
                                   checked={cellVal === true || cellVal === 1 || cellVal === "true"}
-                                  onChange={(e) => {
-                                    const nextBool = e.target.checked;
+                                  onCheckedChange={(v) => {
+                                    const nextBool = v === true;
                                     const originalVal = row[origIdx];
                                     const typedVal =
                                       typeof originalVal === "number"
@@ -2125,14 +2015,13 @@ export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
                                         : nextBool;
                                     setCellExplicitValue(rowIdx, col.name, typedVal, false);
                                   }}
-                                  className="w-3.5 h-3.5 rounded accent-indigo-500 cursor-pointer disabled:opacity-50"
                                 />
                                 {cellVal === null || cellVal === undefined ? (
-                                  <span className="px-1 rounded bg-zinc-500/15 text-zinc-400 italic text-[0.7rem]">
+                                  <span className="px-1 rounded bg-[var(--surface-elevated)] text-[var(--text-muted)] italic text-[0.7rem]">
                                     (Null)
                                   </span>
                                 ) : (
-                                  <span className="text-[0.72rem] text-zinc-500 dark:text-zinc-400">
+                                  <span className="text-[0.72rem] text-[var(--text-secondary)]">
                                     {cellVal === true || cellVal === 1 || cellVal === "true"
                                       ? "true"
                                       : "false"}
@@ -2747,20 +2636,23 @@ export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
         );
       })()}
 
-      {/* Classic Navicat Bottom Record Edit & Pagination Bar */}
-      <div className="px-2.5 py-1.5 border-t border-zinc-200 dark:border-[#32343a] bg-zinc-50 dark:bg-[#25262a] flex flex-wrap items-center justify-between gap-2 text-[0.78rem] text-zinc-500">
-        {/* Left: Navicat + / - / ✓ / ✕ / ↻ Record Controls */}
-        <div className="flex items-center gap-1">
+      {/* Bottom Record Edit & Pagination Bar */}
+      <div className="h-9 px-2.5 border-t border-[var(--border-subtle)] bg-[var(--surface-panel)] flex items-center justify-between gap-2 text-xs text-[var(--text-secondary)] shrink-0 select-none">
+        {/* Left: Unified + / - / ✓ / ✕ / ↻ Record Controls */}
+        <div className="flex items-center gap-1 min-w-0">
           {!isReadOnly && (
             <>
               <button
+                type="button"
                 onClick={addBlankRow}
                 title="Add Record (+)"
-                className="h-7 w-7 flex items-center justify-center rounded border border-zinc-300 dark:border-[#3b3d44] hover:bg-zinc-200 dark:hover:bg-[#35373d] text-emerald-400"
+                aria-label="Add Record"
+                className="h-7 w-7 flex items-center justify-center rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--surface-card)] hover:bg-[var(--surface-hover)] text-[var(--status-success-text)] transition-colors cursor-pointer"
               >
                 <Plus className="w-3.5 h-3.5" />
               </button>
               <button
+                type="button"
                 disabled={rows.length === 0}
                 onClick={() => {
                   setStagedDeletes((prev) => {
@@ -2770,20 +2662,24 @@ export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
                     return next;
                   });
                 }}
-                title="Delete Selected Record (-)"
-                className="h-7 w-7 flex items-center justify-center rounded border border-zinc-300 dark:border-[#3b3d44] hover:bg-red-500/15 text-red-400 disabled:opacity-35"
+                title="Delete Selected Record"
+                aria-label="Delete Selected Record"
+                className="h-7 w-7 flex items-center justify-center rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--surface-card)] hover:bg-[var(--status-danger-subtle)] text-[var(--status-danger-text)] disabled:opacity-35 transition-colors cursor-pointer"
               >
                 <Trash2 className="w-3.5 h-3.5" />
               </button>
               <button
+                type="button"
                 disabled={totalStagedCount === 0}
                 onClick={handleApplyChanges}
-                title="Apply Staged Changes (Ctrl+S / Ctrl+Enter)"
-                className="h-7 w-7 flex items-center justify-center rounded border border-zinc-300 dark:border-[#3b3d44] hover:bg-emerald-500/20 text-emerald-400 disabled:opacity-35"
+                title="Apply Staged Changes (Ctrl+S)"
+                aria-label="Apply Staged Changes"
+                className="h-7 w-7 flex items-center justify-center rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--surface-card)] hover:bg-[var(--status-success-subtle)] text-[var(--status-success-text)] disabled:opacity-35 transition-colors cursor-pointer"
               >
                 <Check className="w-3.5 h-3.5" />
               </button>
               <button
+                type="button"
                 disabled={totalStagedCount === 0}
                 onClick={() => {
                   setStagedUpdates({});
@@ -2791,20 +2687,23 @@ export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
                   setStagedInserts([]);
                 }}
                 title="Discard Changes"
-                className="h-7 w-7 flex items-center justify-center rounded border border-zinc-300 dark:border-[#3b3d44] hover:bg-zinc-200 dark:hover:bg-[#35373d] text-zinc-400 disabled:opacity-35"
+                aria-label="Discard Changes"
+                className="h-7 w-7 flex items-center justify-center rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--surface-card)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] disabled:opacity-35 transition-colors cursor-pointer"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
             </>
           )}
           <button
+            type="button"
             onClick={fetchData}
-            title="Refresh"
-            className="h-7 w-7 flex items-center justify-center rounded border border-zinc-300 dark:border-[#3b3d44] hover:bg-zinc-200 dark:hover:bg-[#35373d]"
+            title="Refresh (F5)"
+            aria-label="Refresh Data"
+            className="h-7 w-7 flex items-center justify-center rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--surface-card)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
           </button>
-          <span className="ml-2 text-zinc-500">
+          <span className="ml-2 text-[var(--text-muted)] tabular-nums truncate">
             {data
               ? `${rows.length} rows${
                   data.totalCount != null ? ` / ${data.totalCount.toLocaleString()}` : ""
@@ -2814,33 +2713,39 @@ export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
           <SelectionStatsPill stats={selectionStats} />
         </div>
 
-        {/* Right: Full Navicat Pagination */}
+        {/* Right: Pagination */}
         <div className="flex items-center gap-1.5 shrink-0">
-          <select
-            value={pageSize}
-            onChange={(e) => {
-              setPageSize(Number(e.target.value));
+          <Select
+            value={String(pageSize)}
+            onValueChange={(val) => {
+              setPageSize(Number(val));
               setPage(1);
             }}
-            className="h-7 px-1.5 rounded bg-[var(--surface-canvas)] border border-[var(--border-strong)]"
           >
-            <option value={100}>100 / page</option>
-            <option value={500}>500 / page</option>
-            <option value={1000}>1000 / page</option>
-          </select>
+            <SelectTrigger size="xs" className="w-28 tabular-nums">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="100">100 / page</SelectItem>
+              <SelectItem value="500">500 / page</SelectItem>
+              <SelectItem value="1000">1000 / page</SelectItem>
+            </SelectContent>
+          </Select>
           <button
+            type="button"
             disabled={page <= 1}
             onClick={() => setPage(1)}
             title="First Page"
-            className="p-1 rounded hover:bg-[var(--surface-hover)] disabled:opacity-40"
+            className="p-1 rounded-[var(--radius-xs)] hover:bg-[var(--surface-hover)] disabled:opacity-40 cursor-pointer"
           >
             <ChevronsLeft className="w-4 h-4" />
           </button>
           <button
+            type="button"
             disabled={page <= 1}
             onClick={() => setPage((p) => Math.max(1, p - 1))}
             title="Previous Page"
-            className="p-1 rounded hover:bg-[var(--surface-hover)] disabled:opacity-40"
+            className="p-1 rounded-[var(--radius-xs)] hover:bg-[var(--surface-hover)] disabled:opacity-40 cursor-pointer"
           >
             <ChevronLeft className="w-4 h-4" />
           </button>
@@ -2856,9 +2761,9 @@ export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
                 setPageInput(String(page));
               }
             }}
-            className="flex items-center gap-1 font-mono"
+            className="flex items-center gap-1 font-mono tabular-nums"
           >
-            <span className="text-zinc-500">Page</span>
+            <span className="text-[var(--text-muted)]">Page</span>
             <input
               type="text"
               inputMode="numeric"
@@ -2875,50 +2780,54 @@ export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
                 }
               }}
               aria-label="Page number"
-              className="w-12 h-6 px-1.5 text-center rounded bg-[var(--surface-canvas)] border border-[var(--border-strong)] font-mono text-xs focus:outline-none focus:border-indigo-500"
+              className="w-12 h-6 px-1.5 text-center rounded-[var(--radius-xs)] bg-[var(--surface-input)] border border-[var(--border-strong)] font-mono text-xs text-[var(--text-primary)] focus:outline-none focus:border-[var(--border-focus)] focus:shadow-[var(--ring-focus)]"
             />
-            <span className="text-zinc-500">/ {totalPages}</span>
+            <span className="text-[var(--text-muted)]">/ {totalPages}</span>
           </form>
           <button
+            type="button"
             disabled={page >= totalPages}
             onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
             title="Next Page"
-            className="p-1 rounded hover:bg-[var(--surface-hover)] disabled:opacity-40"
+            className="p-1 rounded-[var(--radius-xs)] hover:bg-[var(--surface-hover)] disabled:opacity-40 cursor-pointer"
           >
             <ChevronRight className="w-4 h-4" />
           </button>
           <button
+            type="button"
             disabled={page >= totalPages}
             onClick={() => setPage(totalPages)}
             title="Last Page"
-            className="p-1 rounded hover:bg-[var(--surface-hover)] disabled:opacity-40"
+            className="p-1 rounded-[var(--radius-xs)] hover:bg-[var(--surface-hover)] disabled:opacity-40 cursor-pointer"
           >
             <ChevronsRight className="w-4 h-4" />
           </button>
         </div>
       </div>
 
-      {/* Navicat Last Executed SQL Bar */}
+      {/* Last Executed SQL Bar */}
       {data?.statement && (
-        <div className="h-6 px-2.5 border-t border-[var(--border-subtle)] bg-[var(--surface-canvas)] flex items-center justify-between gap-2 text-[0.72rem] text-zinc-500 shrink-0">
+        <div className="h-6 px-2.5 border-t border-[var(--border-subtle)] bg-[var(--surface-canvas)] flex items-center justify-between gap-2 text-[0.72rem] text-[var(--text-muted)] shrink-0">
           <div
             onClick={() => copyToClipboard(data.statement, "Last Executed SQL")}
             title="Click to copy Last Executed SQL"
-            className="flex items-center gap-1.5 min-w-0 cursor-pointer hover:text-zinc-800 dark:hover:text-zinc-200 transition-colors"
+            className="flex items-center gap-1.5 min-w-0 cursor-pointer hover:text-[var(--text-primary)] transition-colors"
           >
-            <Code2 className="w-3 h-3 shrink-0 text-indigo-400" />
+            <Code2 className="w-3 h-3 shrink-0 text-[var(--accent-text)]" />
             <span className="font-mono truncate">{data.statement.replace(/\s+/g, " ")}</span>
           </div>
           <div className="flex items-center gap-1 shrink-0">
             <button
+              type="button"
               onClick={() => copyToClipboard(data.statement, "Last Executed SQL")}
               title="Copy SQL"
-              className="px-1.5 py-0.5 rounded hover:bg-[var(--surface-hover)] flex items-center gap-1"
+              className="px-1.5 py-0.5 rounded-[var(--radius-xs)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center gap-1 cursor-pointer"
             >
               <Copy className="w-3 h-3" />
               Copy
             </button>
             <button
+              type="button"
               onClick={() =>
                 openTab({
                   kind: "query",
@@ -2930,7 +2839,7 @@ export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
                 })
               }
               title="Open SQL in Query Editor"
-              className="px-1.5 py-0.5 rounded hover:bg-[var(--surface-hover)] text-indigo-400 flex items-center gap-1"
+              className="px-1.5 py-0.5 rounded-[var(--radius-xs)] hover:bg-[var(--surface-hover)] text-[var(--accent-text)] flex items-center gap-1 cursor-pointer"
             >
               <FileCode2 className="w-3 h-3" />
               Query Editor
@@ -2939,47 +2848,42 @@ export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
         </div>
       )}
 
-      {/* Preview SQL Modal */}
-      {previewSqlModal && (
-        <div
-          className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4"
-          onClick={() => setPreviewSqlModal(null)}
-        >
-          <div
-            className="w-full max-w-xl rounded-md border border-[var(--border-strong)] bg-[var(--surface-panel)] shadow-2xl overflow-hidden"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="px-4 py-2.5 border-b border-zinc-800 flex items-center justify-between">
-              <span className="font-semibold text-zinc-100">
-                Staged Changes SQL Preview ({previewSqlModal.length} statements)
-              </span>
-              <button onClick={() => setPreviewSqlModal(null)}>
-                <X className="w-4 h-4 text-zinc-400" />
-              </button>
-            </div>
-            <pre className="p-4 text-[0.8rem] font-mono text-emerald-300 bg-[#1e1f22] max-h-80 overflow-auto whitespace-pre-wrap">
-              {previewSqlModal.join("\n")}
-            </pre>
-            <div className="px-4 py-2.5 border-t border-zinc-800 flex justify-end gap-2">
-              <button
-                onClick={() => setPreviewSqlModal(null)}
-                className="h-7 px-3 rounded bg-zinc-800 text-zinc-200"
-              >
-                Close
-              </button>
-              <button
-                onClick={() => {
-                  setPreviewSqlModal(null);
-                  handleApplyChanges();
-                }}
-                className="h-7 px-3 rounded bg-emerald-600 text-white font-medium"
-              >
-                Apply Now
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {/* Preview SQL Dialog */}
+      <Dialog
+        open={Boolean(previewSqlModal)}
+        onOpenChange={(open) => {
+          if (!open) setPreviewSqlModal(null);
+        }}
+      >
+        <DialogContent className="max-w-xl">
+          <DialogHeader>
+            <DialogTitle>
+              Staged Changes SQL Preview ({previewSqlModal?.length ?? 0} statements)
+            </DialogTitle>
+          </DialogHeader>
+          <DialogBody>
+            <CodePreview
+              code={(previewSqlModal ?? []).join("\n")}
+              language="SQL"
+              maxHeightClassName="max-h-80"
+            />
+          </DialogBody>
+          <DialogFooter>
+            <Button variant="outline" size="sm" onClick={() => setPreviewSqlModal(null)}>
+              Close
+            </Button>
+            <Button
+              size="sm"
+              onClick={() => {
+                setPreviewSqlModal(null);
+                handleApplyChanges();
+              }}
+            >
+              Apply Now
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 };

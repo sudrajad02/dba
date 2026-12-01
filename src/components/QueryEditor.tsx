@@ -23,6 +23,7 @@ import {
   X,
   XCircle,
 } from "lucide-react";
+import { Combobox } from "@/components/ui";
 import { api, formatApiError } from "../lib/tauri";
 import { formatSavedQueryFilename } from "../lib/savedQueries";
 import {
@@ -1210,64 +1211,61 @@ export const QueryEditor: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
           ) : (
             <div ref={runMenuRef} className="relative flex items-center">
               <button
+                type="button"
                 onClick={handleRun}
                 title={
                   hasSelection
                     ? "Run Selected Query (Ctrl+R / Ctrl+Shift+R)"
                     : "Run Query (Ctrl+R / Ctrl+Enter)"
                 }
-                className={`h-7 px-3 rounded-l text-white font-medium flex items-center gap-1.5 transition-colors ${
-                  hasSelection
-                    ? "bg-teal-600 hover:bg-teal-500"
-                    : "bg-emerald-600 hover:bg-emerald-500"
-                }`}
+                className="h-7 px-3 rounded-l-[var(--radius-sm)] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--text-on-accent)] font-medium flex items-center gap-1.5 transition-colors cursor-pointer"
               >
                 <Play className="w-3.5 h-3.5 fill-current" />
                 {hasSelection ? "Run Selected" : "Run"}
               </button>
               <button
+                type="button"
                 onClick={() => setRunMenuOpen((o) => !o)}
                 title="More Run Options"
-                className={`h-7 px-1.5 rounded-r border-l border-black/20 text-white flex items-center transition-colors ${
-                  hasSelection
-                    ? "bg-teal-600 hover:bg-teal-500"
-                    : "bg-emerald-600 hover:bg-emerald-500"
-                }`}
+                className="h-7 px-1.5 rounded-r-[var(--radius-sm)] border-l border-white/20 bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--text-on-accent)] flex items-center transition-colors cursor-pointer"
               >
                 <ChevronDown className="w-3.5 h-3.5" />
               </button>
               {runMenuOpen && (
-                <div className="absolute left-0 top-full mt-1 z-40 w-60 rounded border border-[var(--border-strong)] bg-[var(--surface-elevated)] shadow-xl py-1 text-xs">
+                <div className="absolute left-0 top-full mt-1 z-40 w-60 rounded-[var(--radius-lg)] border border-[var(--border-default)] bg-[var(--surface-card)] shadow-[var(--shadow-popover)] p-1 text-xs">
                   <button
+                    type="button"
                     onClick={() => {
                       setRunMenuOpen(false);
                       handleRun();
                     }}
-                    className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] flex items-center justify-between"
+                    className="w-full px-2.5 py-1.5 rounded-[var(--radius-xs)] text-left text-[var(--text-primary)] hover:bg-[var(--surface-hover)] flex items-center justify-between cursor-pointer"
                   >
                     <span>Run All / Selection</span>
-                    <kbd className="text-[0.68rem] text-zinc-400">Ctrl+Enter</kbd>
+                    <kbd className="text-[0.68rem] font-mono text-[var(--text-muted)]">Ctrl+Enter</kbd>
                   </button>
                   <button
+                    type="button"
                     onClick={() => {
                       setRunMenuOpen(false);
                       handleRunCurrentStatement();
                     }}
-                    className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] flex items-center justify-between"
+                    className="w-full px-2.5 py-1.5 rounded-[var(--radius-xs)] text-left text-[var(--text-primary)] hover:bg-[var(--surface-hover)] flex items-center justify-between cursor-pointer"
                   >
                     <span>Run Current Statement</span>
-                    <kbd className="text-[0.68rem] text-zinc-400">Ctrl+Shift+Enter</kbd>
+                    <kbd className="text-[0.68rem] font-mono text-[var(--text-muted)]">Ctrl+Shift+Enter</kbd>
                   </button>
                   <button
+                    type="button"
                     onClick={() => {
                       setRunMenuOpen(false);
                       handleRunSelected();
                     }}
                     disabled={!hasSelection}
-                    className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] disabled:opacity-40 flex items-center justify-between"
+                    className="w-full px-2.5 py-1.5 rounded-[var(--radius-xs)] text-left text-[var(--text-primary)] hover:bg-[var(--surface-hover)] disabled:opacity-40 flex items-center justify-between cursor-pointer"
                   >
                     <span>Run Selected Only</span>
-                    <kbd className="text-[0.68rem] text-zinc-400">Ctrl+Shift+R</kbd>
+                    <kbd className="text-[0.68rem] font-mono text-[var(--text-muted)]">Ctrl+Shift+R</kbd>
                   </button>
                 </div>
               )}
@@ -1318,45 +1316,46 @@ export const QueryEditor: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
 
         {/* Connection & Database Selector (SQL-only) */}
         <div className="flex items-center gap-1.5">
-          <select
+          <Combobox
+            size="sm"
+            className="w-44"
+            placeholder="Connection..."
+            searchPlaceholder="Search connection..."
             value={connId}
-            onChange={(e) => {
-              const nextConnId = e.target.value;
+            onValueChange={(nextConnId) => {
               setConnId(nextConnId);
               setDatabase("");
               updateTab(tab.id, { connectionId: nextConnId, database: "" });
             }}
-            className="h-7 px-2 rounded bg-[var(--surface-canvas)] border border-[var(--border-strong)]"
-          >
-            <option value="">Connection...</option>
-            {sqlConnections.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name} ({c.engine.toUpperCase()})
-              </option>
-            ))}
-          </select>
+            options={sqlConnections.map((c) => ({
+              value: c.id,
+              label: c.name,
+              badge: c.engine.toUpperCase(),
+            }))}
+          />
 
-          <select
+          <Combobox
+            size="sm"
+            className="w-40 font-mono"
+            placeholder="Default DB"
+            searchPlaceholder="Search database..."
             value={database}
-            onChange={(e) => {
-              setDatabase(e.target.value);
-              updateTab(tab.id, { database: e.target.value });
+            onValueChange={(val) => {
+              setDatabase(val);
+              updateTab(tab.id, { database: val });
             }}
-            className="h-7 px-2 rounded bg-[var(--surface-canvas)] border border-[var(--border-strong)]"
-          >
-            <option value="">Default DB</option>
-            {dbs.map((db) => (
-              <option key={db.name} value={db.name}>
-                {db.name}
-              </option>
-            ))}
-          </select>
+            options={dbs.map((db) => ({
+              value: db.name,
+              label: db.name,
+            }))}
+          />
 
           <button
+            type="button"
             onClick={() => refreshAutocompleteSchema(true)}
             disabled={!connId || !connectedIds.has(connId) || schemaRefreshing}
             title={`Refresh Autocomplete Schema (${schemaTableCount} tables/views)`}
-            className="h-7 px-2 rounded border border-[var(--border-strong)] hover:bg-[var(--surface-hover)] disabled:opacity-40 flex items-center gap-1 text-zinc-600 dark:text-zinc-300"
+            className="h-7 px-2 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--surface-input)] hover:bg-[var(--surface-hover)] disabled:opacity-40 flex items-center gap-1 text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${schemaRefreshing ? "animate-spin" : ""}`} />
           </button>
@@ -1629,12 +1628,12 @@ export const QueryEditor: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
                           onMouseEnter={() => rangeSel.handleColHeaderMouseEnter(idx)}
                           onDoubleClick={() => toggleResultSort(idx)}
                           title="Click/drag to select column • Double-click to sort"
-                          className={`relative px-2.5 py-1 font-semibold border-r border-[var(--border-subtle)] whitespace-nowrap cursor-pointer select-none transition-colors ${
+                          className={`relative px-2.5 py-1.5 font-semibold border-r border-[var(--border-subtle)] whitespace-nowrap cursor-pointer select-none transition-colors ${
                             isColSel
-                              ? "bg-indigo-500/25 text-indigo-700 dark:text-indigo-200"
+                              ? "bg-[var(--accent-subtle)] text-[var(--accent-text)]"
                               : isColHighlight
-                              ? "bg-indigo-500/10 text-indigo-600 dark:text-indigo-300"
-                              : "hover:bg-[var(--surface-hover)]"
+                              ? "text-[var(--text-primary)] after:absolute after:inset-x-0 after:bottom-0 after:h-[2px] after:bg-[var(--accent)]"
+                              : "text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
                           }`}
                         >
                           <div className="flex items-center justify-between gap-1 pr-1.5">
