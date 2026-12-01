@@ -49,7 +49,11 @@ import { SyncWizard } from "./components/SyncWizard";
 import { TableDesigner } from "./components/TableDesigner";
 import { ToastContainer } from "./components/ToastContainer";
 import { VisualQueryBuilder } from "./components/VisualQueryBuilder";
-import { useWorkbenchStore, type WorkbenchTab } from "./store/useWorkbenchStore";
+import {
+  hasActiveDbContext,
+  useWorkbenchStore,
+  type WorkbenchTab,
+} from "./store/useWorkbenchStore";
 
 const renderTabIcon = (kind: WorkbenchTab["kind"]) => {
   switch (kind) {
@@ -160,10 +164,14 @@ export function App() {
     closeUnsavedCloseModal,
     openTab,
     connections,
+    connectedIds,
+    browserContext,
     activeConnectionId,
     setCommandPaletteOpen,
     bootstrap,
   } = useWorkbenchStore();
+
+  const hasActiveDb = hasActiveDbContext(browserContext, connectedIds);
 
   // Chrome-like tab drag-and-drop, overflow controls & context menu state
   const tabBarRef = useRef<HTMLDivElement | null>(null);
@@ -487,15 +495,30 @@ export function App() {
 
       if (key === "k") {
         e.preventDefault();
-        setCommandPaletteOpen(true);
+        if (hasActiveDb) {
+          setCommandPaletteOpen(true);
+        }
       } else if (!e.shiftKey && key === "t") {
         e.preventDefault();
-        openTab({
-          kind: "query",
-          title: "New Query",
-          connectionId: activeConnectionId ?? undefined,
-          sql: "",
-        });
+        if (!hasActiveDb) return;
+        const activeConn = connections.find((c) => c.id === browserContext.connectionId);
+        if (activeConn?.engine === "mongodb") {
+          openTab({
+            kind: "mongo_query",
+            title: `MQL — ${activeConn.name}`,
+            connectionId: activeConn.id,
+            database: browserContext.database ?? activeConn.database ?? undefined,
+            mongoMode: "mql",
+          });
+        } else {
+          openTab({
+            kind: "query",
+            title: activeConn ? `Query — ${activeConn.name}` : "New Query",
+            connectionId: browserContext.connectionId ?? activeConnectionId ?? undefined,
+            database: browserContext.database ?? activeConn?.database ?? undefined,
+            sql: "-- Write SQL here (Ctrl+Enter to execute)\n",
+          });
+        }
       } else if (e.shiftKey && key === "w") {
         e.preventDefault();
         requestCloseAllTabs();
@@ -507,6 +530,9 @@ export function App() {
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [
+    hasActiveDb,
+    connections,
+    browserContext,
     setCommandPaletteOpen,
     openTab,
     activeConnectionId,

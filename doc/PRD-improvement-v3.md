@@ -21,8 +21,8 @@ Setelah iterasi v2 menyelesaikan visual & alur kerja Navicat Premium 3-pane, pen
 
 | Phase | Fokus Utama | Status |
 | :---: | :--- | :---: |
-| **Phase 1** | Strict Connection & Active-DB Menu/Shortcut Gating (`NavicatToolbar`, `App`, `useWorkbenchStore`) | ⬜ Belum Dimulai |
-| **Phase 2** | Unified 2D Spreadsheet Grid Selection (`useTableRangeSelection` di `DataViewer`, `QueryEditor`, `MongoViewer`) | ⬜ Belum Dimulai |
+| **Phase 1** | Strict Connection & Active-DB Menu/Shortcut Gating (`NavicatToolbar`, `App`, `useWorkbenchStore`) | ✅ Selesai |
+| **Phase 2** | Unified 2D Spreadsheet Grid Selection (`useTableRangeSelection` di `DataViewer`, `QueryEditor`, `MongoViewer`) | ✅ Selesai |
 | **Phase 3** | SQL File Import Engine Hardening, Live Progress/Console Log, Import Wizard Integration & Native CLI Streaming | ⬜ Belum Dimulai |
 | **Phase 4** | MongoDB Full Connectivity Overhaul (SRV/Atlas, AuthSource, DirectConnection, SSH, Limited-Priv, URI Mode UI) | ⬜ Belum Dimulai |
 
@@ -30,8 +30,8 @@ Setelah iterasi v2 menyelesaikan visual & alur kerja Navicat Premium 3-pane, pen
 
 | # | Kebutuhan (`doc/improvement-v3.md`) | Area / Komponen Utama | Target Phase | Status |
 | :-: | :--- | :--- | :---: | :---: |
-| 1 | Pada awal belum konek apapun semua menu mati yg nyala hanya menu connection *(v3 #1)* | `NavicatToolbar.tsx`, `App.tsx`, `useWorkbenchStore.ts` | **Phase 1** | ⬜ |
-| 2 | Di table bisa blok vertical atau horizontal & bisa blok pakai `Shift + arah panah` *(v3 #2)* | `src/hooks/useTableRangeSelection.ts` (baru), `DataViewer.tsx`, `QueryEditor.tsx`, `MongoViewer.tsx` | **Phase 2** | ⬜ |
+| 1 | Pada awal belum konek apapun semua menu mati yg nyala hanya menu connection *(v3 #1)* | `NavicatToolbar.tsx`, `App.tsx`, `useWorkbenchStore.ts` | **Phase 1** | ✅ |
+| 2 | Di table bisa blok vertical atau horizontal & bisa blok pakai `Shift + arah panah` *(v3 #2)* | `src/hooks/useTableRangeSelection.ts` (baru), `DataViewer.tsx`, `QueryEditor.tsx`, `MongoViewer.tsx` | **Phase 2** | ✅ |
 | 3 | Import pakai file `.sql` jelas jalan/progress/error-nya *(v3 #3)* | `dump.rs`, `import_export.rs`, `native_cli.rs`, `manager.rs`, `src-tauri/src/lib.rs`, `DumpBackupWizard.tsx`, `ImportExportWizard.tsx`, `SqlFileRunnerPanel.tsx` (baru) | **Phase 3** | ⬜ |
 | 4 | Perbaikan koneksi ke MongoDB error *(v3 #4)* | `mongodb.rs`, `uri.rs`, `models.rs`, `manager.rs`, `src-tauri/src/lib.rs`, `ConnectionModal.tsx`, `dba.ts` | **Phase 4** | ⬜ |
 
@@ -380,14 +380,14 @@ flowchart TD
 ### Phase 1 — Strict Connection & Active-DB Menu/Shortcut Gating
 *Target: Saat aplikasi baru dibuka (belum konek & belum memilih database), seluruh menu DB/Tool dan shortcut `Ctrl+T`/`Ctrl+K` mati serempak; yang aktif hanya `Connection`, kontrol tampilan/window, `File -> New Connection/Exit`, dan sidebar.*
 
-- [ ] **Context Cleanup on Disconnect (`src/store/useWorkbenchStore.ts`):**
-  - [ ] Pastikan `disconnectFrom(connectionId)` mereset `browserContext` (`connectionId: null, database: null, schema: null`) dan `activeConnectionId: null` jika koneksi yang diputus adalah koneksi aktif.
-- [ ] **NavicatToolbar Gating (`src/components/NavicatToolbar.tsx`):**
-  - [ ] Gunakan `hasActiveDbContext` secara seragam untuk menonaktifkan `New Query`, `Table`, `View`, `Function`, `Trigger`, `Query`, `Model`, `Backup`, `Sync`, `Transfer`, `Import/Export`, `Tools ▾`, tombol `Quick Jump...`, item DB di menu `File` (`New Query`, `Save`, `Save As...`), `Edit` (`Format SQL`, `Find / Quick Jump...`), dan seluruh item di menu `Tools`.
-  - [ ] Biarkan tetap aktif: `Connection ▾`, `File -> New Connection` & `Exit`, `Edit -> Cut/Copy/Paste`, seluruh menu `View`, kontrol Zoom/Split/Theme/Panel, dan Window Controls.
-  - [ ] Tambahkan tooltip informatif pada tombol/item disabled dan tutup dropdown aktif bila `hasActiveDbContext` berubah menjadi `false`.
-- [ ] **Global Shortcut Guard (`src/App.tsx`):**
-  - [ ] Guard `Ctrl+T` dan `Ctrl+K` agar hanya berjalan saat `hasActiveDbContext === true`.
+- [x] **Context Cleanup on Disconnect (`src/store/useWorkbenchStore.ts`):**
+  - [x] Pastikan `disconnectFrom(connectionId)` mereset `browserContext` (`connectionId: null, database: null, schema: null`) dan `activeConnectionId: null` jika koneksi yang diputus adalah koneksi aktif.
+- [x] **NavicatToolbar Gating (`src/components/NavicatToolbar.tsx`):**
+  - [x] Gunakan `hasActiveDbContext` secara seragam untuk menonaktifkan `New Query`, `Table`, `View`, `Function`, `Trigger`, `Query`, `Model`, `Backup`, `Sync`, `Transfer`, `Import/Export`, `Tools ▾`, tombol `Quick Jump...`, item DB di menu `File` (`New Query`, `Save`, `Save As...`), `Edit` (`Format SQL`, `Find / Quick Jump...`), dan seluruh item di menu `Tools`.
+  - [x] Biarkan tetap aktif: `Connection ▾`, `File -> New Connection` & `Exit`, `Edit -> Cut/Copy/Paste`, seluruh menu `View`, kontrol Zoom/Split/Theme/Panel, dan Window Controls.
+  - [x] Tambahkan tooltip informatif pada tombol/item disabled dan tutup dropdown aktif bila `hasActiveDbContext` berubah menjadi `false`.
+- [x] **Global Shortcut Guard (`src/App.tsx`):**
+  - [x] Guard `Ctrl+T` dan `Ctrl+K` agar hanya berjalan saat `hasActiveDbContext === true`.
 
 **Kriteria Selesai (Acceptance Criteria) Phase 1:**
 - Pada startup sebelum konek & memilih database, hanya `Connection`, `View`/Theme/Zoom/Panel, `File -> New Connection/Exit`, dan window controls yang dapat diklik; `Ctrl+T` dan `Ctrl+K` tidak membuka tab/modal.
@@ -398,15 +398,15 @@ flowchart TD
 ### Phase 2 — Unified 2D Spreadsheet Grid Selection (`DataViewer`, `QueryEditor`, `MongoViewer`)
 *Target: Blok sel vertikal, horizontal, maupun persegi dengan mouse drag & `Shift + Panah` berjalan mulus dan seragam di ketiga grid tabel, lengkap dengan fitur spreadsheet harian.*
 
-- [ ] **Shared Selection Hook (`src/hooks/useTableRangeSelection.ts`):**
-  - [ ] Implementasikan state `anchor`, `focus`, `selectedRows` (gutter `#`), `selectedCols` (header), normalisasi matriks terpilih, `isCellSelected`, `getSelectionBounds`, `getSelectionStats` (count, non-null, sum, avg, min, max).
-  - [ ] Implementasikan mouse drag handler (dengan `preventDefault` anti text-selection hijack + auto-scroll `rAF` saat mendekati tepi container), `Shift+Klik`, klik/drag gutter nomor baris `#`, serta keyboard handler (`Arrow`, `Shift+Arrow`, `Ctrl+Shift+Arrow`, `Ctrl+A`, `Escape`).
-- [ ] **Integrasi `DataViewer.tsx`:**
-  - [ ] Terapkan `select-none` pada grid non-editing & migrasikan seleksi ke `useTableRangeSelection`.
-  - [ ] Tambahkan klik/drag gutter `#` untuk blok baris penuh, `Delete`/`Backspace` untuk batch-stage `NULL` (non-read-only), pertahankan blok saat klik kanan di dalam seleksi, dan tampilkan pill ringkasan seleksi di footer.
-- [ ] **Integrasi `QueryEditor.tsx` & `MongoViewer.tsx` (Table View):**
-  - [ ] Pasang `useTableRangeSelection` di result grid `QueryEditor` (scoped agar tidak bentrok dengan Monaco Editor & input filter) dan di `MongoViewer` Table View.
-  - [ ] Tambahkan `Ctrl+C` (TSV/raw), klik kanan Copy As (TSV, TSV w/ Headers, CSV, JSON, INSERT SQL untuk SQL) pada area blok terpilih, seleksi gutter `#`, serta pill ringkasan seleksi di footer.
+- [x] **Shared Selection Hook (`src/hooks/useTableRangeSelection.ts`):**
+  - [x] Implementasikan state `anchor`, `focus`, `selectedRows` (gutter `#`), `selectedCols` (header), normalisasi matriks terpilih, `isCellSelected`, `getSelectionBounds`, `getSelectionStats` (count, non-null, sum, avg, min, max).
+  - [x] Implementasikan mouse drag handler (dengan `preventDefault` anti text-selection hijack + auto-scroll `rAF` saat mendekati tepi container), `Shift+Klik`, klik/drag gutter nomor baris `#`, serta keyboard handler (`Arrow`, `Shift+Arrow`, `Ctrl+Shift+Arrow`, `Ctrl+A`, `Escape`).
+- [x] **Integrasi `DataViewer.tsx`:**
+  - [x] Terapkan `select-none` pada grid non-editing & migrasikan seleksi ke `useTableRangeSelection`.
+  - [x] Tambahkan klik/drag gutter `#` untuk blok baris penuh, `Delete`/`Backspace` untuk batch-stage `NULL` (non-read-only), pertahankan blok saat klik kanan di dalam seleksi, dan tampilkan pill ringkasan seleksi di footer.
+- [x] **Integrasi `QueryEditor.tsx` & `MongoViewer.tsx` (Table View):**
+  - [x] Pasang `useTableRangeSelection` di result grid `QueryEditor` (scoped agar tidak bentrok dengan Monaco Editor & input filter) dan di `MongoViewer` Table View.
+  - [x] Tambahkan `Ctrl+C` (TSV/raw), klik kanan Copy As (TSV, TSV w/ Headers, CSV, JSON, INSERT SQL untuk SQL) pada area blok terpilih, seleksi gutter `#`, serta pill ringkasan seleksi di footer.
 
 **Kriteria Selesai (Acceptance Criteria) Phase 2:**
 - Drag vertikal, horizontal, maupun persegi dengan mouse dan `Shift + Panah` bekerja mulus di `DataViewer`, `QueryEditor` Result Grid, dan `MongoViewer` Table View tanpa terganggu native text-selection.

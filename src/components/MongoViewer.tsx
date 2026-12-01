@@ -5,6 +5,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Code2,
+  Copy,
   Edit3,
   Layers,
   ListTree,
@@ -19,8 +20,17 @@ import {
   X,
   Zap,
 } from "lucide-react";
+import {
+  formatCsv,
+  formatJson,
+  formatRawClipboardValue,
+  formatTsv,
+} from "../lib/gridFormatters";
 import { api, formatApiError } from "../lib/tauri";
+import { useTableRangeSelection } from "../hooks/useTableRangeSelection";
 import { useWorkbenchStore, type WorkbenchTab } from "../store/useWorkbenchStore";
+import { ContextMenu } from "./ContextMenu";
+import { SelectionStatsPill } from "./SelectionStatsPill";
 import type { MongoDocChange } from "../types/dba";
 
 const JsonTreeNode: React.FC<{
@@ -174,6 +184,13 @@ export const MongoViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
     rawJson: string;
   } | null>(null);
   const [previewOpsModal, setPreviewOpsModal] = useState<string | null>(null);
+  const [tableMenu, setTableMenu] = useState<{
+    x: number;
+    y: number;
+    rowIdx: number;
+    colIdx: number;
+  } | null>(null);
+  const tableScrollRef = useRef<HTMLDivElement>(null);
 
   const fetchDocs = useCallback(async () => {
     if (!tab.connectionId || !collection) return;
@@ -315,6 +332,127 @@ export const MongoViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
     }
     return arr;
   }, [docs]);
+
+  const rangeSel = useTableRangeSelection({
+    rowCount: docs.length,
+    colCount: flatColumns.length,
+    scrollContainerRef: tableScrollRef,
+    onActiveCellChange: (coord) => {
+      if (coord) {
+        const doc = stagedUpdates[coord.row] ?? docs[coord.row];
+        const col = flatColumns[coord.col];
+        if (doc && col) {
+          setInspectedCell({
+            column: col,
+            dataType: "bson",
+            value: doc[col],
+          });
+        }
+      }
+    },
+  });
+
+  useEffect(() => {
+    rangeSel.clearSelection();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [docs, viewMode]);
+
+  const tableSelectionStats = useMemo(
+    () =>
+      viewMode === "table"
+        ? rangeSel.computeSelectionStats((r, c) => {
+            const doc = stagedUpdates[r] ?? docs[r];
+            const col = flatColumns[c];
+            return doc && col ? doc[col] ?? null : null;
+          })
+        : null,
+    [viewMode, rangeSel.computeSelectionStats, stagedUpdates, docs, flatColumns]
+  );
+
+  const copyMongoText = useCallback(
+    async (text: string, label: string) => {
+      try {
+        await navigator.clipboard.writeText(text);
+        addLog("info", `Copied ${label} to clipboard`, undefined, true);
+      } catch (err) {
+        addLog("warn", `Clipboard copy failed: ${String(err)}`);
+      }
+    },
+    [addLog]
+  );
+
+  const copyMongoSelection = useCallback(
+    (format: "tsv" | "tsv_headers" | "csv" | "json") => {
+      const { rowIndices, colIndices } = rangeSel.selectedIndices;
+      if (rowIndices.length === 0 || colIndices.length === 0) return;
+
+      if (format === "tsv" && rowIndices.length === 1 && colIndices.length === 1) {
+        const doc = stagedUpdates[rowIndices[0]] ?? docs[rowIndices[0]];
+        const col = flatColumns[colIndices[0]];
+        const val = doc && col ? doc[col] : null;
+        copyMongoText(formatRawClipboardValue(val), "cell value");
+        return;
+      }
+
+      const colNames = colIndices.map((c) => flatColumns[c] ?? `col_${c}`);
+      const matrix = rowIndices.map((r) => {
+        const doc = stagedUpdates[r] ?? docs[r];
+        return colIndices.map((c) => {
+          const col = flatColumns[c];
+          return doc && col ? doc[col] ?? null : null;
+        });
+      });
+
+      if (format === "tsv") {
+        copyMongoText(formatTsv(matrix, colNames, false), "selection (TSV)");
+      } else if (format === "tsv_headers") {
+        copyMongoText(formatTsv(matrix, colNames, true), "selection with headers (TSV)");
+      } else if (format === "csv") {
+        copyMongoText(formatCsv(matrix, colNames, true), "selection (CSV)");
+      } else if (format === "json") {
+        copyMongoText(formatJson(matrix, colNames), "selection (JSON)");
+      }
+    },
+    [rangeSel.selectedIndices, stagedUpdates, docs, flatColumns, copyMongoText]
+  );
+
+  // Scoped keyboard navigation & 2D range selection in Table View
+  useEffect(() => {
+    if (activeTabId !== tab.id || viewMode !== "table") return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (editorModal || previewOpsModal || tableMenu) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      const mod = e.ctrlKey || e.metaKey;
+      if (mod && !e.shiftKey && e.key.toLowerCase() === "c") {
+        if (rangeSel.selectedCellCount > 0) {
+          e.preventDefault();
+          copyMongoSelection("tsv");
+        }
+        return;
+      }
+      rangeSel.handleGridKeyDown(e);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [
+    activeTabId,
+    tab.id,
+    viewMode,
+    editorModal,
+    previewOpsModal,
+    tableMenu,
+    rangeSel,
+    copyMongoSelection,
+  ]);
 
   const buildChanges = useCallback((): MongoDocChange[] => {
     const changes: MongoDocChange[] = [];
@@ -700,7 +838,7 @@ export const MongoViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
       )}
 
       {/* Main Content */}
-      <div className="flex-1 overflow-auto p-2.5 space-y-2">
+      <div ref={tableScrollRef} className="flex-1 overflow-auto p-2.5 space-y-2">
         {/* Staged Inserts */}
         {stagedInserts.map((ins, i) => (
           <div
@@ -725,20 +863,38 @@ export const MongoViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
         ))}
 
         {viewMode === "table" ? (
-          <table className="w-max min-w-full border-collapse text-left">
-            <thead className="sticky top-0 bg-[var(--surface-panel)] border-b border-[var(--border-subtle)]">
+          <table className="w-max min-w-full border-collapse text-left select-none">
+            <thead className="sticky top-0 z-20 bg-[var(--surface-panel)] border-b border-[var(--border-subtle)]">
               <tr>
-                <th className="px-2 py-1.5 text-zinc-500 border-r border-[var(--border-subtle)] w-16">
+                <th
+                  onClick={() => rangeSel.selectAll()}
+                  title="Select all cells (Ctrl+A)"
+                  className="sticky left-0 z-30 px-2 py-1.5 text-zinc-500 bg-[var(--surface-panel)] hover:bg-[var(--surface-hover)] border-r border-[var(--border-subtle)] w-16 cursor-pointer select-none"
+                >
                   #
                 </th>
-                {flatColumns.map((col) => (
-                  <th
-                    key={col}
-                    className="px-2.5 py-1.5 font-semibold border-r border-[var(--border-subtle)] whitespace-nowrap font-mono"
-                  >
-                    {col}
-                  </th>
-                ))}
+                {flatColumns.map((col, cIdx) => {
+                  const isColSel = rangeSel.selectedCols.has(cIdx);
+                  const isColHighlight = rangeSel.isColHighlighted(cIdx);
+                  return (
+                    <th
+                      key={col}
+                      data-grid-col-header=""
+                      data-col={cIdx}
+                      onMouseDown={(e) => rangeSel.handleColHeaderMouseDown(e, cIdx)}
+                      onMouseEnter={() => rangeSel.handleColHeaderMouseEnter(cIdx)}
+                      className={`px-2.5 py-1.5 font-semibold border-r border-[var(--border-subtle)] whitespace-nowrap font-mono cursor-pointer select-none transition-colors ${
+                        isColSel
+                          ? "bg-indigo-500/25 text-indigo-700 dark:text-indigo-200"
+                          : isColHighlight
+                          ? "bg-indigo-500/10 text-indigo-600 dark:text-indigo-300"
+                          : "hover:bg-[var(--surface-hover)]"
+                      }`}
+                    >
+                      {col}
+                    </th>
+                  );
+                })}
               </tr>
             </thead>
             <tbody>
@@ -746,6 +902,8 @@ export const MongoViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
                 const isDeleted = stagedDeletes.has(idx);
                 const patched = stagedUpdates[idx];
                 const doc = patched ?? origDoc;
+                const isRowSel = rangeSel.selectedRows.has(idx);
+                const isRowHighlight = rangeSel.isRowHighlighted(idx);
                 return (
                   <tr
                     key={idx}
@@ -757,33 +915,47 @@ export const MongoViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
                         : "hover:bg-[var(--surface-hover)]"
                     }`}
                   >
-                    <td className="px-2 py-1 border-r border-[var(--border-subtle)] font-mono text-zinc-500">
+                    <td
+                      data-grid-row-header=""
+                      data-row={idx}
+                      onMouseDown={(e) => rangeSel.handleRowHeaderMouseDown(e, idx)}
+                      onMouseEnter={() => rangeSel.handleRowHeaderMouseEnter(idx)}
+                      className={`sticky left-0 z-10 px-2 py-1 border-r border-[var(--border-subtle)] font-mono cursor-pointer select-none transition-colors ${
+                        isRowSel
+                          ? "bg-indigo-500/25 text-indigo-700 dark:text-indigo-200 font-semibold"
+                          : isRowHighlight
+                          ? "bg-indigo-500/10 text-indigo-500 dark:text-indigo-300"
+                          : "text-zinc-500 bg-[var(--surface-panel)] hover:bg-[var(--surface-hover)]"
+                      }`}
+                    >
                       <div className="flex items-center gap-1">
                         <span>{(page - 1) * pageSize + idx + 1}</span>
                         {!isReadOnly && (
                           <>
                             <button
-                              onClick={() =>
+                              onClick={(e) => {
+                                e.stopPropagation();
                                 setEditorModal({
                                   mode: "edit",
                                   rowIdx: idx,
                                   rawJson: JSON.stringify(doc, null, 2),
-                                })
-                              }
+                                });
+                              }}
                               className="text-zinc-500 hover:text-indigo-400"
                               title="Edit Document JSON"
                             >
                               <Edit3 className="w-3 h-3" />
                             </button>
                             <button
-                              onClick={() =>
+                              onClick={(e) => {
+                                e.stopPropagation();
                                 setStagedDeletes((prev) => {
                                   const next = new Set(prev);
                                   if (next.has(idx)) next.delete(idx);
                                   else next.add(idx);
                                   return next;
-                                })
-                              }
+                                });
+                              }}
                               className="text-zinc-500 hover:text-red-400"
                               title="Delete Document"
                             >
@@ -793,21 +965,38 @@ export const MongoViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
                         )}
                       </div>
                     </td>
-                    {flatColumns.map((col) => (
-                      <td
-                        key={col}
-                        onClick={() =>
-                          setInspectedCell({
-                            column: col,
-                            dataType: "bson",
-                            value: doc[col],
-                          })
-                        }
-                        className="px-2.5 py-1 border-r border-[var(--border-subtle)] font-mono max-w-[280px] truncate cursor-pointer"
-                      >
-                        {formatFlatCell(doc[col])}
-                      </td>
-                    ))}
+                    {flatColumns.map((col, cIdx) => {
+                      const inSelection = rangeSel.isCellSelected(idx, cIdx);
+                      const isFocus = rangeSel.isCellFocus(idx, cIdx);
+                      const edgeClasses = rangeSel.getCellEdgeClasses(idx, cIdx);
+                      return (
+                        <td
+                          key={col}
+                          data-grid-cell=""
+                          data-row={idx}
+                          data-col={cIdx}
+                          onMouseDown={(e) => rangeSel.handleCellMouseDown(e, idx, cIdx)}
+                          onMouseEnter={() => rangeSel.handleCellMouseEnter(idx, cIdx)}
+                          onContextMenu={(e) => {
+                            e.preventDefault();
+                            rangeSel.handleCellContextMenu(idx, cIdx);
+                            setTableMenu({
+                              x: e.clientX,
+                              y: e.clientY,
+                              rowIdx: idx,
+                              colIdx: cIdx,
+                            });
+                          }}
+                          className={`px-2.5 py-1 border-r border-[var(--border-subtle)] font-mono max-w-[280px] truncate cursor-pointer select-none ${
+                            inSelection ? "bg-indigo-500/20" : ""
+                          } ${edgeClasses} ${
+                            isFocus ? "ring-2 ring-inset ring-indigo-500" : ""
+                          }`}
+                        >
+                          {formatFlatCell(doc[col])}
+                        </td>
+                      );
+                    })}
                   </tr>
                 );
               })}
@@ -884,11 +1073,97 @@ export const MongoViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
         )}
       </div>
 
+      {/* Table View Context Menu */}
+      {tableMenu && (() => {
+        const doc = stagedUpdates[tableMenu.rowIdx] ?? docs[tableMenu.rowIdx];
+        const col = flatColumns[tableMenu.colIdx];
+        if (!doc || !col) return null;
+        const cellVal = doc[col];
+        const multiActive = rangeSel.hasMultiSelection;
+        return (
+          <ContextMenu
+            x={tableMenu.x}
+            y={tableMenu.y}
+            onClose={() => setTableMenu(null)}
+            className="w-60"
+          >
+            {multiActive && (
+              <>
+                <button
+                  onClick={() => {
+                    copyMongoSelection("tsv");
+                    setTableMenu(null);
+                  }}
+                  className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] flex items-center gap-2"
+                >
+                  <Copy className="w-3.5 h-3.5 text-indigo-400" />
+                  Copy Selected (TSV)
+                </button>
+                <button
+                  onClick={() => {
+                    copyMongoSelection("tsv_headers");
+                    setTableMenu(null);
+                  }}
+                  className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] flex items-center gap-2"
+                >
+                  <Copy className="w-3.5 h-3.5 text-indigo-400" />
+                  Copy Selected with Headers
+                </button>
+                <button
+                  onClick={() => {
+                    copyMongoSelection("csv");
+                    setTableMenu(null);
+                  }}
+                  className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] flex items-center gap-2"
+                >
+                  <Copy className="w-3.5 h-3.5 text-indigo-400" />
+                  Copy Selected as CSV
+                </button>
+                <button
+                  onClick={() => {
+                    copyMongoSelection("json");
+                    setTableMenu(null);
+                  }}
+                  className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] flex items-center gap-2"
+                >
+                  <Copy className="w-3.5 h-3.5 text-indigo-400" />
+                  Copy Selected as JSON
+                </button>
+                <div className="my-1 border-t border-[var(--border-subtle)]" />
+              </>
+            )}
+            <button
+              onClick={() => {
+                copyMongoText(formatRawClipboardValue(cellVal), "cell value");
+                setTableMenu(null);
+              }}
+              className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] flex items-center gap-2"
+            >
+              <Copy className="w-3.5 h-3.5 text-zinc-400" />
+              Copy Cell Value
+            </button>
+            <button
+              onClick={() => {
+                copyMongoText(JSON.stringify(doc, null, 2), "document JSON");
+                setTableMenu(null);
+              }}
+              className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] flex items-center gap-2"
+            >
+              <Copy className="w-3.5 h-3.5 text-zinc-400" />
+              Copy Document as JSON
+            </button>
+          </ContextMenu>
+        );
+      })()}
+
       {/* Pagination Footer */}
-      <div className="px-3 py-1.5 border-t border-[var(--border-subtle)] bg-[var(--surface-panel)] flex items-center justify-between text-zinc-500">
-        <span>
-          {docs.length} / {totalCount.toLocaleString()} documents • {executionMs}ms
-        </span>
+      <div className="px-3 py-1.5 border-t border-[var(--border-subtle)] bg-[var(--surface-panel)] flex flex-wrap items-center justify-between gap-2 text-zinc-500">
+        <div className="flex items-center gap-2 flex-wrap">
+          <span>
+            {docs.length} / {totalCount.toLocaleString()} documents • {executionMs}ms
+          </span>
+          <SelectionStatsPill stats={tableSelectionStats} />
+        </div>
         <div className="flex items-center gap-2">
           <select
             value={pageSize}

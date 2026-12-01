@@ -41,6 +41,16 @@ export interface BrowserContext {
   category: "all" | "table" | "view" | "function" | "trigger" | "query";
 }
 
+export const hasActiveDbContext = (
+  browserContext: Pick<BrowserContext, "connectionId" | "database">,
+  connectedIds: Set<string>
+): boolean =>
+  Boolean(
+    browserContext.connectionId &&
+      browserContext.database &&
+      connectedIds.has(browserContext.connectionId)
+  );
+
 export interface CopiedDbObject {
   connectionId: string;
   database: string;
@@ -1031,11 +1041,11 @@ export const useWorkbenchStore = create<WorkbenchStore>((set, get) => ({
             ? { connectionId: null, database: null, schema: null, category: "table" as const }
             : s.browserContext;
 
-        // Reset activeConnectionId if it pointed to this connection
+        // Reset activeConnectionId to null if it pointed to this connection
         const nextActiveConnId =
-          s.activeConnectionId === connectionId
-            ? Array.from(nextConnected)[0] ?? null
-            : s.activeConnectionId;
+          s.activeConnectionId === connectionId ? null : s.activeConnectionId;
+
+        const nextHasActiveDb = hasActiveDbContext(nextBrowserContext, nextConnected);
 
         // Clear cached databases, schemas, and objects for this connection
         const nextDatabasesByConn = { ...s.databasesByConn };
@@ -1063,6 +1073,7 @@ export const useWorkbenchStore = create<WorkbenchStore>((set, get) => ({
           splitMode: nextSplitMode,
           browserContext: nextBrowserContext,
           activeConnectionId: nextActiveConnId,
+          commandPaletteOpen: nextHasActiveDb ? s.commandPaletteOpen : false,
           databasesByConn: nextDatabasesByConn,
           schemasByConnDb: nextSchemasByConnDb,
           objectsByKey: nextObjectsByKey,

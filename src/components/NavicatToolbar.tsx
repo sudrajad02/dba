@@ -38,7 +38,7 @@ import {
   X,
   Zap,
 } from "lucide-react";
-import { useWorkbenchStore } from "../store/useWorkbenchStore";
+import { hasActiveDbContext, useWorkbenchStore } from "../store/useWorkbenchStore";
 import { ContextMenu } from "./ContextMenu";
 import type { DbEngine } from "../types/dba";
 
@@ -120,6 +120,11 @@ export const NavicatToolbar: React.FC = () => {
   } = useWorkbenchStore();
 
   const activeConn = connections.find((c) => c.id === activeConnectionId);
+  const contextConn =
+    connections.find((c) => c.id === browserContext.connectionId) ?? activeConn;
+  const hasActiveDb = hasActiveDbContext(browserContext, connectedIds);
+  const isMongoContext = contextConn?.engine === "mongodb";
+  const dbGateTooltip = "Connect to a server and select a database first";
   const isProd = activeConn?.environment === "production";
   const [isMaximized, setIsMaximized] = useState(false);
   const [openMenu, setOpenMenu] = useState<{
@@ -128,6 +133,12 @@ export const NavicatToolbar: React.FC = () => {
     y: number;
   } | null>(null);
   const ribbonRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!hasActiveDb) {
+      setOpenMenu(null);
+    }
+  }, [hasActiveDb]);
 
   useEffect(() => {
     let unlisten: (() => void) | undefined;
@@ -202,21 +213,22 @@ export const NavicatToolbar: React.FC = () => {
   };
 
   const handleNewQuery = () => {
-    if (activeConn?.engine === "mongodb") {
+    if (!hasActiveDb) return;
+    if (contextConn?.engine === "mongodb") {
       openTab({
         kind: "mongo_query",
-        title: `MQL — ${activeConn.name}`,
-        connectionId: activeConn.id,
-        database: browserContext.database ?? activeConn.database ?? undefined,
+        title: `MQL — ${contextConn.name}`,
+        connectionId: contextConn.id,
+        database: browserContext.database ?? contextConn.database ?? undefined,
         mongoMode: "mql",
       });
       return;
     }
     openTab({
       kind: "query",
-      title: activeConn ? `Query — ${activeConn.name}` : "New Query",
-      connectionId: activeConn?.id,
-      database: browserContext.database ?? activeConn?.database ?? undefined,
+      title: contextConn ? `Query — ${contextConn.name}` : "New Query",
+      connectionId: contextConn?.id,
+      database: browserContext.database ?? contextConn?.database ?? undefined,
       sql: "-- Write SQL here (Ctrl+Enter to execute)\n",
     });
   };
@@ -233,9 +245,10 @@ export const NavicatToolbar: React.FC = () => {
       | "charts"
       | "data_gen"
   ) => {
+    if (!hasActiveDb) return;
     const base = {
-      connectionId: activeConn?.id,
-      database: browserContext.database ?? activeConn?.database ?? undefined,
+      connectionId: contextConn?.id,
+      database: browserContext.database ?? contextConn?.database ?? undefined,
       schema: browserContext.schema ?? undefined,
     };
     switch (kind) {
@@ -261,16 +274,16 @@ export const NavicatToolbar: React.FC = () => {
         openTab({
           kind,
           title: "Automation",
-          connectionId: activeConn?.id,
-          database: browserContext.database ?? activeConn?.database ?? undefined,
+          connectionId: contextConn?.id,
+          database: browserContext.database ?? contextConn?.database ?? undefined,
         });
         break;
       case "charts":
         openTab({
           kind,
           title: "Charts Dashboard",
-          connectionId: activeConn?.id,
-          database: browserContext.database ?? activeConn?.database ?? undefined,
+          connectionId: contextConn?.id,
+          database: browserContext.database ?? contextConn?.database ?? undefined,
         });
         break;
       case "data_gen":
@@ -281,6 +294,13 @@ export const NavicatToolbar: React.FC = () => {
 
   const isObjectsActive = activeTabId === "objects";
   const hasClosableTabs = tabs.some((t) => t.id !== "objects");
+  const activeTab = tabs.find((t) => t.id === activeTabId);
+  const hasActiveEditorTab = Boolean(
+    activeTab &&
+      ["query", "mongo_query", "table", "designer", "object_designer", "mongo_designer"].includes(
+        activeTab.kind
+      )
+  );
 
   return (
     <header className="flex flex-col shrink-0 select-none">
@@ -322,21 +342,27 @@ export const NavicatToolbar: React.FC = () => {
                 { key: "view", label: "View" },
                 { key: "tools", label: "Tools" },
               ] as const
-            ).map((item) => (
-              <button
-                key={item.key}
-                type="button"
-                onClick={(e) => openDropdownFromButton(item.key, e)}
-                onMouseEnter={(e) => handleMenuHoverSwitch(item.key, e)}
-                className={`h-6 px-2 rounded text-[0.78rem] transition cursor-pointer ${
-                  openMenu?.key === item.key
-                    ? "bg-indigo-500/20 text-indigo-500 dark:text-indigo-300 font-medium"
-                    : "text-zinc-700 dark:text-zinc-300 hover:bg-[var(--surface-hover)]"
-                }`}
-              >
-                {item.label}
-              </button>
-            ))}
+            ).map((item) => {
+              const isToolsDimmed = item.key === "tools" && !hasActiveDb;
+              return (
+                <button
+                  key={item.key}
+                  type="button"
+                  title={isToolsDimmed ? dbGateTooltip : undefined}
+                  onClick={(e) => openDropdownFromButton(item.key, e)}
+                  onMouseEnter={(e) => handleMenuHoverSwitch(item.key, e)}
+                  className={`h-6 px-2 rounded text-[0.78rem] transition cursor-pointer ${
+                    openMenu?.key === item.key
+                      ? "bg-indigo-500/20 text-indigo-500 dark:text-indigo-300 font-medium"
+                      : isToolsDimmed
+                      ? "text-zinc-500 dark:text-zinc-500 opacity-65 hover:bg-[var(--surface-hover)]"
+                      : "text-zinc-700 dark:text-zinc-300 hover:bg-[var(--surface-hover)]"
+                  }`}
+                >
+                  {item.label}
+                </button>
+              );
+            })}
           </nav>
 
           {/* Active Connection / Database / Schema Breadcrumb */}
@@ -374,8 +400,10 @@ export const NavicatToolbar: React.FC = () => {
         <div className="flex items-center gap-1 shrink-0">
           <button
             type="button"
-            onClick={() => setCommandPaletteOpen(true)}
-            className="h-6 px-2 rounded border border-[var(--border-strong)] bg-[var(--surface-panel)] text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200 flex items-center gap-1.5 cursor-pointer"
+            disabled={!hasActiveDb}
+            title={hasActiveDb ? "Quick Jump (Ctrl+K)" : dbGateTooltip}
+            onClick={() => hasActiveDb && setCommandPaletteOpen(true)}
+            className="h-6 px-2 rounded border border-[var(--border-strong)] bg-[var(--surface-panel)] text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:text-zinc-500 flex items-center gap-1.5 cursor-pointer"
           >
             <Search className="w-3 h-3" />
             <span className="hidden sm:inline">Quick Jump...</span>
@@ -554,84 +582,80 @@ export const NavicatToolbar: React.FC = () => {
         <RibbonButton
           icon={<FileCode2 className="w-4 h-4 text-indigo-500 dark:text-indigo-400" />}
           label="New Query"
-          title="New SQL / MQL Query (Ctrl+T)"
-          onClick={handleNewQuery}
+          disabled={!hasActiveDb}
+          title={hasActiveDb ? "New SQL / MQL Query (Ctrl+T)" : dbGateTooltip}
+          onClick={() => hasActiveDb && handleNewQuery()}
         />
 
         <div className="w-px h-8 bg-[var(--border-strong)] mx-1 shrink-0" />
 
         {/* Group 2: Object Categories */}
-        {(() => {
-          const hasActiveDb = Boolean(
-            browserContext.connectionId &&
-              browserContext.database &&
-              connectedIds.has(browserContext.connectionId)
-          );
-          return (
-            <>
-              <RibbonButton
-                icon={<Table2 className="w-4 h-4 text-sky-500 dark:text-sky-400" />}
-                label="Table"
-                disabled={!hasActiveDb}
-                active={hasActiveDb && isObjectsActive && browserContext.category === "table"}
-                title={
-                  hasActiveDb
-                    ? "Show Tables in Objects Pane"
-                    : "Select a database to view Tables"
-                }
-                onClick={() => hasActiveDb && setBrowserContext({ category: "table" }, true)}
-              />
-              <RibbonButton
-                icon={<Eye className="w-4 h-4 text-purple-500 dark:text-purple-400" />}
-                label="View"
-                disabled={!hasActiveDb}
-                active={hasActiveDb && isObjectsActive && browserContext.category === "view"}
-                title={
-                  hasActiveDb
-                    ? "Show Views in Objects Pane"
-                    : "Select a database to view Views"
-                }
-                onClick={() => hasActiveDb && setBrowserContext({ category: "view" }, true)}
-              />
-              <RibbonButton
-                icon={<FunctionSquare className="w-4 h-4 text-amber-500 dark:text-amber-400" />}
-                label="Function"
-                disabled={!hasActiveDb}
-                active={hasActiveDb && isObjectsActive && browserContext.category === "function"}
-                title={
-                  hasActiveDb
-                    ? "Show Functions & Procedures"
-                    : "Select a database to view Functions"
-                }
-                onClick={() => hasActiveDb && setBrowserContext({ category: "function" }, true)}
-              />
-              <RibbonButton
-                icon={<Zap className="w-4 h-4 text-orange-500 dark:text-orange-400" />}
-                label="Trigger"
-                disabled={!hasActiveDb}
-                active={hasActiveDb && isObjectsActive && browserContext.category === "trigger"}
-                title={
-                  hasActiveDb
-                    ? "Show Triggers in Objects Pane"
-                    : "Select a database to view Triggers"
-                }
-                onClick={() => hasActiveDb && setBrowserContext({ category: "trigger" }, true)}
-              />
-              <RibbonButton
-                icon={<FileCode2 className="w-4 h-4 text-indigo-500 dark:text-indigo-400" />}
-                label="Query"
-                disabled={!hasActiveDb}
-                active={hasActiveDb && isObjectsActive && browserContext.category === "query"}
-                title={
-                  hasActiveDb
-                    ? "Show Saved Queries in Objects Pane"
-                    : "Select a database to view Queries"
-                }
-                onClick={() => hasActiveDb && setBrowserContext({ category: "query" }, true)}
-              />
-            </>
-          );
-        })()}
+        <RibbonButton
+          icon={<Table2 className="w-4 h-4 text-sky-500 dark:text-sky-400" />}
+          label="Table"
+          disabled={!hasActiveDb}
+          active={hasActiveDb && isObjectsActive && browserContext.category === "table"}
+          title={hasActiveDb ? "Show Tables in Objects Pane" : dbGateTooltip}
+          onClick={() => hasActiveDb && setBrowserContext({ category: "table" }, true)}
+        />
+        <RibbonButton
+          icon={<Eye className="w-4 h-4 text-purple-500 dark:text-purple-400" />}
+          label="View"
+          disabled={!hasActiveDb}
+          active={hasActiveDb && isObjectsActive && browserContext.category === "view"}
+          title={hasActiveDb ? "Show Views in Objects Pane" : dbGateTooltip}
+          onClick={() => hasActiveDb && setBrowserContext({ category: "view" }, true)}
+        />
+        <RibbonButton
+          icon={<FunctionSquare className="w-4 h-4 text-amber-500 dark:text-amber-400" />}
+          label="Function"
+          disabled={!hasActiveDb || isMongoContext}
+          active={
+            hasActiveDb &&
+            !isMongoContext &&
+            isObjectsActive &&
+            browserContext.category === "function"
+          }
+          title={
+            !hasActiveDb
+              ? dbGateTooltip
+              : isMongoContext
+              ? "Not applicable for MongoDB"
+              : "Show Functions & Procedures"
+          }
+          onClick={() =>
+            hasActiveDb && !isMongoContext && setBrowserContext({ category: "function" }, true)
+          }
+        />
+        <RibbonButton
+          icon={<Zap className="w-4 h-4 text-orange-500 dark:text-orange-400" />}
+          label="Trigger"
+          disabled={!hasActiveDb || isMongoContext}
+          active={
+            hasActiveDb &&
+            !isMongoContext &&
+            isObjectsActive &&
+            browserContext.category === "trigger"
+          }
+          title={
+            !hasActiveDb
+              ? dbGateTooltip
+              : isMongoContext
+              ? "Not applicable for MongoDB"
+              : "Show Triggers in Objects Pane"
+          }
+          onClick={() =>
+            hasActiveDb && !isMongoContext && setBrowserContext({ category: "trigger" }, true)
+          }
+        />
+        <RibbonButton
+          icon={<FileCode2 className="w-4 h-4 text-indigo-500 dark:text-indigo-400" />}
+          label="Query"
+          disabled={!hasActiveDb}
+          active={hasActiveDb && isObjectsActive && browserContext.category === "query"}
+          title={hasActiveDb ? "Show Saved Queries in Objects Pane" : dbGateTooltip}
+          onClick={() => hasActiveDb && setBrowserContext({ category: "query" }, true)}
+        />
 
         <div className="w-px h-8 bg-[var(--border-strong)] mx-1 shrink-0" />
 
@@ -639,40 +663,60 @@ export const NavicatToolbar: React.FC = () => {
         <RibbonButton
           icon={<Network className="w-4 h-4 text-pink-500 dark:text-pink-400" />}
           label="Model"
-          title="Visual ER Diagram & Data Modeling"
-          onClick={() => openToolTab("er_model")}
+          disabled={!hasActiveDb}
+          title={hasActiveDb ? "Visual ER Diagram & Data Modeling" : dbGateTooltip}
+          onClick={() => hasActiveDb && openToolTab("er_model")}
         />
         <RibbonButton
           icon={<HardDriveDownload className="w-4 h-4 text-blue-500 dark:text-blue-400" />}
           label="Backup"
-          title="SQL Dump, Execute SQL File & Native CLI Backup/Restore"
-          onClick={() => openToolTab("dump_backup")}
+          disabled={!hasActiveDb}
+          title={
+            hasActiveDb
+              ? "SQL Dump, Execute SQL File & Native CLI Backup/Restore"
+              : dbGateTooltip
+          }
+          onClick={() => hasActiveDb && openToolTab("dump_backup")}
         />
         <RibbonButton
           icon={<GitCompare className="w-4 h-4 text-orange-500 dark:text-orange-400" />}
           label="Sync"
-          title="Structure & Data Synchronization"
-          onClick={() => openToolTab("sync")}
+          disabled={!hasActiveDb}
+          title={hasActiveDb ? "Structure & Data Synchronization" : dbGateTooltip}
+          onClick={() => hasActiveDb && openToolTab("sync")}
         />
         <RibbonButton
           icon={<ArrowLeftRight className="w-4 h-4 text-teal-500 dark:text-teal-400" />}
           label="Transfer"
-          title="Same-Engine & Cross-Engine Data Transfer Wizard"
-          onClick={() => openToolTab("data_transfer")}
+          disabled={!hasActiveDb}
+          title={
+            hasActiveDb ? "Same-Engine & Cross-Engine Data Transfer Wizard" : dbGateTooltip
+          }
+          onClick={() => hasActiveDb && openToolTab("data_transfer")}
         />
         <RibbonButton
           icon={<Download className="w-4 h-4 text-indigo-500 dark:text-indigo-400" />}
           label="Import/Export"
-          title="Import / Export Wizard (CSV, JSON, Excel .xlsx, SQL)"
-          onClick={() => openToolTab("import_export")}
+          disabled={!hasActiveDb}
+          title={
+            hasActiveDb
+              ? "Import / Export Wizard (CSV, JSON, Excel .xlsx, SQL)"
+              : dbGateTooltip
+          }
+          onClick={() => hasActiveDb && openToolTab("import_export")}
         />
         <RibbonButton
           icon={<Wrench className="w-4 h-4 text-cyan-500 dark:text-cyan-400" />}
           label="Tools"
           hasDropdown
-          active={openMenu?.key === "ribbon_tools"}
-          title="More Power Tools (Query Builder, Charts, Automation, Data Generator)"
-          onClick={(e) => openDropdownFromButton("ribbon_tools", e)}
+          disabled={!hasActiveDb}
+          active={hasActiveDb && openMenu?.key === "ribbon_tools"}
+          title={
+            hasActiveDb
+              ? "More Power Tools (Query Builder, Charts, Automation, Data Generator)"
+              : dbGateTooltip
+          }
+          onClick={(e) => hasActiveDb && openDropdownFromButton("ribbon_tools", e)}
         />
       </div>
 
@@ -716,44 +760,56 @@ export const NavicatToolbar: React.FC = () => {
             <>
               <button
                 type="button"
+                disabled={!hasActiveDb}
+                title={!hasActiveDb ? dbGateTooltip : undefined}
                 onClick={() => {
+                  if (!hasActiveDb) return;
                   openToolTab("query_builder");
                   setOpenMenu(null);
                 }}
-                className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] flex items-center gap-2 cursor-pointer"
+                className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-2 cursor-pointer"
               >
                 <Wand2 className="w-3.5 h-3.5 text-violet-400" />
                 <span>Visual Query Builder</span>
               </button>
               <button
                 type="button"
+                disabled={!hasActiveDb}
+                title={!hasActiveDb ? dbGateTooltip : undefined}
                 onClick={() => {
+                  if (!hasActiveDb) return;
                   openToolTab("charts");
                   setOpenMenu(null);
                 }}
-                className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] flex items-center gap-2 cursor-pointer"
+                className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-2 cursor-pointer"
               >
                 <BarChart3 className="w-3.5 h-3.5 text-cyan-400" />
                 <span>Charts Dashboard</span>
               </button>
               <button
                 type="button"
+                disabled={!hasActiveDb}
+                title={!hasActiveDb ? dbGateTooltip : undefined}
                 onClick={() => {
+                  if (!hasActiveDb) return;
                   openToolTab("automation");
                   setOpenMenu(null);
                 }}
-                className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] flex items-center gap-2 cursor-pointer"
+                className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-2 cursor-pointer"
               >
                 <Clock className="w-3.5 h-3.5 text-lime-400" />
                 <span>Automation</span>
               </button>
               <button
                 type="button"
+                disabled={!hasActiveDb}
+                title={!hasActiveDb ? dbGateTooltip : undefined}
                 onClick={() => {
+                  if (!hasActiveDb) return;
                   openToolTab("data_gen");
                   setOpenMenu(null);
                 }}
-                className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] flex items-center gap-2 cursor-pointer"
+                className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-2 cursor-pointer"
               >
                 <Sparkles className="w-3.5 h-3.5 text-amber-400" />
                 <span>Data Generator</span>
@@ -783,33 +839,54 @@ export const NavicatToolbar: React.FC = () => {
               <div className="my-1 border-t border-[var(--border-subtle)]" />
               <button
                 type="button"
+                disabled={!hasActiveDb}
+                title={!hasActiveDb ? dbGateTooltip : undefined}
                 onClick={() => {
+                  if (!hasActiveDb) return;
                   handleNewQuery();
                   setOpenMenu(null);
                 }}
-                className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] flex items-center justify-between cursor-pointer"
+                className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-between cursor-pointer"
               >
                 <span>New Query</span>
                 <span className="text-[0.68rem] text-zinc-500 font-mono">Ctrl+T</span>
               </button>
               <button
                 type="button"
+                disabled={!hasActiveDb || !hasActiveEditorTab}
+                title={
+                  !hasActiveDb
+                    ? dbGateTooltip
+                    : !hasActiveEditorTab
+                    ? "No active editor tab to save"
+                    : undefined
+                }
                 onClick={() => {
+                  if (!hasActiveDb || !hasActiveEditorTab) return;
                   dispatchMenuAction("save");
                   setOpenMenu(null);
                 }}
-                className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] flex items-center justify-between cursor-pointer"
+                className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-between cursor-pointer"
               >
                 <span>Save</span>
                 <span className="text-[0.68rem] text-zinc-500 font-mono">Ctrl+S</span>
               </button>
               <button
                 type="button"
+                disabled={!hasActiveDb || !hasActiveEditorTab}
+                title={
+                  !hasActiveDb
+                    ? dbGateTooltip
+                    : !hasActiveEditorTab
+                    ? "No active editor tab to save"
+                    : undefined
+                }
                 onClick={() => {
+                  if (!hasActiveDb || !hasActiveEditorTab) return;
                   dispatchMenuAction("save_as");
                   setOpenMenu(null);
                 }}
-                className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] flex items-center justify-between cursor-pointer"
+                className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-between cursor-pointer"
               >
                 <span>Save As...</span>
               </button>
@@ -892,22 +969,28 @@ export const NavicatToolbar: React.FC = () => {
               <div className="my-1 border-t border-[var(--border-subtle)]" />
               <button
                 type="button"
+                disabled={!hasActiveDb}
+                title={!hasActiveDb ? dbGateTooltip : undefined}
                 onClick={() => {
+                  if (!hasActiveDb) return;
                   dispatchMenuAction("format_sql");
                   setOpenMenu(null);
                 }}
-                className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] flex items-center justify-between cursor-pointer"
+                className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-between cursor-pointer"
               >
                 <span>Format SQL</span>
                 <span className="text-[0.68rem] text-zinc-500 font-mono">Ctrl+Shift+F</span>
               </button>
               <button
                 type="button"
+                disabled={!hasActiveDb}
+                title={!hasActiveDb ? dbGateTooltip : undefined}
                 onClick={() => {
+                  if (!hasActiveDb) return;
                   setCommandPaletteOpen(true);
                   setOpenMenu(null);
                 }}
-                className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] flex items-center justify-between cursor-pointer"
+                className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-between cursor-pointer"
               >
                 <span>Find / Quick Jump...</span>
                 <span className="text-[0.68rem] text-zinc-500 font-mono">Ctrl+K</span>
@@ -1045,57 +1128,77 @@ export const NavicatToolbar: React.FC = () => {
 
           {openMenu.key === "tools" && (
             <>
+              {!hasActiveDb && (
+                <div className="px-3 py-1.5 text-[0.7rem] text-zinc-500 border-b border-[var(--border-subtle)] mb-1">
+                  Connect and select a database first
+                </div>
+              )}
               <button
                 type="button"
+                disabled={!hasActiveDb}
+                title={!hasActiveDb ? dbGateTooltip : undefined}
                 onClick={() => {
+                  if (!hasActiveDb) return;
                   openToolTab("data_transfer");
                   setOpenMenu(null);
                 }}
-                className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] flex items-center gap-2 cursor-pointer"
+                className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-2 cursor-pointer"
               >
                 <ArrowLeftRight className="w-3.5 h-3.5 text-teal-400" />
                 <span>Data Transfer</span>
               </button>
               <button
                 type="button"
+                disabled={!hasActiveDb}
+                title={!hasActiveDb ? dbGateTooltip : undefined}
                 onClick={() => {
+                  if (!hasActiveDb) return;
                   openToolTab("sync");
                   setOpenMenu(null);
                 }}
-                className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] flex items-center gap-2 cursor-pointer"
+                className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-2 cursor-pointer"
               >
                 <GitCompare className="w-3.5 h-3.5 text-orange-400" />
                 <span>Structure & Data Sync</span>
               </button>
               <button
                 type="button"
+                disabled={!hasActiveDb}
+                title={!hasActiveDb ? dbGateTooltip : undefined}
                 onClick={() => {
+                  if (!hasActiveDb) return;
                   openToolTab("dump_backup");
                   setOpenMenu(null);
                 }}
-                className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] flex items-center gap-2 cursor-pointer"
+                className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-2 cursor-pointer"
               >
                 <HardDriveDownload className="w-3.5 h-3.5 text-blue-400" />
                 <span>Dump & Backup</span>
               </button>
               <button
                 type="button"
+                disabled={!hasActiveDb}
+                title={!hasActiveDb ? dbGateTooltip : undefined}
                 onClick={() => {
+                  if (!hasActiveDb) return;
                   openToolTab("import_export");
                   setOpenMenu(null);
                 }}
-                className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] flex items-center gap-2 cursor-pointer"
+                className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-2 cursor-pointer"
               >
                 <Download className="w-3.5 h-3.5 text-indigo-400" />
                 <span>Import / Export</span>
               </button>
               <button
                 type="button"
+                disabled={!hasActiveDb}
+                title={!hasActiveDb ? dbGateTooltip : undefined}
                 onClick={() => {
+                  if (!hasActiveDb) return;
                   openToolTab("er_model");
                   setOpenMenu(null);
                 }}
-                className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] flex items-center gap-2 cursor-pointer"
+                className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-2 cursor-pointer"
               >
                 <Network className="w-3.5 h-3.5 text-pink-400" />
                 <span>ER Diagram Model</span>
@@ -1103,44 +1206,56 @@ export const NavicatToolbar: React.FC = () => {
               <div className="my-1 border-t border-[var(--border-subtle)]" />
               <button
                 type="button"
+                disabled={!hasActiveDb}
+                title={!hasActiveDb ? dbGateTooltip : undefined}
                 onClick={() => {
+                  if (!hasActiveDb) return;
                   openToolTab("query_builder");
                   setOpenMenu(null);
                 }}
-                className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] flex items-center gap-2 cursor-pointer"
+                className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-2 cursor-pointer"
               >
                 <Wand2 className="w-3.5 h-3.5 text-violet-400" />
                 <span>Visual Query Builder</span>
               </button>
               <button
                 type="button"
+                disabled={!hasActiveDb}
+                title={!hasActiveDb ? dbGateTooltip : undefined}
                 onClick={() => {
+                  if (!hasActiveDb) return;
                   openToolTab("charts");
                   setOpenMenu(null);
                 }}
-                className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] flex items-center gap-2 cursor-pointer"
+                className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-2 cursor-pointer"
               >
                 <BarChart3 className="w-3.5 h-3.5 text-cyan-400" />
                 <span>Charts Dashboard</span>
               </button>
               <button
                 type="button"
+                disabled={!hasActiveDb}
+                title={!hasActiveDb ? dbGateTooltip : undefined}
                 onClick={() => {
+                  if (!hasActiveDb) return;
                   openToolTab("automation");
                   setOpenMenu(null);
                 }}
-                className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] flex items-center gap-2 cursor-pointer"
+                className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-2 cursor-pointer"
               >
                 <Clock className="w-3.5 h-3.5 text-lime-400" />
                 <span>Automation</span>
               </button>
               <button
                 type="button"
+                disabled={!hasActiveDb}
+                title={!hasActiveDb ? dbGateTooltip : undefined}
                 onClick={() => {
+                  if (!hasActiveDb) return;
                   openToolTab("data_gen");
                   setOpenMenu(null);
                 }}
-                className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] flex items-center gap-2 cursor-pointer"
+                className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-2 cursor-pointer"
               >
                 <Sparkles className="w-3.5 h-3.5 text-amber-400" />
                 <span>Data Generator</span>

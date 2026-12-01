@@ -40,9 +40,11 @@ import {
   removeSqlAutocompleteContext,
   setSqlAutocompleteContext,
 } from "../lib/sqlAutocomplete";
+import { useTableRangeSelection } from "../hooks/useTableRangeSelection";
 import { useWorkbenchStore, type WorkbenchTab } from "../store/useWorkbenchStore";
 import { ContextMenu } from "./ContextMenu";
 import { SaveQueryModal } from "./SaveQueryModal";
+import { SelectionStatsPill } from "./SelectionStatsPill";
 import type {
   ExplainNode,
   ExplainPlanResult,
@@ -1034,6 +1036,42 @@ export const QueryEditor: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
     overscan: 16,
   });
 
+  const rangeSel = useTableRangeSelection({
+    rowCount: filteredSortedRows.length,
+    colCount: currentResult?.columns.length ?? 0,
+    scrollContainerRef: resultScrollRef,
+    onScrollToCell: (row) => {
+      if (filteredSortedRows.length > 0) {
+        resultVirtualizer.scrollToIndex(row, { align: "auto" });
+      }
+    },
+    onActiveCellChange: (coord) => {
+      if (coord && currentResult) {
+        const row = filteredSortedRows[coord.row];
+        const col = currentResult.columns[coord.col];
+        if (row && col) {
+          setInspectedCell({
+            column: col.name,
+            dataType: col.dataType,
+            value: row[coord.col],
+          });
+        }
+      }
+    },
+  });
+
+  // Clear selection when switching result sets or running a new query
+  useEffect(() => {
+    rangeSel.clearSelection();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentResult, activeResultTab]);
+
+  const resultSelectionStats = useMemo(
+    () =>
+      rangeSel.computeSelectionStats((r, c) => filteredSortedRows[r]?.[c] ?? null),
+    [rangeSel.computeSelectionStats, filteredSortedRows]
+  );
+
   const copyResultText = useCallback(
     async (text: string, label: string) => {
       try {
@@ -1044,6 +1082,75 @@ export const QueryEditor: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
       }
     },
     [addLog]
+  );
+
+  const copyResultSelection = useCallback(
+    (format: "tsv" | "tsv_headers" | "csv" | "json" | "insert_sql") => {
+      if (!currentResult) return;
+      const { rowIndices, colIndices } = rangeSel.selectedIndices;
+      if (rowIndices.length === 0 || colIndices.length === 0) return;
+
+      if (format === "tsv" && rowIndices.length === 1 && colIndices.length === 1) {
+        const val = filteredSortedRows[rowIndices[0]]?.[colIndices[0]];
+        copyResultText(formatRawClipboardValue(val), "cell value");
+        return;
+      }
+
+      const colNames = colIndices.map((c) => currentResult.columns[c]?.name ?? `col_${c}`);
+      const matrix = rowIndices.map((r) =>
+        colIndices.map((c) => filteredSortedRows[r]?.[c] ?? null)
+      );
+      if (format === "tsv") {
+        copyResultText(formatTsv(matrix, colNames, false), "selection (TSV)");
+      } else if (format === "tsv_headers") {
+        copyResultText(formatTsv(matrix, colNames, true), "selection with headers (TSV)");
+      } else if (format === "csv") {
+        copyResultText(formatCsv(matrix, colNames, true), "selection (CSV)");
+      } else if (format === "json") {
+        copyResultText(formatJson(matrix, colNames), "selection (JSON)");
+      } else if (format === "insert_sql") {
+        copyResultText(
+          formatInsertSql("query_result", effectiveSchema, selectedConn?.engine, matrix, colNames),
+          "selection (INSERT SQL)"
+        );
+      }
+    },
+    [
+      currentResult,
+      rangeSel.selectedIndices,
+      filteredSortedRows,
+      copyResultText,
+      effectiveSchema,
+      selectedConn?.engine,
+    ]
+  );
+
+  const handleResultGridKeyDown = useCallback(
+    (e: React.KeyboardEvent<HTMLDivElement>) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.closest(".monaco-editor"))
+      ) {
+        return;
+      }
+      if (resultView !== "results" || !currentResult || currentResult.columns.length === 0) {
+        return;
+      }
+      const mod = e.ctrlKey || e.metaKey;
+      if (mod && !e.shiftKey && e.key.toLowerCase() === "c") {
+        if (rangeSel.selectedCellCount > 0) {
+          e.preventDefault();
+          copyResultSelection("tsv");
+        }
+        return;
+      }
+      rangeSel.handleGridKeyDown(e);
+    },
+    [resultView, currentResult, rangeSel, copyResultSelection]
   );
 
   const handleExportResult = useCallback(
@@ -1423,7 +1530,12 @@ export const QueryEditor: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
           </div>
         )}
 
-        <div ref={resultScrollRef} className="flex-1 overflow-auto relative">
+        <div
+          ref={resultScrollRef}
+          tabIndex={0}
+          onKeyDown={handleResultGridKeyDown}
+          className="flex-1 overflow-auto relative focus:outline-none"
+        >
           {resultView === "explain" && explainPlan ? (
             <div className="p-3">
               {explainPlan.root ? (
@@ -1479,17 +1591,28 @@ export const QueryEditor: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
             </div>
           ) : currentResult ? (
             currentResult.columns.length > 0 ? (
-              <table className="w-max min-w-full border-collapse text-left">
+              <table className="w-max min-w-full border-collapse text-left select-none">
                 <thead className="sticky top-0 z-20 bg-[var(--surface-panel)] border-b border-[var(--border-subtle)]">
                   <tr>
-                    <th className="sticky left-0 z-30 w-10 px-2 py-1 text-[0.72rem] text-zinc-500 bg-[var(--surface-panel)] border-r border-[var(--border-subtle)]">
+                    <th
+                      onClick={() => {
+                        resultScrollRef.current?.focus({ preventScroll: true });
+                        rangeSel.selectAll();
+                      }}
+                      title="Select all cells (Ctrl+A)"
+                      className="sticky left-0 z-30 w-10 px-2 py-1 text-[0.72rem] text-zinc-500 bg-[var(--surface-panel)] hover:bg-[var(--surface-hover)] border-r border-[var(--border-subtle)] cursor-pointer select-none"
+                    >
                       #
                     </th>
                     {currentResult.columns.map((c, idx) => {
                       const isSorted = resultSort?.colIdx === idx;
+                      const isColSel = rangeSel.selectedCols.has(idx);
+                      const isColHighlight = rangeSel.isColHighlighted(idx);
                       return (
                         <th
                           key={idx}
+                          data-grid-col-header=""
+                          data-col={idx}
                           style={
                             colWidths[idx]
                               ? {
@@ -1499,9 +1622,20 @@ export const QueryEditor: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
                                 }
                               : undefined
                           }
-                          onClick={() => toggleResultSort(idx)}
-                          title="Click to sort locally"
-                          className="relative px-2.5 py-1 font-semibold border-r border-[var(--border-subtle)] whitespace-nowrap cursor-pointer hover:bg-[var(--surface-hover)] select-none"
+                          onMouseDown={(e) => {
+                            resultScrollRef.current?.focus({ preventScroll: true });
+                            rangeSel.handleColHeaderMouseDown(e, idx);
+                          }}
+                          onMouseEnter={() => rangeSel.handleColHeaderMouseEnter(idx)}
+                          onDoubleClick={() => toggleResultSort(idx)}
+                          title="Click/drag to select column • Double-click to sort"
+                          className={`relative px-2.5 py-1 font-semibold border-r border-[var(--border-subtle)] whitespace-nowrap cursor-pointer select-none transition-colors ${
+                            isColSel
+                              ? "bg-indigo-500/25 text-indigo-700 dark:text-indigo-200"
+                              : isColHighlight
+                              ? "bg-indigo-500/10 text-indigo-600 dark:text-indigo-300"
+                              : "hover:bg-[var(--surface-hover)]"
+                          }`}
                         >
                           <div className="flex items-center justify-between gap-1 pr-1.5">
                             <div className="truncate">
@@ -1510,15 +1644,30 @@ export const QueryEditor: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
                                 {c.dataType}
                               </span>
                             </div>
-                            {isSorted &&
-                              (resultSort.dir === "asc" ? (
-                                <ArrowUp className="w-3 h-3 text-indigo-400 shrink-0" />
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                toggleResultSort(idx);
+                              }}
+                              title="Sort column locally"
+                              className={`p-0.5 rounded hover:bg-zinc-300/60 dark:hover:bg-zinc-700/60 shrink-0 ${
+                                isSorted
+                                  ? "text-indigo-400"
+                                  : "text-zinc-400 opacity-40 hover:opacity-100"
+                              }`}
+                            >
+                              {isSorted && resultSort.dir === "desc" ? (
+                                <ArrowDown className="w-3 h-3" />
                               ) : (
-                                <ArrowDown className="w-3 h-3 text-indigo-400 shrink-0" />
-                              ))}
+                                <ArrowUp className="w-3 h-3" />
+                              )}
+                            </button>
                           </div>
                           <div
+                            data-col-resize=""
                             onPointerDown={(e) => startResultColResize(e, idx)}
+                            onMouseDown={(e) => e.stopPropagation()}
                             onClick={(e) => e.stopPropagation()}
                             onDoubleClick={(e) => {
                               e.stopPropagation();
@@ -1544,6 +1693,8 @@ export const QueryEditor: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
                     const rIdx = vRow.index;
                     const row = filteredSortedRows[rIdx];
                     if (!row) return null;
+                    const isRowSel = rangeSel.selectedRows.has(rIdx);
+                    const isRowHighlight = rangeSel.isRowHighlighted(rIdx);
                     return (
                       <tr
                         key={vRow.key}
@@ -1553,14 +1704,35 @@ export const QueryEditor: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
                             : "hover:bg-[var(--surface-hover)]"
                         }`}
                       >
-                        <td className="sticky left-0 z-10 px-2 py-0.5 text-[0.72rem] text-zinc-500 bg-[var(--surface-panel)] border-r border-[var(--border-subtle)] font-mono">
+                        <td
+                          data-grid-row-header=""
+                          data-row={rIdx}
+                          onMouseDown={(e) => {
+                            resultScrollRef.current?.focus({ preventScroll: true });
+                            rangeSel.handleRowHeaderMouseDown(e, rIdx);
+                          }}
+                          onMouseEnter={() => rangeSel.handleRowHeaderMouseEnter(rIdx)}
+                          className={`sticky left-0 z-10 px-2 py-0.5 text-[0.72rem] border-r border-[var(--border-subtle)] font-mono cursor-pointer select-none transition-colors ${
+                            isRowSel
+                              ? "bg-indigo-500/25 text-indigo-700 dark:text-indigo-200 font-semibold"
+                              : isRowHighlight
+                              ? "bg-indigo-500/10 text-indigo-500 dark:text-indigo-300"
+                              : "text-zinc-500 bg-[var(--surface-panel)] hover:bg-[var(--surface-hover)]"
+                          }`}
+                        >
                           {rIdx + 1}
                         </td>
                         {row.map((cell, cIdx) => {
                           const isNum = typeof cell === "number";
+                          const inSelection = rangeSel.isCellSelected(rIdx, cIdx);
+                          const isFocus = rangeSel.isCellFocus(rIdx, cIdx);
+                          const edgeClasses = rangeSel.getCellEdgeClasses(rIdx, cIdx);
                           return (
                             <td
                               key={cIdx}
+                              data-grid-cell=""
+                              data-row={rIdx}
+                              data-col={cIdx}
                               style={
                                 colWidths[cIdx]
                                   ? {
@@ -1570,15 +1742,15 @@ export const QueryEditor: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
                                     }
                                   : undefined
                               }
-                              onClick={() =>
-                                setInspectedCell({
-                                  column: currentResult.columns[cIdx]?.name ?? "",
-                                  dataType: currentResult.columns[cIdx]?.dataType ?? "",
-                                  value: cell,
-                                })
-                              }
+                              onMouseDown={(e) => {
+                                resultScrollRef.current?.focus({ preventScroll: true });
+                                rangeSel.handleCellMouseDown(e, rIdx, cIdx);
+                              }}
+                              onMouseEnter={() => rangeSel.handleCellMouseEnter(rIdx, cIdx)}
                               onContextMenu={(e) => {
                                 e.preventDefault();
+                                resultScrollRef.current?.focus({ preventScroll: true });
+                                rangeSel.handleCellContextMenu(rIdx, cIdx);
                                 setResultMenu({
                                   x: e.clientX,
                                   y: e.clientY,
@@ -1586,9 +1758,13 @@ export const QueryEditor: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
                                   colIdx: cIdx,
                                 });
                               }}
-                              className={`px-2.5 py-0.5 border-r border-[var(--border-subtle)]/60 font-mono truncate cursor-pointer ${
+                              className={`px-2.5 py-0.5 border-r border-[var(--border-subtle)]/60 font-mono truncate cursor-pointer select-none ${
                                 colWidths[cIdx] ? "" : "max-w-[320px]"
-                              } ${isNum ? "text-right" : ""}`}
+                              } ${isNum ? "text-right" : ""} ${
+                                inSelection ? "bg-indigo-500/20" : ""
+                              } ${edgeClasses} ${
+                                isFocus ? "ring-2 ring-inset ring-indigo-500" : ""
+                              }`}
                             >
                               {cell === null || cell === undefined ? (
                                 <span className="px-1 rounded bg-zinc-500/15 text-zinc-400 italic text-[0.7rem]">
@@ -1643,6 +1819,24 @@ export const QueryEditor: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
             </div>
           )}
         </div>
+
+        {/* Result Grid Selection Summary Footer */}
+        {resultView === "results" && currentResult && currentResult.columns.length > 0 && (
+          <div className="px-2.5 py-1 border-t border-[var(--border-subtle)] bg-[var(--surface-panel)] flex flex-wrap items-center justify-between gap-2 text-[0.72rem] text-zinc-500 shrink-0">
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="font-mono">
+                {resultSearch
+                  ? `${filteredSortedRows.length} / ${currentResult.rows.length} rows`
+                  : `${currentResult.rows.length} rows`}{" "}
+                • {currentResult.columns.length} cols • {currentResult.executionMs}ms
+              </span>
+              <SelectionStatsPill stats={resultSelectionStats} />
+            </div>
+            <span className="text-[0.68rem] text-zinc-500 hidden sm:inline">
+              Drag or Shift+Arrows to select range • Ctrl+C to copy
+            </span>
+          </div>
+        )}
       </div>
 
       {/* Result Cell Context Menu */}
@@ -1651,13 +1845,69 @@ export const QueryEditor: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
         if (!row) return null;
         const cell = row[resultMenu.colIdx];
         const colNames = currentResult.columns.map((c) => c.name);
+        const multiActive = rangeSel.hasMultiSelection;
         return (
           <ContextMenu
             x={resultMenu.x}
             y={resultMenu.y}
             onClose={() => setResultMenu(null)}
-            className="w-56"
+            className="w-60"
           >
+            {multiActive && (
+              <>
+                <button
+                  onClick={() => {
+                    copyResultSelection("tsv");
+                    setResultMenu(null);
+                  }}
+                  className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] flex items-center gap-2"
+                >
+                  <Copy className="w-3.5 h-3.5 text-indigo-400" />
+                  Copy Selected (TSV)
+                </button>
+                <button
+                  onClick={() => {
+                    copyResultSelection("tsv_headers");
+                    setResultMenu(null);
+                  }}
+                  className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] flex items-center gap-2"
+                >
+                  <Copy className="w-3.5 h-3.5 text-indigo-400" />
+                  Copy Selected with Headers
+                </button>
+                <button
+                  onClick={() => {
+                    copyResultSelection("csv");
+                    setResultMenu(null);
+                  }}
+                  className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] flex items-center gap-2"
+                >
+                  <Copy className="w-3.5 h-3.5 text-indigo-400" />
+                  Copy Selected as CSV
+                </button>
+                <button
+                  onClick={() => {
+                    copyResultSelection("json");
+                    setResultMenu(null);
+                  }}
+                  className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] flex items-center gap-2"
+                >
+                  <Copy className="w-3.5 h-3.5 text-indigo-400" />
+                  Copy Selected as JSON
+                </button>
+                <button
+                  onClick={() => {
+                    copyResultSelection("insert_sql");
+                    setResultMenu(null);
+                  }}
+                  className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] flex items-center gap-2"
+                >
+                  <Copy className="w-3.5 h-3.5 text-indigo-400" />
+                  Copy Selected as INSERT SQL
+                </button>
+                <div className="my-1 border-t border-[var(--border-subtle)]" />
+              </>
+            )}
             <button
               onClick={() => {
                 copyResultText(formatRawClipboardValue(cell), "cell value");

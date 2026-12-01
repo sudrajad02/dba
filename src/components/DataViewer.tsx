@@ -37,8 +37,10 @@ import {
   formatTsv,
 } from "../lib/gridFormatters";
 import { api, formatApiError } from "../lib/tauri";
+import { useTableRangeSelection } from "../hooks/useTableRangeSelection";
 import { useWorkbenchStore, type WorkbenchTab } from "../store/useWorkbenchStore";
 import { ContextMenu } from "./ContextMenu";
+import { SelectionStatsPill } from "./SelectionStatsPill";
 import type {
   FilterCondition,
   QueryResultSet,
@@ -112,13 +114,6 @@ interface ActiveCell {
   isInsert: boolean;
   row: number;
   colIdx: number; // index into visibleCols
-}
-
-interface CellRange {
-  startRow: number;
-  startCol: number;
-  endRow: number;
-  endCol: number;
 }
 
 export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
@@ -201,11 +196,8 @@ export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
   const [editDraft, setEditDraft] = useState("");
   const [previewSqlModal, setPreviewSqlModal] = useState<string[] | null>(null);
 
-  // Column visibility, multi-selection, active cell & context menus
+  // Column visibility, active cell & context menus
   const [hiddenColumns, setHiddenColumns] = useState<Set<string>>(new Set());
-  const [selectedCols, setSelectedCols] = useState<Set<number>>(new Set());
-  const [colSelectionAnchor, setColSelectionAnchor] = useState<number | null>(null);
-  const [cellRange, setCellRange] = useState<CellRange | null>(null);
   const [activeCell, setActiveCell] = useState<ActiveCell | null>(null);
 
   const [headerMenu, setHeaderMenu] = useState<{
@@ -224,15 +216,6 @@ export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
   const [colWidths, setColWidths] = useState<Record<string, number>>({});
 
   const scrollContainerRef = useRef<HTMLDivElement>(null);
-  const draggingHeaderRef = useRef<{ active: boolean; anchorCol: number }>({
-    active: false,
-    anchorCol: -1,
-  });
-  const draggingCellRef = useRef<{ active: boolean; anchorRow: number; anchorCol: number }>({
-    active: false,
-    anchorRow: -1,
-    anchorCol: -1,
-  });
   const skipBlurCommitRef = useRef(false);
 
   const fetchData = useCallback(async () => {
@@ -255,8 +238,6 @@ export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
       setStagedDeletes(new Set());
       setStagedInserts([]);
       setSelectedRowIdx(0);
-      setSelectedCols(new Set());
-      setCellRange(null);
       setActiveCell((prev) => {
         if (res.rows.length === 0 || res.columns.length === 0) return null;
         if (!prev) return { isInsert: false, row: 0, colIdx: 0 };
@@ -339,16 +320,6 @@ export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
     loadObjects,
   ]);
 
-  // End header/cell drag on window mouseup
-  useEffect(() => {
-    const onMouseUp = () => {
-      draggingHeaderRef.current.active = false;
-      draggingCellRef.current.active = false;
-    };
-    window.addEventListener("mouseup", onMouseUp);
-    return () => window.removeEventListener("mouseup", onMouseUp);
-  }, []);
-
   const rows = data?.rows ?? [];
   const columns = data?.columns ?? [];
   const visibleCols = useMemo(
@@ -366,6 +337,33 @@ export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
     estimateSize: () => 26,
     overscan: 15,
   });
+
+  const rangeSel = useTableRangeSelection({
+    rowCount: rows.length,
+    colCount: visibleCols.length,
+    scrollContainerRef,
+    onScrollToCell: (row) => {
+      if (rows.length > 0) {
+        rowVirtualizer.scrollToIndex(row, { align: "auto" });
+      }
+    },
+    onActiveCellChange: (coord) => {
+      if (coord) {
+        setActiveCell({ isInsert: false, row: coord.row, colIdx: coord.col });
+        setSelectedRowIdx(coord.row);
+      }
+    },
+  });
+
+  // Reset multi-range when data set changes (page/filter/sort/table)
+  useEffect(() => {
+    if (rows.length > 0 && visibleCols.length > 0) {
+      rangeSel.setSingleCell(0, 0, false);
+    } else {
+      rangeSel.clearSelection();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data]);
 
   const startColumnResize = (e: React.PointerEvent<HTMLDivElement>, colName: string) => {
     e.preventDefault();
@@ -659,8 +657,7 @@ export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
     setStagedDeletes(new Set());
     setStagedInserts([]);
     setEditingCell(null);
-    setSelectedCols(new Set());
-    setCellRange(null);
+    rangeSel.clearSelection();
     setActiveCell(null);
     setHiddenColumns(new Set());
     setPage(1);
@@ -888,62 +885,32 @@ export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
     ]
   );
 
-  // Selection helpers
+  // Selection helpers (backed by unified useTableRangeSelection)
   const getEffectiveSelection = useCallback((): {
     rowIndices: number[];
     colIndices: number[];
   } => {
-    if (selectedCols.size > 0) {
-      const colIndices = Array.from(selectedCols)
-        .filter((i) => i >= 0 && i < visibleCols.length)
-        .sort((a, b) => a - b);
-      const rowIndices = rows.map((_, i) => i);
-      return { rowIndices, colIndices };
-    }
-    if (cellRange) {
-      const rMin = Math.max(0, Math.min(cellRange.startRow, cellRange.endRow));
-      const rMax = Math.min(rows.length - 1, Math.max(cellRange.startRow, cellRange.endRow));
-      const cMin = Math.max(0, Math.min(cellRange.startCol, cellRange.endCol));
-      const cMax = Math.min(
-        visibleCols.length - 1,
-        Math.max(cellRange.startCol, cellRange.endCol)
-      );
-      const rowIndices: number[] = [];
-      for (let r = rMin; r <= rMax; r++) rowIndices.push(r);
-      const colIndices: number[] = [];
-      for (let c = cMin; c <= cMax; c++) colIndices.push(c);
-      return { rowIndices, colIndices };
+    if (rangeSel.selectedIndices.rowIndices.length > 0 && rangeSel.selectedIndices.colIndices.length > 0) {
+      return rangeSel.selectedIndices;
     }
     if (activeCell && !activeCell.isInsert && rows[activeCell.row] && visibleCols[activeCell.colIdx]) {
       return { rowIndices: [activeCell.row], colIndices: [activeCell.colIdx] };
     }
     return { rowIndices: [], colIndices: [] };
-  }, [selectedCols, cellRange, activeCell, rows, visibleCols]);
+  }, [rangeSel.selectedIndices, activeCell, rows, visibleCols]);
 
-  const isCellSelected = useCallback(
-    (rowIdx: number, vColIdx: number): boolean => {
-      if (selectedCols.has(vColIdx)) return true;
-      if (cellRange) {
-        const rMin = Math.min(cellRange.startRow, cellRange.endRow);
-        const rMax = Math.max(cellRange.startRow, cellRange.endRow);
-        const cMin = Math.min(cellRange.startCol, cellRange.endCol);
-        const cMax = Math.max(cellRange.startCol, cellRange.endCol);
-        return rowIdx >= rMin && rowIdx <= rMax && vColIdx >= cMin && vColIdx <= cMax;
-      }
-      return false;
-    },
-    [selectedCols, cellRange]
+  const isCellSelected = rangeSel.isCellSelected;
+  const hasMultiSelection = rangeSel.hasMultiSelection;
+
+  const selectionStats = useMemo(
+    () =>
+      rangeSel.computeSelectionStats((r, c) => {
+        const vCol = visibleCols[c];
+        if (!vCol) return null;
+        return getEffectiveValue(r, vCol.col, vCol.origIdx);
+      }),
+    [rangeSel.computeSelectionStats, visibleCols, getEffectiveValue]
   );
-
-  const hasMultiSelection = useMemo(() => {
-    if (selectedCols.size > 0) return true;
-    if (cellRange) {
-      return (
-        cellRange.startRow !== cellRange.endRow || cellRange.startCol !== cellRange.endCol
-      );
-    }
-    return false;
-  }, [selectedCols, cellRange]);
 
   // Clipboard helpers
   const copyToClipboard = useCallback(
@@ -1078,42 +1045,40 @@ export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
       const totalRows = insertCount + rows.length;
       if (totalCols === 0 || totalRows === 0) return;
 
-      setSelectedCols(new Set());
-      setCellRange(null);
+      const curUnifiedRow = activeCell
+        ? activeCell.isInsert
+          ? activeCell.row
+          : insertCount + activeCell.row
+        : insertCount > 0
+        ? 0
+        : insertCount;
+      const curCol = activeCell ? activeCell.colIdx : 0;
 
-      setActiveCell((prev) => {
-        let curUnifiedRow = prev
-          ? prev.isInsert
-            ? prev.row
-            : insertCount + prev.row
-          : insertCount > 0
-          ? 0
-          : insertCount;
-        let curCol = prev ? prev.colIdx : 0;
+      let nextRow = curUnifiedRow + dRow;
+      let nextCol = curCol + dCol;
 
-        let nextRow = curUnifiedRow + dRow;
-        let nextCol = curCol + dCol;
-
-        if (wrapCol) {
-          if (nextCol >= totalCols) {
-            nextCol = 0;
-            nextRow += 1;
-          } else if (nextCol < 0) {
-            nextCol = totalCols - 1;
-            nextRow -= 1;
-          }
+      if (wrapCol) {
+        if (nextCol >= totalCols) {
+          nextCol = 0;
+          nextRow += 1;
+        } else if (nextCol < 0) {
+          nextCol = totalCols - 1;
+          nextRow -= 1;
         }
+      }
 
-        nextRow = Math.max(0, Math.min(totalRows - 1, nextRow));
-        nextCol = Math.max(0, Math.min(totalCols - 1, nextCol));
+      nextRow = Math.max(0, Math.min(totalRows - 1, nextRow));
+      nextCol = Math.max(0, Math.min(totalCols - 1, nextCol));
 
-        if (nextRow < insertCount) {
-          return { isInsert: true, row: nextRow, colIdx: nextCol };
-        }
-        return { isInsert: false, row: nextRow - insertCount, colIdx: nextCol };
-      });
+      if (nextRow < insertCount) {
+        rangeSel.clearSelection();
+        setActiveCell({ isInsert: true, row: nextRow, colIdx: nextCol });
+      } else {
+        const dataRow = nextRow - insertCount;
+        rangeSel.setSingleCell(dataRow, nextCol, true);
+      }
     },
-    [visibleCols.length, stagedInserts.length, rows.length]
+    [visibleCols.length, stagedInserts.length, rows.length, activeCell, rangeSel]
   );
 
   const startEditingCell = useCallback(
@@ -1166,26 +1131,98 @@ export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
         return;
       }
 
-      // Ctrl+C -> Copy selection as TSV
+      // Ctrl+C -> Copy raw single cell value or selection block as TSV
       if (mod && key.toLowerCase() === "c") {
+        if (activeCell?.isInsert) {
+          const vCol = visibleCols[activeCell.colIdx];
+          if (vCol) {
+            e.preventDefault();
+            const val = stagedInserts[activeCell.row]?.[vCol.col.name] ?? null;
+            copyToClipboard(formatRawClipboardValue(val), "cell value");
+          }
+          return;
+        }
         const sel = getEffectiveSelection();
         if (sel.rowIndices.length > 0 && sel.colIndices.length > 0) {
           e.preventDefault();
-          copySelectionFormatted("tsv", sel.rowIndices, sel.colIndices);
+          if (sel.rowIndices.length === 1 && sel.colIndices.length === 1) {
+            const vCol = visibleCols[sel.colIndices[0]];
+            if (vCol) {
+              const val = getEffectiveValue(sel.rowIndices[0], vCol.col, vCol.origIdx);
+              copyToClipboard(formatRawClipboardValue(val), "cell value");
+            }
+          } else {
+            copySelectionFormatted("tsv", sel.rowIndices, sel.colIndices);
+          }
         }
         return;
       }
 
-      // Ctrl+Shift+N -> Set active cell to NULL
-      if (mod && e.shiftKey && key.toLowerCase() === "n") {
-        if (activeCell && !isReadOnly) {
-          const vCol = visibleCols[activeCell.colIdx];
-          if (vCol) {
+      // Ctrl+A -> Select all cells in current page
+      if (mod && !e.shiftKey && key.toLowerCase() === "a") {
+        if (rangeSel.handleGridKeyDown(e)) return;
+      }
+
+      // Escape -> Collapse multi-cell block back to anchor cell
+      if (key === "Escape") {
+        if (rangeSel.handleGridKeyDown(e)) return;
+      }
+
+      // Delete / Backspace -> Stage selected cell(s) to NULL (non-read-only)
+      if ((key === "Delete" || key === "Backspace") && !mod && !e.altKey) {
+        if (!isReadOnly) {
+          if (activeCell?.isInsert) {
+            const vCol = visibleCols[activeCell.colIdx];
+            if (vCol) {
+              e.preventDefault();
+              setCellExplicitValue(activeCell.row, vCol.col.name, null, true);
+            }
+            return;
+          }
+          const sel = getEffectiveSelection();
+          if (sel.rowIndices.length > 0 && sel.colIndices.length > 0) {
             e.preventDefault();
-            setCellExplicitValue(activeCell.row, vCol.col.name, null, activeCell.isInsert);
+            if (sel.rowIndices.length === 1 && sel.colIndices.length === 1) {
+              const vCol = visibleCols[sel.colIndices[0]];
+              if (vCol && !stagedDeletes.has(sel.rowIndices[0])) {
+                setCellExplicitValue(sel.rowIndices[0], vCol.col.name, null, false);
+              }
+            } else {
+              batchSetSelectedValue(sel.rowIndices, sel.colIndices, null);
+            }
           }
         }
         return;
+      }
+
+      // Ctrl+Shift+N -> Set active cell or selected range to NULL
+      if (mod && e.shiftKey && key.toLowerCase() === "n") {
+        if (!isReadOnly) {
+          const sel = getEffectiveSelection();
+          if (hasMultiSelection && sel.rowIndices.length > 0 && sel.colIndices.length > 0) {
+            e.preventDefault();
+            batchSetSelectedValue(sel.rowIndices, sel.colIndices, null);
+          } else if (activeCell) {
+            const vCol = visibleCols[activeCell.colIdx];
+            if (vCol) {
+              e.preventDefault();
+              setCellExplicitValue(activeCell.row, vCol.col.name, null, activeCell.isInsert);
+            }
+          }
+        }
+        return;
+      }
+
+      // Shift+Arrow & Ctrl+Shift+Arrow -> Expand/contract 2D range selection
+      if (
+        e.shiftKey &&
+        !activeCell?.isInsert &&
+        (key === "ArrowUp" ||
+          key === "ArrowDown" ||
+          key === "ArrowLeft" ||
+          key === "ArrowRight")
+      ) {
+        if (rangeSel.handleGridKeyDown(e)) return;
       }
 
       if (key === "ArrowUp") {
@@ -1254,6 +1291,12 @@ export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
     handleApplyChanges,
     getEffectiveSelection,
     copySelectionFormatted,
+    copyToClipboard,
+    getEffectiveValue,
+    stagedInserts,
+    batchSetSelectedValue,
+    hasMultiSelection,
+    rangeSel,
     activeCell,
     isReadOnly,
     visibleCols,
@@ -1352,49 +1395,17 @@ export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
 
   // Column header mouse selection handlers
   const handleHeaderMouseDown = (e: React.MouseEvent, vColIdx: number) => {
-    if (e.button !== 0) return;
-    if ((e.target as HTMLElement).closest("button")) return;
-    e.preventDefault();
-    setCellRange(null);
-
-    if (e.ctrlKey || e.metaKey) {
-      setSelectedCols((prev) => {
-        const next = new Set(prev);
-        if (next.has(vColIdx)) next.delete(vColIdx);
-        else next.add(vColIdx);
-        return next;
-      });
-      setColSelectionAnchor(vColIdx);
-    } else if (e.shiftKey && colSelectionAnchor !== null) {
-      const min = Math.min(colSelectionAnchor, vColIdx);
-      const max = Math.max(colSelectionAnchor, vColIdx);
-      const next = new Set<number>();
-      for (let i = min; i <= max; i++) next.add(i);
-      setSelectedCols(next);
-    } else {
-      setSelectedCols(new Set([vColIdx]));
-      setColSelectionAnchor(vColIdx);
-      draggingHeaderRef.current = { active: true, anchorCol: vColIdx };
-    }
+    rangeSel.handleColHeaderMouseDown(e, vColIdx);
   };
 
   const handleHeaderMouseEnter = (vColIdx: number) => {
-    if (!draggingHeaderRef.current.active) return;
-    const min = Math.min(draggingHeaderRef.current.anchorCol, vColIdx);
-    const max = Math.max(draggingHeaderRef.current.anchorCol, vColIdx);
-    const next = new Set<number>();
-    for (let i = min; i <= max; i++) next.add(i);
-    setSelectedCols(next);
+    rangeSel.handleColHeaderMouseEnter(vColIdx);
   };
 
   const handleHeaderContextMenu = (e: React.MouseEvent, vColIdx: number) => {
     e.preventDefault();
     setCellMenu(null);
-    if (!selectedCols.has(vColIdx)) {
-      setSelectedCols(new Set([vColIdx]));
-      setColSelectionAnchor(vColIdx);
-      setCellRange(null);
-    }
+    rangeSel.handleColHeaderContextMenu(vColIdx);
     setHeaderMenu({ x: e.clientX, y: e.clientY, vColIdx });
   };
 
@@ -1405,37 +1416,12 @@ export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
     vColIdx: number
   ) => {
     if (e.button !== 0) return;
-    if ((e.target as HTMLElement).closest("button, input")) return;
-
-    setSelectedCols(new Set());
     setSelectedRowIdx(rowIdx);
-
-    if (e.shiftKey && activeCell && !activeCell.isInsert) {
-      e.preventDefault();
-      setCellRange({
-        startRow: activeCell.row,
-        startCol: activeCell.colIdx,
-        endRow: rowIdx,
-        endCol: vColIdx,
-      });
-    } else {
-      setActiveCell({ isInsert: false, row: rowIdx, colIdx: vColIdx });
-      setCellRange(null);
-      draggingCellRef.current = { active: true, anchorRow: rowIdx, anchorCol: vColIdx };
-    }
+    rangeSel.handleCellMouseDown(e, rowIdx, vColIdx);
   };
 
   const handleCellMouseEnter = (rowIdx: number, vColIdx: number) => {
-    if (!draggingCellRef.current.active) return;
-    const { anchorRow, anchorCol } = draggingCellRef.current;
-    if (rowIdx !== anchorRow || vColIdx !== anchorCol) {
-      setCellRange({
-        startRow: anchorRow,
-        startCol: anchorCol,
-        endRow: rowIdx,
-        endCol: vColIdx,
-      });
-    }
+    rangeSel.handleCellMouseEnter(rowIdx, vColIdx);
   };
 
   const handleCellContextMenu = (
@@ -1447,13 +1433,10 @@ export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
     e.preventDefault();
     setHeaderMenu(null);
     if (isInsert) {
-      setSelectedCols(new Set());
-      setCellRange(null);
+      rangeSel.clearSelection();
       setActiveCell({ isInsert: true, row: rowIdx, colIdx: vColIdx });
-    } else if (!isCellSelected(rowIdx, vColIdx)) {
-      setSelectedCols(new Set());
-      setCellRange(null);
-      setActiveCell({ isInsert: false, row: rowIdx, colIdx: vColIdx });
+    } else {
+      rangeSel.handleCellContextMenu(rowIdx, vColIdx);
       setSelectedRowIdx(rowIdx);
     }
     setCellMenu({ x: e.clientX, y: e.clientY, rowIdx, vColIdx, isInsert });
@@ -1833,16 +1816,23 @@ export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
           <table className="w-max min-w-full border-collapse text-left">
             <thead className="sticky top-0 z-20 bg-[var(--surface-panel)] border-b border-[var(--border-subtle)]">
               <tr>
-                <th className="sticky left-0 z-30 w-12 px-2 py-1.5 text-[0.72rem] font-semibold text-zinc-500 bg-[var(--surface-panel)] border-r border-[var(--border-subtle)]">
+                <th
+                  onClick={() => rangeSel.selectAll()}
+                  title="Select all cells (Ctrl+A)"
+                  className="sticky left-0 z-30 w-12 px-2 py-1.5 text-[0.72rem] font-semibold text-zinc-500 bg-[var(--surface-panel)] hover:bg-[var(--surface-hover)] border-r border-[var(--border-subtle)] cursor-pointer select-none"
+                >
                   #
                 </th>
                 {visibleCols.map(({ col, origIdx }, vColIdx) => {
                   const sort = sorts.find((s) => s.column === col.name);
-                  const isColSel = selectedCols.has(vColIdx);
+                  const isColSel = rangeSel.selectedCols.has(vColIdx);
+                  const isColHighlight = rangeSel.isColHighlighted(vColIdx);
                   const customW = colWidths[col.name];
                   return (
                     <th
                       key={col.name}
+                      data-grid-col-header=""
+                      data-col={vColIdx}
                       style={
                         customW
                           ? { width: customW, minWidth: customW, maxWidth: customW }
@@ -1855,6 +1845,8 @@ export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
                       className={`relative px-2.5 py-1 font-semibold border-r border-[var(--border-subtle)] cursor-pointer whitespace-nowrap select-none transition-colors ${
                         isColSel
                           ? "bg-indigo-500/25 text-indigo-700 dark:text-indigo-200"
+                          : isColHighlight
+                          ? "bg-indigo-500/10 text-indigo-600 dark:text-indigo-300"
                           : "text-zinc-700 dark:text-zinc-200 hover:bg-[var(--surface-hover)]"
                       }`}
                     >
@@ -1899,6 +1891,7 @@ export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
                         </button>
                       </div>
                       <div
+                        data-col-resize=""
                         onPointerDown={(e) => startColumnResize(e, col.name)}
                         onMouseDown={(e) => e.stopPropagation()}
                         onDoubleClick={(e) => {
@@ -1938,8 +1931,7 @@ export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
                         key={col.name}
                         data-cell-key={`ins-${iIdx}-${vColIdx}`}
                         onClick={() => {
-                          setSelectedCols(new Set());
-                          setCellRange(null);
+                          rangeSel.clearSelection();
                           setActiveCell({ isInsert: true, row: iIdx, colIdx: vColIdx });
                         }}
                         onDoubleClick={() =>
@@ -1999,7 +1991,19 @@ export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
                         : "hover:bg-[var(--surface-hover)]"
                     }`}
                   >
-                    <td className="sticky left-0 z-10 px-2 py-0.5 h-[26px] text-[0.72rem] text-zinc-500 bg-[var(--surface-panel)] border-r border-[var(--border-subtle)] font-mono">
+                    <td
+                      data-grid-row-header=""
+                      data-row={rowIdx}
+                      onMouseDown={(e) => rangeSel.handleRowHeaderMouseDown(e, rowIdx)}
+                      onMouseEnter={() => rangeSel.handleRowHeaderMouseEnter(rowIdx)}
+                      className={`sticky left-0 z-10 px-2 py-0.5 h-[26px] text-[0.72rem] border-r border-[var(--border-subtle)] font-mono cursor-pointer select-none transition-colors ${
+                        rangeSel.selectedRows.has(rowIdx)
+                          ? "bg-indigo-500/25 text-indigo-700 dark:text-indigo-200 font-semibold"
+                          : rangeSel.isRowHighlighted(rowIdx)
+                          ? "bg-indigo-500/10 text-indigo-500 dark:text-indigo-300"
+                          : "text-zinc-500 bg-[var(--surface-panel)] hover:bg-[var(--surface-hover)]"
+                      }`}
+                    >
                       <div className="flex items-center justify-between gap-1">
                         <span>{(page - 1) * pageSize + rowIdx + 1}</span>
                         {!isReadOnly && (
@@ -2029,10 +2033,12 @@ export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
                         editingCell?.row === rowIdx &&
                         editingCell?.col === col.name;
                       const isActive =
-                        !activeCell?.isInsert &&
-                        activeCell?.row === rowIdx &&
-                        activeCell?.colIdx === vColIdx;
+                        (!activeCell?.isInsert &&
+                          activeCell?.row === rowIdx &&
+                          activeCell?.colIdx === vColIdx) ||
+                        rangeSel.isCellFocus(rowIdx, vColIdx);
                       const inSelection = isCellSelected(rowIdx, vColIdx);
+                      const edgeClasses = rangeSel.getCellEdgeClasses(rowIdx, vColIdx);
                       const isBoolCell =
                         typeof cellVal === "boolean" ||
                         (isBooleanDataType(col.dataType) &&
@@ -2053,6 +2059,9 @@ export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
                         <td
                           key={col.name}
                           data-cell-key={`row-${rowIdx}-${vColIdx}`}
+                          data-grid-cell=""
+                          data-row={rowIdx}
+                          data-col={vColIdx}
                           style={
                             customW
                               ? { width: customW, minWidth: customW, maxWidth: customW }
@@ -2067,7 +2076,7 @@ export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
                           onContextMenu={(e) =>
                             handleCellContextMenu(e, rowIdx, vColIdx, false)
                           }
-                          className={`px-2.5 py-0.5 h-[26px] border-r border-[var(--border-subtle)]/70 font-mono truncate ${
+                          className={`px-2.5 py-0.5 h-[26px] border-r border-[var(--border-subtle)]/70 font-mono truncate select-none ${
                             customW ? "" : "max-w-[300px]"
                           } ${isNumericCell ? "text-right" : ""} ${
                             hasPatch
@@ -2075,7 +2084,7 @@ export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
                               : inSelection
                               ? "bg-indigo-500/20"
                               : ""
-                          } ${isActive ? "ring-2 ring-inset ring-indigo-500" : ""}`}
+                          } ${edgeClasses} ${isActive ? "ring-2 ring-inset ring-indigo-500" : ""}`}
                         >
                           {isEditing ? (
                             <input
@@ -2250,7 +2259,7 @@ export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
 
       {/* Column Header Right-Click Context Menu */}
       {headerMenu && (() => {
-        const colIndices = Array.from(selectedCols)
+        const colIndices = Array.from(rangeSel.selectedCols)
           .filter((i) => i >= 0 && i < visibleCols.length)
           .sort((a, b) => a - b);
         const targetVCol = visibleCols[headerMenu.vColIdx];
@@ -2411,7 +2420,7 @@ export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
                   selectedColNames.forEach((n) => next.add(n));
                   return next;
                 });
-                setSelectedCols(new Set());
+                rangeSel.clearSelection();
                 setHeaderMenu(null);
               }}
               className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] disabled:opacity-40 flex items-center gap-2"
@@ -2553,7 +2562,16 @@ export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
                   }}
                   className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)]"
                 >
-                  Copy Selected Cells (TSV)
+                  Copy Selected (TSV)
+                </button>
+                <button
+                  onClick={() => {
+                    copySelectionFormatted("tsv_headers");
+                    setCellMenu(null);
+                  }}
+                  className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)]"
+                >
+                  Copy Selected with Headers
                 </button>
                 <button
                   onClick={() => {
@@ -2793,11 +2811,7 @@ export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
                 } • ${data.executionMs}ms`
               : "Ready"}
           </span>
-          {selectedCols.size > 0 && (
-            <span className="ml-2 px-1.5 py-0.5 rounded bg-indigo-500/15 text-indigo-400">
-              {selectedCols.size} col{selectedCols.size > 1 ? "s" : ""} selected
-            </span>
-          )}
+          <SelectionStatsPill stats={selectionStats} />
         </div>
 
         {/* Right: Full Navicat Pagination */}
