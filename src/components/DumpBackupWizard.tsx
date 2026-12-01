@@ -1,21 +1,46 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { save as saveDialog } from "@tauri-apps/plugin-dialog";
 import {
   CheckCircle2,
+  Database,
   FileCode2,
   FolderOpen,
   HardDriveDownload,
-  Loader2,
   Play,
   RefreshCw,
+  Search,
   Square,
   Terminal,
   XCircle,
 } from "lucide-react";
 import { api, formatApiError } from "../lib/tauri";
 import { useWorkbenchStore, type WorkbenchTab } from "../store/useWorkbenchStore";
+import { EngineIcon } from "./EngineIcon";
 import { SqlFileRunnerPanel } from "./SqlFileRunnerPanel";
+import {
+  Badge,
+  Button,
+  Card,
+  Checkbox,
+  CodePreview,
+  Combobox,
+  ConsoleLogViewer,
+  EmptyState,
+  Input,
+  Label,
+  Progress,
+  SectionPanel,
+  SegmentedControl,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  StatusPill,
+  type ComboboxOption,
+  type ConsoleLogEntry,
+} from "@/components/ui";
 import type {
   DataJobLogEvent,
   DataJobProgress,
@@ -43,11 +68,13 @@ export const DumpBackupWizard: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
     tab.wizardMode === "execute_sql"
       ? "execute_sql"
       : tab.wizardMode === "native_cli"
-      ? "native_cli"
-      : "dump"
+        ? "native_cli"
+        : "dump"
   );
 
-  const [connId, setConnId] = useState(tab.connectionId ?? connections[0]?.id ?? "");
+  const [connId, setConnId] = useState(
+    tab.connectionId ?? connections[0]?.id ?? ""
+  );
   const [database, setDatabase] = useState(tab.database ?? "");
   const [schema, setSchema] = useState(tab.schema ?? "");
 
@@ -55,6 +82,7 @@ export const DumpBackupWizard: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
   const [selectedTables, setSelectedTables] = useState<Set<string>>(
     new Set(tab.table ? [tab.table] : [])
   );
+  const [tableFilter, setTableFilter] = useState("");
   const [dumpPath, setDumpPath] = useState("");
   const [includeStructure, setIncludeStructure] = useState(true);
   const [includeData, setIncludeData] = useState(true);
@@ -87,22 +115,83 @@ export const DumpBackupWizard: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
   const conn = connections.find((c) => c.id === connId);
   const dbs = databasesByConn[connId] ?? [];
   const effDb = database || conn?.database || dbs[0]?.name || "";
-  const schemas = schemasByConnDb[`${connId}::${effDb}`] ?? [];
   const effSchema =
     schema ||
     (conn?.engine === "postgres"
       ? "public"
       : conn?.engine === "mssql"
-      ? "dbo"
-      : effDb);
+        ? "dbo"
+        : effDb);
   const objects = objectsByKey[`${connId}::${effDb}::${effSchema}`] ?? [];
-  const tables = objects.filter((o) => o.kind === "table");
+  const tables = useMemo(
+    () => objects.filter((o) => o.kind === "table"),
+    [objects]
+  );
+
+  const filteredTables = useMemo(() => {
+    const q = tableFilter.trim().toLowerCase();
+    if (!q) return tables;
+    return tables.filter((t) => t.name.toLowerCase().includes(q));
+  }, [tables, tableFilter]);
+
+  const connectionOptions: ComboboxOption[] = useMemo(
+    () =>
+      connections.map((c) => ({
+        value: c.id,
+        label: c.name,
+        badge: c.engine.toUpperCase(),
+        icon: (
+          <EngineIcon
+            engine={c.engine}
+            connected={connectedIds.has(c.id)}
+            size="sm"
+          />
+        ),
+        keywords: [c.engine, c.host ?? "", c.database ?? ""],
+      })),
+    [connections, connectedIds]
+  );
+
+  const databaseOptions: ComboboxOption[] = useMemo(() => {
+    if (dbs.length === 0) {
+      return effDb
+        ? [
+            {
+              value: effDb,
+              label: effDb,
+              icon: <Database className="size-3.5 text-[var(--text-muted)]" />,
+            },
+          ]
+        : [];
+    }
+    return dbs.map((d) => ({
+      value: d.name,
+      label: d.name,
+      icon: <Database className="size-3.5 text-[var(--text-muted)]" />,
+    }));
+  }, [dbs, effDb]);
+
+  const cliConsoleEntries: ConsoleLogEntry[] = useMemo(
+    () =>
+      cliLogs.map((l, idx) => ({
+        id: `${l.timestamp}-${idx}`,
+        timestamp: new Date(l.timestamp).toLocaleTimeString(),
+        level:
+          l.level === "error" || l.level === "warn" || l.level === "success"
+            ? l.level
+            : "info",
+        message: l.message,
+      })),
+    [cliLogs]
+  );
 
   const loadCliTools = useCallback(async () => {
     try {
       const tools = await api.detectNativeCliTools();
       setCliTools(tools);
-      const firstAvail = tools.find((t) => t.available && (!conn || t.engine === conn.engine));
+      const firstAvail = tools.find(
+        (t) => t.available && (!conn || t.engine === conn.engine)
+      );
       if (firstAvail) setSelectedTool(firstAvail.name);
     } catch {
       // ignore
@@ -125,7 +214,8 @@ export const DumpBackupWizard: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
       if (c?.engine === "postgres" || c?.engine === "mssql") {
         const sc = await loadSchemas(cid, d);
         const pref = c.engine === "mssql" ? "dbo" : "public";
-        const chosen = sc.find((s) => s.name === pref)?.name ?? sc[0]?.name ?? pref;
+        const chosen =
+          sc.find((s) => s.name === pref)?.name ?? sc[0]?.name ?? pref;
         setSchema(chosen);
         await loadObjects(cid, d, chosen);
       } else {
@@ -143,7 +233,8 @@ export const DumpBackupWizard: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
     if (conn?.engine === "postgres" || conn?.engine === "mssql") {
       const sc = await loadSchemas(connId, dbName);
       const pref = conn.engine === "mssql" ? "dbo" : "public";
-      const chosen = sc.find((s) => s.name === pref)?.name ?? sc[0]?.name ?? pref;
+      const chosen =
+        sc.find((s) => s.name === pref)?.name ?? sc[0]?.name ?? pref;
       setSchema(chosen);
       await loadObjects(connId, dbName, chosen);
     } else {
@@ -173,7 +264,9 @@ export const DumpBackupWizard: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
           targetPath = picked.trim();
           setDumpPath(targetPath);
         } else {
-          setError("Please choose an output .sql file path (or click Browse).");
+          setError(
+            "Please choose an output .sql file path (or click Browse)."
+          );
           return;
         }
       } catch (err) {
@@ -186,11 +279,14 @@ export const DumpBackupWizard: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
     setError(null);
     setJobResult(null);
     try {
-      unlistenProgress = await listen<DataJobProgress>("data-job-progress", (event) => {
-        if (event.payload && event.payload.jobId === jobId) {
-          setProgress(event.payload);
+      unlistenProgress = await listen<DataJobProgress>(
+        "data-job-progress",
+        (event) => {
+          if (event.payload && event.payload.jobId === jobId) {
+            setProgress(event.payload);
+          }
         }
-      });
+      );
       setActiveJobId(jobId);
       setProgress({
         jobId,
@@ -234,7 +330,9 @@ export const DumpBackupWizard: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
       setError("Select connection and target/source file path.");
       return;
     }
-    const isRestore = ["pg_restore", "psql", "mysql", "mongorestore"].includes(selectedTool);
+    const isRestore = ["pg_restore", "psql", "mysql", "mongorestore"].includes(
+      selectedTool
+    );
     if (isRestore && conn?.environment === "production" && !confirmedProduction) {
       openSafetyModal({
         title: `Run ${selectedTool} on PRODUCTION (${conn.name})`,
@@ -255,7 +353,9 @@ export const DumpBackupWizard: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
       unlistenLog = await listen<DataJobLogEvent>("data-job-log", (event) => {
         if (event.payload && event.payload.jobId === jobId) {
           setCliLogs((prev) =>
-            prev.length >= 1000 ? [...prev.slice(prev.length - 999), event.payload] : [...prev, event.payload]
+            prev.length >= 1000
+              ? [...prev.slice(prev.length - 999), event.payload]
+              : [...prev, event.payload]
           );
         }
       });
@@ -290,7 +390,8 @@ export const DumpBackupWizard: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
         if (conn?.engine === "postgres" || conn?.engine === "mssql") {
           const sc = await loadSchemas(connId, effDb);
           const pref = conn.engine === "mssql" ? "dbo" : "public";
-          const chosen = sc.find((s) => s.name === pref)?.name ?? sc[0]?.name ?? pref;
+          const chosen =
+            sc.find((s) => s.name === pref)?.name ?? sc[0]?.name ?? pref;
           await loadObjects(connId, effDb, chosen);
         } else {
           await loadObjects(connId, effDb, effDb);
@@ -308,526 +409,587 @@ export const DumpBackupWizard: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
   };
 
   return (
-    <div className="h-full flex flex-col bg-white dark:bg-[#1e1f22] text-xs">
-      {/* Top Bar */}
-      <div className="px-3 py-2 border-b border-zinc-200 dark:border-[#32343a] bg-zinc-50 dark:bg-[#25262a] flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <div className="flex rounded border border-[var(--border-strong)] overflow-hidden">
-            <button
-              onClick={() => setSection("dump")}
-              className={`h-7 px-3 flex items-center gap-1.5 font-medium ${
-                section === "dump"
-                  ? "bg-blue-600 text-white"
-                  : "hover:bg-[var(--surface-hover)]"
-              }`}
-            >
-              <HardDriveDownload className="w-3.5 h-3.5" /> Built-in SQL Dump
-            </button>
-            <button
-              onClick={() => setSection("execute_sql")}
-              className={`h-7 px-3 flex items-center gap-1.5 font-medium ${
-                section === "execute_sql"
-                  ? "bg-emerald-600 text-white"
-                  : "hover:bg-[var(--surface-hover)]"
-              }`}
-            >
-              <FileCode2 className="w-3.5 h-3.5" /> Execute SQL File
-            </button>
-            <button
-              onClick={() => setSection("native_cli")}
-              className={`h-7 px-3 flex items-center gap-1.5 font-medium ${
-                section === "native_cli"
-                  ? "bg-indigo-600 text-white"
-                  : "hover:bg-[var(--surface-hover)]"
-              }`}
-            >
-              <Terminal className="w-3.5 h-3.5" /> Native CLI Tools
-            </button>
-          </div>
-        </div>
+    <div className="flex h-full flex-col bg-[var(--surface-canvas)] text-xs text-[var(--text-primary)]">
+      {/* Unified Sub-Workspace Header */}
+      <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-[var(--border-subtle)] bg-[var(--surface-panel)] px-4 py-2 shrink-0">
+        <SegmentedControl
+          size="sm"
+          value={section}
+          onValueChange={setSection}
+          options={[
+            {
+              value: "dump",
+              label: "Built-in SQL Dump",
+              icon: <HardDriveDownload />,
+            },
+            {
+              value: "execute_sql",
+              label: "Execute SQL File",
+              icon: <FileCode2 />,
+            },
+            {
+              value: "native_cli",
+              label: "Native CLI Tools",
+              icon: <Terminal />,
+            },
+          ]}
+        />
 
-        <div className="flex items-center gap-2">
-          <select
-            value={connId}
-            onChange={(e) => handleSelectConnection(e.target.value)}
-            className="h-7 px-2 rounded bg-white dark:bg-[#1e1f22] border border-[var(--border-strong)]"
-          >
-            <option value="">Select Connection...</option>
-            {connections.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name} ({c.engine})
-              </option>
-            ))}
-          </select>
-          <select
-            value={effDb}
-            onChange={(e) => handleSelectDatabase(e.target.value)}
-            className="h-7 px-2 rounded bg-[var(--surface-canvas)] border border-[var(--border-strong)] font-mono"
-          >
-            {dbs.length === 0 && <option value={effDb}>{effDb || "default"}</option>}
-            {dbs.map((d) => (
-              <option key={d.name} value={d.name}>
-                {d.name}
-              </option>
-            ))}
-          </select>
-          {running && activeJobId && (
-            <button
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="w-52">
+            <Combobox
+              size="sm"
+              options={connectionOptions}
+              value={connId}
+              onValueChange={handleSelectConnection}
+              placeholder="Select Connection..."
+              searchPlaceholder="Search connections..."
+              emptyText="No connections found."
+              ariaLabel="Connection"
+            />
+          </div>
+          <div className="w-44">
+            <Combobox
+              size="sm"
+              options={databaseOptions}
+              value={effDb}
+              onValueChange={handleSelectDatabase}
+              placeholder="Select Database..."
+              searchPlaceholder="Search databases..."
+              emptyText="No databases available."
+              disabled={!connId}
+              ariaLabel="Database"
+            />
+          </div>
+          {running && activeJobId && section !== "execute_sql" && (
+            <Button
+              type="button"
+              variant="destructive-outline"
+              size="sm"
               onClick={() => api.cancelDataJob(activeJobId)}
-              className="h-7 px-3 rounded bg-red-600 text-white flex items-center gap-1"
             >
-              <Square className="w-3 h-3 fill-current" /> Cancel
-            </button>
+              <Square className="fill-current" />
+              Cancel
+            </Button>
           )}
         </div>
       </div>
 
+      {/* Top Error Notice */}
       {error && (
-        <div className="px-3 py-2 bg-red-500/10 border-b border-red-500/30 text-red-400 font-mono">
-          {error}
+        <div className="flex items-center justify-between gap-2 border-b border-[var(--status-danger)]/30 bg-[var(--status-danger-subtle)] px-4 py-2 font-mono text-xs text-[var(--status-danger-text)] shrink-0">
+          <span className="break-words">{error}</span>
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            onClick={() => setError(null)}
+          >
+            Dismiss
+          </Button>
         </div>
       )}
 
-      {running && (
-        <div className="px-4 py-2.5 border-b border-[var(--border-subtle)] bg-blue-500/8 space-y-1.5 shrink-0">
+      {/* Active Progress Banner (Built-in Dump & Native CLI) */}
+      {running && section !== "execute_sql" && (
+        <div className="space-y-1.5 border-b border-[var(--border-subtle)] bg-[var(--status-info-subtle)] px-4 py-2.5 shrink-0">
           <div className="flex items-center justify-between gap-2 text-xs">
-            <div className="flex items-center gap-2 min-w-0">
-              <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-500 shrink-0" />
-              <span className="font-semibold text-zinc-900 dark:text-zinc-100 truncate">
+            <div className="flex min-w-0 items-center gap-2">
+              <StatusPill variant="info" pulse>
+                Running
+              </StatusPill>
+              <span className="truncate font-medium text-[var(--text-primary)]">
                 {section === "dump"
                   ? progress
                     ? `Dumping table ${Math.min(progress.completedItems + 1, progress.totalItems)}/${progress.totalItems}: ${progress.currentItem}`
                     : "Streaming SQL Dump..."
-                  : section === "execute_sql"
-                  ? progress?.currentItem || "Executing SQL file..."
                   : `Running ${selectedTool}...`}
               </span>
             </div>
-            <div className="flex items-center gap-3 shrink-0 font-mono text-[0.75rem]">
-              {progress && (
-                <>
-                  <span className="text-zinc-500">
-                    {section === "dump"
-                      ? `${progress.rowsProcessed.toLocaleString()} rows`
-                      : `${progress.rowsProcessed.toLocaleString()} stmts`}
-                  </span>
-                  <span className="text-zinc-500">
-                    {(progress.elapsedMs / 1000).toFixed(1)}s
-                  </span>
-                  <span className="font-bold text-blue-500 dark:text-blue-400 w-12 text-right">
-                    {progress.percent.toFixed(1)}%
-                  </span>
-                </>
-              )}
-            </div>
-          </div>
-          <div className="w-full h-2 rounded-full bg-[var(--surface-elevated)] overflow-hidden">
-            {progress ? (
-              <div
-                className="h-full bg-blue-600 dark:bg-blue-500 transition-all duration-150 ease-out rounded-full"
-                style={{ width: `${Math.max(2, Math.min(100, progress.percent))}%` }}
-              />
-            ) : (
-              <div className="h-full w-1/3 bg-indigo-500 animate-pulse rounded-full" />
+            {progress && (
+              <div className="flex shrink-0 items-center gap-3 font-mono text-[11px] text-[var(--text-secondary)] tabular-nums">
+                <span>{progress.rowsProcessed.toLocaleString()} rows</span>
+                <span>{(progress.elapsedMs / 1000).toFixed(1)}s</span>
+                <span className="w-12 text-right font-semibold text-[var(--status-info-text)]">
+                  {progress.percent.toFixed(1)}%
+                </span>
+              </div>
             )}
           </div>
+          <Progress
+            value={progress ? Math.max(2, progress.percent) : undefined}
+            indeterminate={!progress}
+            variant="info"
+          />
         </div>
       )}
 
-      <div className="flex-1 overflow-auto p-4 space-y-4">
-        {section === "dump" && (
-          <div className="max-w-4xl space-y-4">
-            <div className="p-3.5 rounded-lg border border-zinc-200 dark:border-[#35373c] bg-zinc-50 dark:bg-[#25262a] space-y-3">
-              <div className="flex items-center justify-between">
-                <span className="font-semibold">Select Tables to Dump ({selectedTables.size}/{tables.length})</span>
-                <div className="flex items-center gap-2">
-                  <button
-                    onClick={() => setSelectedTables(new Set(tables.map((t) => t.name)))}
-                    className="text-sky-400 hover:underline"
-                  >
-                    Select All
-                  </button>
-                  <button
-                    onClick={() => setSelectedTables(new Set())}
-                    className="text-zinc-500 hover:underline"
-                  >
-                    Clear
-                  </button>
-                </div>
-              </div>
-              <div className="max-h-48 overflow-auto grid grid-cols-2 sm:grid-cols-3 gap-1.5 p-2 rounded bg-white dark:bg-[#1e1f22] border border-[var(--border-subtle)]">
-                {tables.length === 0 ? (
-                  <div className="col-span-full py-4 text-center text-zinc-500">
-                    Connect and select a database/schema to list tables.
-                  </div>
-                ) : (
-                  tables.map((t) => (
-                    <label
-                      key={t.name}
-                      className="flex items-center gap-1.5 px-2 py-1 rounded hover:bg-[var(--surface-hover)] cursor-pointer font-mono"
-                    >
-                      <input
-                        type="checkbox"
-                        checked={selectedTables.has(t.name)}
-                        onChange={(e) =>
-                          setSelectedTables((prev) => {
-                            const next = new Set(prev);
-                            if (e.target.checked) next.add(t.name);
-                            else next.delete(t.name);
-                            return next;
-                          })
-                        }
-                      />
-                      <span className="truncate">{t.name}</span>
-                    </label>
-                  ))
-                )}
-              </div>
-
-              <div className="space-y-1">
-                <label className="block text-[0.72rem] text-zinc-500">
-                  Output <code>.sql</code> File Path
-                </label>
-                <div className="flex gap-1.5">
-                  <input
-                    value={dumpPath}
-                    onChange={(e) => {
-                      setDumpPath(e.target.value);
-                      if (error) setError(null);
-                    }}
-                    placeholder={`Click Browse or type path, e.g. /tmp/${effDb || "backup"}_dump.sql`}
-                    className="flex-1 h-7 px-2 rounded bg-[var(--surface-canvas)] border border-[var(--border-strong)] font-mono"
-                  />
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      try {
-                        const p = await saveDialog({
-                          defaultPath: `${effDb || "backup"}_dump.sql`,
-                          filters: [{ name: "SQL", extensions: ["sql"] }],
-                        });
-                        if (typeof p === "string" && p.trim()) {
-                          setDumpPath(p);
-                          setError(null);
-                        }
-                      } catch (err) {
-                        setError(`Failed to open save dialog: ${formatApiError(err)}`);
+      {/* Workspace Body */}
+      {section === "execute_sql" ? (
+        <div className="flex min-h-0 flex-1 flex-col overflow-auto p-4 lg:overflow-hidden">
+          <SqlFileRunnerPanel
+            connectionId={connId}
+            database={effDb}
+            schema={effSchema}
+            filePath={sqlFilePath}
+            onFilePathChange={setSqlFilePath}
+            layout="split"
+          />
+        </div>
+      ) : (
+        <div className="flex-1 overflow-auto p-4 space-y-4">
+          {section === "dump" && (
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+              {/* Left: Table Selector */}
+              <SectionPanel
+                title={`Tables (${selectedTables.size}/${tables.length} selected)`}
+                className="lg:col-span-7 flex flex-col"
+                actions={
+                  <div className="flex items-center gap-1.5">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="xs"
+                      onClick={() =>
+                        setSelectedTables(new Set(tables.map((t) => t.name)))
                       }
-                    }}
-                    className="h-7 px-2.5 rounded border border-[var(--border-strong)] hover:bg-[var(--surface-hover)] flex items-center gap-1 cursor-pointer"
-                  >
-                    <FolderOpen className="w-3.5 h-3.5" /> Browse
-                  </button>
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-4">
-                <label className="flex items-center gap-1.5">
-                  <input
-                    type="checkbox"
-                    checked={includeStructure}
-                    onChange={(e) => setIncludeStructure(e.target.checked)}
-                  />
-                  Include Structure (DDL)
-                </label>
-                <label className="flex items-center gap-1.5">
-                  <input
-                    type="checkbox"
-                    checked={includeData}
-                    onChange={(e) => setIncludeData(e.target.checked)}
-                  />
-                  Include Data (Chunked INSERT)
-                </label>
-                <label className="flex items-center gap-1.5">
-                  <input
-                    type="checkbox"
-                    checked={dropExisting}
-                    onChange={(e) => setDropExisting(e.target.checked)}
-                  />
-                  Add DROP TABLE IF EXISTS
-                </label>
-                <label className="flex items-center gap-1.5">
-                  <span className="text-zinc-500">Rows / INSERT:</span>
-                  <input
-                    type="number"
-                    value={chunkSize}
-                    onChange={(e) => setChunkSize(Number(e.target.value) || 250)}
-                    className="w-20 h-6 px-1.5 rounded bg-white dark:bg-[#1e1f22] border border-[var(--border-strong)] font-mono"
-                  />
-                </label>
-              </div>
-
-              <button
-                disabled={running}
-                onClick={handleRunDump}
-                className="h-8 px-4 rounded bg-blue-600 hover:bg-blue-500 disabled:opacity-60 text-white font-medium flex items-center gap-1.5 cursor-pointer"
-              >
-                {running ? (
-                  <>
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    Dumping... {progress ? `(${progress.percent.toFixed(0)}%)` : ""}
-                  </>
-                ) : (
-                  <>
-                    <Play className="w-3.5 h-3.5 fill-current" /> Start Streaming SQL Dump
-                  </>
-                )}
-              </button>
-            </div>
-          </div>
-        )}
-
-        {section === "execute_sql" && (
-          <div className="max-w-4xl">
-            <SqlFileRunnerPanel
-              connectionId={connId}
-              database={effDb}
-              filePath={sqlFilePath}
-              onFilePathChange={setSqlFilePath}
-            />
-          </div>
-        )}
-
-        {section === "native_cli" && (
-          <div className="max-w-5xl space-y-4">
-            {/* Auto-detected binaries */}
-            <div className="p-3.5 rounded-lg border border-zinc-200 dark:border-[#35373c] bg-zinc-50 dark:bg-[#25262a] space-y-2.5">
-              <div className="flex items-center justify-between">
-                <span className="font-semibold">Auto-Detected Native CLI Binaries (PATH)</span>
-                <button
-                  onClick={loadCliTools}
-                  className="h-6 px-2 rounded border border-[var(--border-strong)] flex items-center gap-1"
-                >
-                  <RefreshCw className="w-3 h-3" /> Re-scan
-                </button>
-              </div>
-              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
-                {cliTools.map((t) => (
-                  <button
-                    key={t.name}
-                    disabled={!t.available}
-                    onClick={() => setSelectedTool(t.name)}
-                    className={`p-2 rounded border text-left transition ${
-                      selectedTool === t.name
-                        ? "border-indigo-500 bg-indigo-500/15"
-                        : t.available
-                        ? "border-[var(--border-strong)] hover:border-sky-500"
-                        : "border-[var(--border-subtle)] opacity-45 cursor-not-allowed"
-                    }`}
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="font-mono font-semibold">{t.name}</span>
-                      <span
-                        className={`w-2 h-2 rounded-full ${
-                          t.available ? "bg-emerald-400" : "bg-zinc-600"
-                        }`}
-                      />
-                    </div>
-                    <div className="text-[0.68rem] text-zinc-500 uppercase mt-0.5">
-                      {t.engine} • {t.role}
-                    </div>
-                    <div className="text-[0.66rem] text-zinc-400 truncate mt-0.5">
-                      {t.available ? t.version || t.path : "Not installed"}
-                    </div>
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* Native CLI Runner Form */}
-            <div className="p-3.5 rounded-lg border border-zinc-200 dark:border-[#35373c] bg-zinc-50 dark:bg-[#25262a] space-y-3">
-              <div className="font-semibold">
-                Run <span className="font-mono text-indigo-400">{selectedTool}</span>
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                <div className="sm:col-span-2">
-                  <label className="block text-zinc-500 mb-1">Archive / File / Directory Path</label>
-                  <input
-                    value={cliFilePath}
-                    onChange={(e) => setCliFilePath(e.target.value)}
-                    placeholder={`/tmp/${effDb || "db"}_backup.dump`}
-                    className="w-full h-7 px-2 rounded bg-white dark:bg-[#1e1f22] border border-[var(--border-strong)] font-mono"
-                  />
-                </div>
-                <div>
-                  <label className="block text-zinc-500 mb-1">Format</label>
-                  <select
-                    value={cliFormat}
-                    onChange={(e) => setCliFormat(e.target.value)}
-                    className="w-full h-7 px-2 rounded bg-white dark:bg-[#1e1f22] border border-[var(--border-strong)]"
-                  >
-                    <option value="custom">Custom Binary (-Fc)</option>
-                    <option value="plain">Plain SQL (-Fp)</option>
-                    <option value="directory">Directory (-Fd)</option>
-                    <option value="archive">BSON Archive (--archive)</option>
-                  </select>
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-4">
-                <label className="flex items-center gap-1.5">
-                  <input
-                    type="checkbox"
-                    checked={cliCompress}
-                    onChange={(e) => setCliCompress(e.target.checked)}
-                  />
-                  Compression (gzip / -Z6)
-                </label>
-                <label className="flex items-center gap-1.5">
-                  <input
-                    type="checkbox"
-                    checked={cliSchemaOnly}
-                    onChange={(e) => setCliSchemaOnly(e.target.checked)}
-                  />
-                  Schema Only
-                </label>
-                <label className="flex items-center gap-1.5">
-                  <input
-                    type="checkbox"
-                    checked={cliDataOnly}
-                    onChange={(e) => setCliDataOnly(e.target.checked)}
-                  />
-                  Data Only
-                </label>
-                <label className="flex items-center gap-1.5">
-                  <span className="text-zinc-500">Parallel Jobs (-j):</span>
-                  <input
-                    type="number"
-                    min={1}
-                    max={16}
-                    value={cliJobs}
-                    onChange={(e) => setCliJobs(Number(e.target.value) || 1)}
-                    className="w-16 h-6 px-1.5 rounded bg-white dark:bg-[#1e1f22] border border-[var(--border-strong)] font-mono"
-                  />
-                </label>
-              </div>
-
-              <div>
-                <label className="block text-zinc-500 mb-1">Extra CLI Flags (optional)</label>
-                <input
-                  value={cliExtraArgs}
-                  onChange={(e) => setCliExtraArgs(e.target.value)}
-                  placeholder="--no-owner --no-acl"
-                  className="w-full h-7 px-2 rounded bg-white dark:bg-[#1e1f22] border border-[var(--border-strong)] font-mono"
-                />
-              </div>
-
-              <div className="flex items-center gap-2">
-                <button
-                  disabled={running}
-                  onClick={() => handleRunNativeCli(false)}
-                  className="h-8 px-4 rounded bg-indigo-600 hover:bg-indigo-500 disabled:opacity-60 text-white font-medium flex items-center gap-1.5 cursor-pointer"
-                >
-                  {running ? (
-                    <>
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" /> Running {selectedTool}...
-                    </>
-                  ) : (
-                    <>
-                      <Play className="w-3.5 h-3.5 fill-current" /> Run {selectedTool}
-                    </>
-                  )}
-                </button>
-                {running && activeJobId && (
-                  <button
-                    onClick={() => api.cancelDataJob(activeJobId)}
-                    className="h-8 px-3 rounded bg-red-600 hover:bg-red-500 text-white font-medium flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <Square className="w-3 h-3 fill-current" /> Cancel
-                  </button>
-                )}
-              </div>
-            </div>
-
-            {(cliLogs.length > 0 || running) && (
-              <div className="rounded-lg border border-zinc-200 dark:border-[#35373c] overflow-hidden">
-                <div className="px-3 py-1.5 bg-zinc-100 dark:bg-[#232428] border-b border-zinc-200 dark:border-[#35373c] flex items-center justify-between">
-                  <div className="flex items-center gap-2 font-semibold text-[0.74rem]">
-                    <Terminal className="w-3.5 h-3.5 text-indigo-400" />
-                    Live CLI Output ({cliLogs.length} lines)
-                  </div>
-                  {!running && cliLogs.length > 0 && (
-                    <button
-                      onClick={() => setCliLogs([])}
-                      className="text-[0.7rem] text-zinc-400 hover:text-zinc-200 cursor-pointer"
+                      disabled={tables.length === 0}
+                    >
+                      Select All
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="xs"
+                      onClick={() => setSelectedTables(new Set())}
+                      disabled={selectedTables.size === 0}
                     >
                       Clear
-                    </button>
+                    </Button>
+                  </div>
+                }
+                bodyClassName="space-y-2.5 flex-1 flex flex-col"
+              >
+                <Input
+                  inputSize="sm"
+                  value={tableFilter}
+                  onChange={(e) => setTableFilter(e.target.value)}
+                  placeholder="Filter tables..."
+                  leftIcon={<Search className="size-3.5" />}
+                />
+                <div className="max-h-[420px] min-h-[220px] flex-1 overflow-y-auto rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-[var(--surface-canvas)] p-2">
+                  {filteredTables.length === 0 ? (
+                    <EmptyState
+                      compact
+                      icon={<Database />}
+                      title={
+                        tables.length === 0
+                          ? "No tables loaded"
+                          : "No matching tables"
+                      }
+                      description={
+                        tables.length === 0
+                          ? "Select a connection and database above to list tables."
+                          : "Try adjusting your table filter."
+                      }
+                    />
+                  ) : (
+                    <div className="grid grid-cols-1 gap-1 sm:grid-cols-2 xl:grid-cols-3">
+                      {filteredTables.map((t) => {
+                        const checked = selectedTables.has(t.name);
+                        return (
+                          <label
+                            key={t.name}
+                            className={`flex cursor-pointer items-center gap-2 rounded-[var(--radius-xs)] px-2 py-1.5 font-mono text-xs transition-colors ${
+                              checked
+                                ? "bg-[var(--accent-subtle)] text-[var(--accent-text)]"
+                                : "hover:bg-[var(--surface-hover)] text-[var(--text-primary)]"
+                            }`}
+                          >
+                            <Checkbox
+                              checked={checked}
+                              onCheckedChange={(next) =>
+                                setSelectedTables((prev) => {
+                                  const copy = new Set(prev);
+                                  if (next === true) copy.add(t.name);
+                                  else copy.delete(t.name);
+                                  return copy;
+                                })
+                              }
+                            />
+                            <span className="truncate">{t.name}</span>
+                          </label>
+                        );
+                      })}
+                    </div>
                   )}
                 </div>
-                <pre className="p-2.5 bg-[#16171a] text-zinc-200 font-mono text-[0.72rem] max-h-56 overflow-auto whitespace-pre-wrap select-text">
-                  {cliLogs.map((l, idx) => (
-                    <div
-                      key={`${l.timestamp}-${idx}`}
-                      className={
-                        l.level === "error"
-                          ? "text-red-400"
-                          : l.level === "warn"
-                          ? "text-amber-300"
-                          : l.level === "success"
-                          ? "text-emerald-400"
-                          : "text-zinc-200"
-                      }
-                    >
-                      {l.message}
-                    </div>
-                  ))}
-                </pre>
-              </div>
-            )}
+              </SectionPanel>
 
-            {cliResult && (
-              <div
-                className={`p-3.5 rounded-lg border space-y-2 ${
-                  cliResult.ok
-                    ? "border-emerald-500/40 bg-emerald-500/10"
-                    : "border-red-500/40 bg-red-500/10"
-                }`}
-              >
-                <div className="flex items-center justify-between font-semibold">
-                  <span>
-                    Exit Code: {cliResult.exitCode} ({cliResult.durationMs}ms)
-                  </span>
-                  <span className="font-mono text-[0.72rem] text-zinc-400">
-                    {cliResult.commandPreview}
-                  </span>
-                </div>
-                {(cliResult.stdout || cliResult.stderr) && (
-                  <pre className="p-2.5 rounded bg-[#1e1f22] text-zinc-200 font-mono text-[0.72rem] max-h-56 overflow-auto whitespace-pre-wrap">
-                    {cliResult.stdout}
-                    {cliResult.stderr ? `\n${cliResult.stderr}` : ""}
-                  </pre>
+              {/* Right: Dump Output & Options */}
+              <div className="space-y-4 lg:col-span-5">
+                <SectionPanel
+                  title="Dump Configuration"
+                  bodyClassName="space-y-4"
+                >
+                  <div className="space-y-1.5">
+                    <Label htmlFor="dump-output-path">
+                      Output <code className="font-mono">.sql</code> File Path
+                    </Label>
+                    <div className="flex gap-1.5">
+                      <Input
+                        id="dump-output-path"
+                        inputSize="md"
+                        mono
+                        value={dumpPath}
+                        onChange={(e) => {
+                          setDumpPath(e.target.value);
+                          if (error) setError(null);
+                        }}
+                        placeholder={`/tmp/${effDb || "backup"}_dump.sql`}
+                        className="flex-1"
+                      />
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="md"
+                        onClick={async () => {
+                          try {
+                            const p = await saveDialog({
+                              defaultPath: `${effDb || "backup"}_dump.sql`,
+                              filters: [{ name: "SQL", extensions: ["sql"] }],
+                            });
+                            if (typeof p === "string" && p.trim()) {
+                              setDumpPath(p);
+                              setError(null);
+                            }
+                          } catch (err) {
+                            setError(
+                              `Failed to open save dialog: ${formatApiError(err)}`
+                            );
+                          }
+                        }}
+                      >
+                        <FolderOpen />
+                        Browse
+                      </Button>
+                    </div>
+                  </div>
+
+                  <div className="space-y-2.5 rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-[var(--surface-panel)]/60 p-3">
+                    <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--text-primary)]">
+                      <Checkbox
+                        checked={includeStructure}
+                        onCheckedChange={(v) => setIncludeStructure(v === true)}
+                      />
+                      <span>Include Structure (DDL)</span>
+                    </label>
+                    <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--text-primary)]">
+                      <Checkbox
+                        checked={includeData}
+                        onCheckedChange={(v) => setIncludeData(v === true)}
+                      />
+                      <span>Include Data (Chunked INSERT)</span>
+                    </label>
+                    <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--text-primary)]">
+                      <Checkbox
+                        checked={dropExisting}
+                        onCheckedChange={(v) => setDropExisting(v === true)}
+                      />
+                      <span>Add DROP TABLE IF EXISTS</span>
+                    </label>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-3">
+                    <Label htmlFor="dump-chunk-size">
+                      Rows per INSERT batch
+                    </Label>
+                    <Input
+                      id="dump-chunk-size"
+                      type="number"
+                      inputSize="sm"
+                      mono
+                      value={chunkSize}
+                      onChange={(e) =>
+                        setChunkSize(Number(e.target.value) || 250)
+                      }
+                      className="w-24 text-right"
+                    />
+                  </div>
+
+                  <Button
+                    type="button"
+                    variant="default"
+                    size="lg"
+                    loading={running}
+                    disabled={running}
+                    onClick={handleRunDump}
+                    className="w-full"
+                  >
+                    {running ? (
+                      <span className="tabular-nums">
+                        Dumping...{" "}
+                        {progress ? `(${progress.percent.toFixed(0)}%)` : ""}
+                      </span>
+                    ) : (
+                      <>
+                        <Play className="fill-current" />
+                        Start Streaming SQL Dump
+                      </>
+                    )}
+                  </Button>
+                </SectionPanel>
+
+                {jobResult && (
+                  <Card className="p-3.5 space-y-2.5">
+                    <div className="flex items-center gap-2 font-semibold text-xs">
+                      {jobResult.ok ? (
+                        <CheckCircle2 className="size-4 shrink-0 text-[var(--status-success-text)]" />
+                      ) : (
+                        <XCircle className="size-4 shrink-0 text-[var(--status-danger-text)]" />
+                      )}
+                      <span className="text-[var(--text-primary)]">
+                        {jobResult.summary}
+                      </span>
+                      <Badge variant="neutral" className="ml-auto font-mono tabular-nums">
+                        {jobResult.durationMs}ms
+                      </Badge>
+                    </div>
+                    {jobResult.errors.length > 0 && (
+                      <CodePreview
+                        title="Errors"
+                        code={jobResult.errors.join("\n")}
+                        maxHeightClassName="max-h-40"
+                      />
+                    )}
+                  </Card>
                 )}
               </div>
-            )}
-          </div>
-        )}
-
-        {jobResult && (
-          <div
-            className={`max-w-4xl p-3.5 rounded-lg border space-y-2 ${
-              jobResult.ok
-                ? "border-emerald-500/40 bg-emerald-500/10"
-                : "border-red-500/40 bg-red-500/10"
-            }`}
-          >
-            <div className="flex items-center gap-2 font-semibold">
-              {jobResult.ok ? (
-                <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-              ) : (
-                <XCircle className="w-4 h-4 text-red-400" />
-              )}
-              <span>{jobResult.summary}</span>
-              <span className="ml-auto font-mono text-zinc-400">{jobResult.durationMs}ms</span>
             </div>
-            {jobResult.errors.length > 0 && (
-              <pre className="p-2 rounded bg-[#1e1f22] text-red-300 font-mono text-[0.72rem] max-h-40 overflow-auto">
-                {jobResult.errors.join("\n")}
-              </pre>
-            )}
-          </div>
-        )}
-      </div>
+          )}
+
+          {section === "native_cli" && (
+            <div className="space-y-4">
+              {/* Auto-detected binaries */}
+              <SectionPanel
+                title="Auto-Detected Native CLI Binaries (PATH)"
+                actions={
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="xs"
+                    onClick={loadCliTools}
+                  >
+                    <RefreshCw />
+                    Re-scan
+                  </Button>
+                }
+              >
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
+                  {cliTools.map((t) => {
+                    const active = selectedTool === t.name;
+                    return (
+                      <button
+                        key={t.name}
+                        type="button"
+                        disabled={!t.available}
+                        onClick={() => setSelectedTool(t.name)}
+                        className={`rounded-[var(--radius-sm)] border p-2.5 text-left transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-45 ${
+                          active
+                            ? "border-[var(--accent-border)] bg-[var(--accent-subtle)]"
+                            : "border-[var(--border-default)] bg-[var(--surface-canvas)] hover:bg-[var(--surface-hover)]"
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span
+                            className={`font-mono text-xs font-semibold ${
+                              active
+                                ? "text-[var(--accent-text)]"
+                                : "text-[var(--text-primary)]"
+                            }`}
+                          >
+                            {t.name}
+                          </span>
+                          <span
+                            className={`size-2 rounded-full ${
+                              t.available
+                                ? "bg-[var(--status-success)]"
+                                : "bg-[var(--text-disabled)]"
+                            }`}
+                          />
+                        </div>
+                        <div className="mt-1 text-[10px] font-medium uppercase tracking-wide text-[var(--text-secondary)]">
+                          {t.engine} • {t.role}
+                        </div>
+                        <div className="mt-0.5 truncate text-[10px] text-[var(--text-muted)]">
+                          {t.available ? t.version || t.path : "Not installed"}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </SectionPanel>
+
+              {/* Split: Runner Form + Live CLI Output */}
+              <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+                <SectionPanel
+                  title={`Run ${selectedTool}`}
+                  className="lg:col-span-5"
+                  bodyClassName="space-y-3.5"
+                >
+                  <div className="space-y-1.5">
+                    <Label htmlFor="cli-file-path">
+                      Archive / File / Directory Path
+                    </Label>
+                    <Input
+                      id="cli-file-path"
+                      inputSize="md"
+                      mono
+                      value={cliFilePath}
+                      onChange={(e) => setCliFilePath(e.target.value)}
+                      placeholder={`/tmp/${effDb || "db"}_backup.dump`}
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <div className="space-y-1.5">
+                      <Label>Format</Label>
+                      <Select value={cliFormat} onValueChange={setCliFormat}>
+                        <SelectTrigger size="md">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="custom">
+                            Custom Binary (-Fc)
+                          </SelectItem>
+                          <SelectItem value="plain">Plain SQL (-Fp)</SelectItem>
+                          <SelectItem value="directory">
+                            Directory (-Fd)
+                          </SelectItem>
+                          <SelectItem value="archive">
+                            BSON Archive (--archive)
+                          </SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label htmlFor="cli-jobs">Parallel Jobs (-j)</Label>
+                      <Input
+                        id="cli-jobs"
+                        type="number"
+                        min={1}
+                        max={16}
+                        inputSize="md"
+                        mono
+                        value={cliJobs}
+                        onChange={(e) =>
+                          setCliJobs(Number(e.target.value) || 1)
+                        }
+                      />
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-4 rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-[var(--surface-panel)]/60 p-2.5">
+                    <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--text-primary)]">
+                      <Checkbox
+                        checked={cliCompress}
+                        onCheckedChange={(v) => setCliCompress(v === true)}
+                      />
+                      <span>Compression (gzip / -Z6)</span>
+                    </label>
+                    <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--text-primary)]">
+                      <Checkbox
+                        checked={cliSchemaOnly}
+                        onCheckedChange={(v) => setCliSchemaOnly(v === true)}
+                      />
+                      <span>Schema Only</span>
+                    </label>
+                    <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--text-primary)]">
+                      <Checkbox
+                        checked={cliDataOnly}
+                        onCheckedChange={(v) => setCliDataOnly(v === true)}
+                      />
+                      <span>Data Only</span>
+                    </label>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <Label htmlFor="cli-extra-args">
+                      Extra CLI Flags (optional)
+                    </Label>
+                    <Input
+                      id="cli-extra-args"
+                      inputSize="md"
+                      mono
+                      value={cliExtraArgs}
+                      onChange={(e) => setCliExtraArgs(e.target.value)}
+                      placeholder="--no-owner --no-acl"
+                    />
+                  </div>
+
+                  <Button
+                    type="button"
+                    variant="default"
+                    size="lg"
+                    loading={running}
+                    disabled={running}
+                    onClick={() => handleRunNativeCli(false)}
+                    className="w-full"
+                  >
+                    {running ? (
+                      `Running ${selectedTool}...`
+                    ) : (
+                      <>
+                        <Play className="fill-current" />
+                        Run {selectedTool}
+                      </>
+                    )}
+                  </Button>
+                </SectionPanel>
+
+                <div className="flex flex-col gap-3 lg:col-span-7">
+                  <ConsoleLogViewer
+                    entries={cliConsoleEntries}
+                    title={`Live CLI Output (${selectedTool})`}
+                    emptyMessage="Run a native CLI binary to stream output here."
+                    onClear={!running ? () => setCliLogs([]) : undefined}
+                    className="min-h-[280px] flex-1"
+                  />
+
+                  {cliResult && (
+                    <Card className="p-3.5 space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <div className="flex items-center gap-2">
+                          <StatusPill
+                            variant={cliResult.ok ? "success" : "destructive"}
+                          >
+                            Exit Code: {cliResult.exitCode}
+                          </StatusPill>
+                          <span className="font-mono text-[11px] text-[var(--text-muted)] tabular-nums">
+                            {cliResult.durationMs}ms
+                          </span>
+                        </div>
+                        <span className="truncate font-mono text-[11px] text-[var(--text-secondary)]">
+                          {cliResult.commandPreview}
+                        </span>
+                      </div>
+                      {(cliResult.stdout || cliResult.stderr) && (
+                        <CodePreview
+                          title="Process Output"
+                          code={[cliResult.stdout, cliResult.stderr]
+                            .filter(Boolean)
+                            .join("\n")}
+                          maxHeightClassName="max-h-56"
+                        />
+                      )}
+                    </Card>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 };

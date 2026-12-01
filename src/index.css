@@ -1,29 +1,185 @@
 @import "tailwindcss";
+@import "tw-animate-css";
 
 @custom-variant dark (&:where(.dark, .dark *));
 
 :root {
   --dv-root-font-size: 14px;
+
+  /* Surfaces (Light Mode: clean off-white & cool slate) */
   --surface-canvas: #ffffff;
-  --surface-panel: #f5f6f8;
-  --surface-elevated: #eceef2;
-  --surface-hover: #e5e8ee;
-  --border-subtle: #dfe2e8;
-  --border-strong: #cfd4de;
+  --surface-sidebar: #f7f8fa;
+  --surface-panel: #f3f4f7;
+  --surface-card: #ffffff;
+  --surface-elevated: #eceef3;
+  --surface-hover: #e6e9f0;
+  --surface-active: #dde2ec;
+  --surface-input: #ffffff;
+  --surface-code: #f6f8fa;
+
+  /* Borders */
+  --border-subtle: #e4e7ec;
+  --border-default: #d4d8e1;
+  --border-strong: #bcc2cf;
+  --border-focus: #4f46e5;
+
+  /* Text (WCAG AA compliant) */
+  --text-primary: #111827;
+  --text-secondary: #4b5563;
+  --text-muted: #6b7280;
+  --text-disabled: #9ca3af;
+  --text-on-accent: #ffffff;
+
+  /* Brand Accent (Single Intentional Indigo) */
+  --accent: #4f46e5;
+  --accent-hover: #4338ca;
+  --accent-subtle: rgba(79, 70, 229, 0.1);
+  --accent-border: rgba(79, 70, 229, 0.32);
+  --accent-text: #4338ca;
+
+  /* Status: Success */
+  --status-success: #059669;
+  --status-success-subtle: rgba(5, 150, 105, 0.1);
+  --status-success-text: #047857;
+
+  /* Status: Warning */
+  --status-warning: #d97706;
+  --status-warning-subtle: rgba(217, 119, 6, 0.1);
+  --status-warning-text: #b45309;
+
+  /* Status: Danger */
+  --status-danger: #dc2626;
+  --status-danger-subtle: rgba(220, 38, 38, 0.09);
+  --status-danger-text: #b91c1c;
+
+  /* Status: Info */
+  --status-info: #2563eb;
+  --status-info-subtle: rgba(37, 99, 235, 0.09);
+  --status-info-text: #1d4ed8;
+
+  /* Geometry, Elevation & Focus Ring */
+  --radius: 0.5rem;
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 10px;
+  --radius-xl: 12px;
+  --shadow-popover: 0 8px 24px -4px rgba(15, 23, 42, 0.12);
+  --shadow-modal: 0 20px 48px -12px rgba(15, 23, 42, 0.2);
+  --ring-focus: 0 0 0 2px rgba(79, 70, 229, 0.22);
+
+  /* Standard shadcn/ui Variables */
+  --background: var(--surface-canvas);
+  --foreground: var(--text-primary);
+  --card: var(--surface-card);
+  --card-foreground: var(--text-primary);
+  --popover: var(--surface-card);
+  --popover-foreground: var(--text-primary);
+  --primary: var(--accent);
+  --primary-foreground: var(--text-on-accent);
+  --secondary: var(--surface-elevated);
+  --secondary-foreground: var(--text-primary);
+  --muted: var(--surface-panel);
+  --muted-foreground: var(--text-muted);
+  --shadcn-accent: var(--surface-hover);
+  --shadcn-accent-foreground: var(--text-primary);
+  --destructive: var(--status-danger);
+  --destructive-foreground: #ffffff;
+  --border: var(--border-default);
+  --input: var(--border-strong);
+  --ring: var(--border-focus);
 }
 
 .dark {
-  --surface-canvas: #1e1f22;
-  --surface-panel: #25262a;
-  --surface-elevated: #2b2d31;
-  --surface-hover: #31343a;
-  --border-subtle: #32343a;
-  --border-strong: #3d4048;
+  /* Surfaces (Dark Mode: low-glare graphite) */
+  --surface-canvas: #16171a;
+  --surface-sidebar: #1a1b1f;
+  --surface-panel: #1e2025;
+  --surface-card: #1e2025;
+  --surface-elevated: #25272d;
+  --surface-hover: #2c2f37;
+  --surface-active: #323640;
+  --surface-input: #141518;
+  --surface-code: #121316;
+
+  /* Borders */
+  --border-subtle: #282a30;
+  --border-default: #32353d;
+  --border-strong: #40444f;
+  --border-focus: #6366f1;
+
+  /* Text */
+  --text-primary: #f3f4f6;
+  --text-secondary: #a1a7b3;
+  --text-muted: #7b8290;
+  --text-disabled: #525763;
+  --text-on-accent: #ffffff;
+
+  /* Brand Accent */
+  --accent: #6366f1;
+  --accent-hover: #818cf8;
+  --accent-subtle: rgba(99, 102, 241, 0.16);
+  --accent-border: rgba(99, 102, 241, 0.42);
+  --accent-text: #a5b4fc;
+
+  /* Status: Success */
+  --status-success: #10b981;
+  --status-success-subtle: rgba(16, 185, 129, 0.14);
+  --status-success-text: #34d399;
+
+  /* Status: Warning */
+  --status-warning: #f59e0b;
+  --status-warning-subtle: rgba(245, 158, 11, 0.14);
+  --status-warning-text: #fbbf24;
+
+  /* Status: Danger */
+  --status-danger: #ef4444;
+  --status-danger-subtle: rgba(239, 68, 68, 0.14);
+  --status-danger-text: #f87171;
+
+  /* Status: Info */
+  --status-info: #3b82f6;
+  --status-info-subtle: rgba(59, 130, 246, 0.14);
+  --status-info-text: #60a5fa;
+
+  /* Elevation & Focus Ring */
+  --shadow-popover: 0 10px 28px -4px rgba(0, 0, 0, 0.48);
+  --shadow-modal: 0 24px 56px -12px rgba(0, 0, 0, 0.62);
+  --ring-focus: 0 0 0 2px rgba(99, 102, 241, 0.3);
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--shadcn-accent);
+  --color-accent-foreground: var(--shadcn-accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+
+  --radius-xs: var(--radius-xs);
+  --radius-sm: var(--radius-sm);
+  --radius-md: var(--radius-md);
+  --radius-lg: var(--radius-lg);
+  --radius-xl: var(--radius-xl);
 }
 
 @layer base {
   html {
     font-size: var(--dv-root-font-size, 14px);
+    color: var(--text-primary);
   }
 
   html,
@@ -35,6 +191,7 @@
     padding: 0;
     overflow: hidden;
     background-color: var(--surface-canvas);
+    color: var(--text-primary);
     font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   }
 
@@ -47,6 +204,23 @@
   .font-mono {
     font-family: "JetBrains Mono", "Fira Code", ui-monospace, SFMono-Regular, Menlo, monospace;
   }
+
+  /* Normalize native number inputs (remove OS/WebKitGTK spin buttons) */
+  input[type="number"]::-webkit-inner-spin-button,
+  input[type="number"]::-webkit-outer-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
+  }
+
+  input[type="number"] {
+    -moz-appearance: textfield;
+    appearance: textfield;
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
 }
 
 /* Crisp IDE-grade scrollbars */

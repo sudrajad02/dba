@@ -363,36 +363,36 @@ Setiap phase (dan di akhir Phase 5) diverifikasi dengan pengecekan statis beriku
 
 ## 7. Rencana Implementasi Bertahap (Phased Implementation Plan)
 
-### Phase 1 — Design Token Foundation & `shadcn/ui` Setup
+### Phase 1 — Design Token Foundation & `shadcn/ui` Setup ✅
 *Target: Mengonfigurasi resmi `shadcn/ui` (New York, Tailwind CSS v4), path alias `@/*`, semantic tokens Light/Dark Mode, serta seluruh komponen UI dasar di `src/components/ui/`.*
 
-- [ ] **Konfigurasi `shadcn/ui`, Alias & Dependensi:**
-  - [ ] Konfigurasi path alias `@/*` di [tsconfig.json](file:///home/angg/Projects/Desktop/DBa/tsconfig.json) dan [vite.config.ts](file:///home/angg/Projects/Desktop/DBa/vite.config.ts) (+ `@types/node`).
-  - [ ] Buat `components.json` (`style: "new-york"`, Tailwind CSS v4, `cssVariables: true`, `lucide` icons) dan helper `src/lib/utils.ts` (`cn()`).
-  - [ ] Tambahkan `class-variance-authority`, `clsx`, `tailwind-merge`, `tw-animate-css`, `cmdk`, dan paket `@radix-ui/react-*` ke `package.json`.
-- [ ] **Tailwind v4 `@theme inline` & Semantic Tokens ([src/index.css](file:///home/angg/Projects/Desktop/DBa/src/index.css)):**
-  - [ ] Definisikan `@theme inline` + standard shadcn CSS variables (`--background`, `--foreground`, `--primary`, `--card`, `--popover`, `--border`, `--destructive`, dll.) dan token DBa (Surface, Text WCAG AA, Status semantik, Radius, Shadow, Focus Ring, `tabular-nums`, dan normalisasi `<input type="number">`).
-- [ ] **Komponen `shadcn/ui` + Ekstensi DBa (`src/components/ui/` & Monaco Theme):**
-  - [ ] Scaffold & kustomisasi (dense desktop `xs/sm/md/lg`): `button.tsx`, `input.tsx`, `textarea.tsx`, `label.tsx`, `select.tsx`, `command.tsx`, `combobox.tsx`, `checkbox.tsx`, `switch.tsx`.
-  - [ ] Scaffold & kustomisasi: `tabs.tsx` (+ `SegmentedControl`), `dialog.tsx`, `alert-dialog.tsx`, `popover.tsx`, `dropdown-menu.tsx`, `context-menu.tsx`, `badge.tsx`, `card.tsx`, `progress.tsx`, `separator.tsx`, `tooltip.tsx`, `skeleton.tsx`.
-  - [ ] Buat ekstensi DBa di atas `shadcn/ui`: `console-log-viewer.tsx` (theme-aware + filter + search + dark console toggle), `code-preview.tsx`, `empty-state.tsx`, dan barrel export `src/components/ui/index.ts`.
-  - [ ] Tambahkan custom theme `dba-light` & `dba-dark` di [monacoTheme.ts](file:///home/angg/Projects/Desktop/DBa/src/lib/monacoTheme.ts).
+- [x] **Konfigurasi `shadcn/ui`, Alias & Dependensi:**
+  - [x] Konfigurasi path alias `@/*` di [tsconfig.json](file:///home/angg/Projects/Desktop/DBa/tsconfig.json) dan [vite.config.ts](file:///home/angg/Projects/Desktop/DBa/vite.config.ts) (+ `@types/node`).
+  - [x] Buat `components.json` (`style: "new-york"`, Tailwind CSS v4, `cssVariables: true`, `lucide` icons) dan helper `src/lib/utils.ts` (`cn()`).
+  - [x] Tambahkan `class-variance-authority`, `clsx`, `tailwind-merge`, `tw-animate-css`, `cmdk`, dan paket `@radix-ui/react-*` ke `package.json`.
+- [x] **Tailwind v4 `@theme inline` & Semantic Tokens ([src/index.css](file:///home/angg/Projects/Desktop/DBa/src/index.css)):**
+  - [x] Definisikan `@theme inline` + standard shadcn CSS variables (`--background`, `--foreground`, `--primary`, `--card`, `--popover`, `--border`, `--destructive`, dll.) dan token DBa (Surface, Text WCAG AA, Status semantik, Radius, Shadow, Focus Ring, `tabular-nums`, dan normalisasi `<input type="number">`).
+- [x] **Komponen `shadcn/ui` + Ekstensi DBa (`src/components/ui/` & Monaco Theme):**
+  - [x] Scaffold & kustomisasi (dense desktop `xs/sm/md/lg`): `button.tsx`, `input.tsx`, `textarea.tsx`, `label.tsx`, `select.tsx`, `command.tsx`, `combobox.tsx`, `checkbox.tsx`, `switch.tsx`.
+  - [x] Scaffold & kustomisasi: `tabs.tsx` (+ `SegmentedControl`), `dialog.tsx`, `alert-dialog.tsx`, `popover.tsx`, `dropdown-menu.tsx`, `context-menu.tsx`, `badge.tsx`, `card.tsx`, `progress.tsx`, `separator.tsx`, `tooltip.tsx`, `skeleton.tsx`.
+  - [x] Buat ekstensi DBa di atas `shadcn/ui`: `console-log-viewer.tsx` (theme-aware + filter + search + dark console toggle), `code-preview.tsx`, `empty-state.tsx`, dan barrel export `src/components/ui/index.ts`.
+  - [x] Tambahkan custom theme `dba-light` & `dba-dark` di [monacoTheme.ts](file:///home/angg/Projects/Desktop/DBa/src/lib/monacoTheme.ts).
 
 **Acceptance Criteria Phase 1:**
 - Seluruh primitives di `src/components/ui/` terkompilasi bersih (`pnpm build` lulus) dan seluruh token warna bekerja mulus di mode `.dark` maupun Light Mode.
 
 ---
 
-### Phase 2 — Pilot Redesign: `DumpBackupWizard`, `SqlFileRunnerPanel`, `ImportExportWizard` & `New Database` Modal
+### Phase 2 — Pilot Redesign: `DumpBackupWizard`, `SqlFileRunnerPanel`, `ImportExportWizard` & `New Database` Modal ✅
 *Target: Menyelesaikan langsung dua kasus utama pada screenshot pengguna (Screenshot 1 & 2) sebagai benchmark kualitas visual untuk seluruh aplikasi.*
 
-- [ ] **Redesign `DumpBackupWizard.tsx` & `SqlFileRunnerPanel.tsx`:**
-  - [ ] Terapkan header sub-workspace penuh dengan `SegmentedControl` netral-modern + `Combobox` Connection & Database.
-  - [ ] Ubah `Execute SQL File` menjadi **Full-Viewport Split/Flex Layout** (tanpa `max-w-4xl` rata kiri), hapus tombol merah duplikat menjadi **1 aksi Cancel**, satukan palet ke 1 warna aksen + status semantik, dan pasang `ConsoleLogViewer` adaptif full-height.
-  - [ ] Perbarui juga tab `Built-in SQL Dump` dan `Native CLI Tools` agar konsisten menggunakan `SectionPanel`, `Checkbox`, `Select`, `ProgressBar`, dan `ConsoleLogViewer`.
-- [ ] **Redesign `ImportExportWizard.tsx` & Modal `New Database` (`ObjectExplorer.tsx`):**
-  - [ ] Migrasikan seluruh kontrol di `ImportExportWizard.tsx` ke `src/components/ui/` dan layout full-viewport proporsional.
-  - [ ] Migrasikan dialog *New Database* di `ObjectExplorer.tsx` ke `Dialog` + `Combobox` searchable untuk `Character Set` (dengan deskripsi) dan `Collation` serta `Select` `Encoding`.
+- [x] **Redesign `DumpBackupWizard.tsx` & `SqlFileRunnerPanel.tsx`:**
+  - [x] Terapkan header sub-workspace penuh dengan `SegmentedControl` netral-modern + `Combobox` Connection & Database.
+  - [x] Ubah `Execute SQL File` menjadi **Full-Viewport Split/Flex Layout** (tanpa `max-w-4xl` rata kiri), hapus tombol merah duplikat menjadi **1 aksi Cancel**, satukan palet ke 1 warna aksen + status semantik, dan pasang `ConsoleLogViewer` adaptif full-height.
+  - [x] Perbarui juga tab `Built-in SQL Dump` dan `Native CLI Tools` agar konsisten menggunakan `SectionPanel`, `Checkbox`, `Select`, `ProgressBar`, dan `ConsoleLogViewer`.
+- [x] **Redesign `ImportExportWizard.tsx` & Modal `New Database` (`ObjectExplorer.tsx`):**
+  - [x] Migrasikan seluruh kontrol di `ImportExportWizard.tsx` ke `src/components/ui/` dan layout full-viewport proporsional.
+  - [x] Migrasikan dialog *New Database* di `ObjectExplorer.tsx` ke `Dialog` + `Combobox` searchable untuk `Character Set` (dengan deskripsi) dan `Collation` serta `Select` `Encoding`.
 
 **Acceptance Criteria Phase 2:**
 - Halaman `Execute SQL File` dan dialog `New Database -> Character Set` terlihat seperti aplikasi developer modern yang kohesif di Light Mode maupun Dark Mode, tanpa dead-space dan tanpa `<select>` native.

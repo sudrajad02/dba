@@ -43,6 +43,26 @@ import { ContextMenu } from "./ContextMenu";
 import { EngineIcon } from "./EngineIcon";
 import { InputPromptModal } from "./InputPromptModal";
 import { SaveQueryModal } from "./SaveQueryModal";
+import {
+  Button,
+  CodePreview,
+  Combobox,
+  Dialog,
+  DialogBody,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  Input,
+  Label,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  type ComboboxOption,
+} from "@/components/ui";
 import type {
   ConnectionProfile,
   DatabaseObject,
@@ -80,6 +100,74 @@ const ENV_DOT: Record<string, string> = {
   staging: "bg-amber-400",
   dev: "bg-emerald-400",
   local: "bg-emerald-500",
+};
+
+const MYSQL_CHARSET_OPTIONS: ComboboxOption[] = [
+  {
+    value: "",
+    label: "Server Default",
+    description: "Inherit MySQL server default character set",
+  },
+  {
+    value: "utf8mb4",
+    label: "utf8mb4",
+    description: "4-byte UTF-8 Unicode (full emoji & symbols)",
+    badge: "Recommended",
+  },
+  {
+    value: "utf8mb3",
+    label: "utf8mb3",
+    description: "Legacy 3-byte UTF-8 Unicode",
+  },
+  {
+    value: "latin1",
+    label: "latin1",
+    description: "cp1252 West European",
+  },
+  {
+    value: "ascii",
+    label: "ascii",
+    description: "US ASCII (7-bit)",
+  },
+  {
+    value: "utf16",
+    label: "utf16",
+    description: "UTF-16 Unicode",
+  },
+  {
+    value: "binary",
+    label: "binary",
+    description: "Binary pseudo-charset",
+  },
+];
+
+const MYSQL_COLLATIONS_BY_CHARSET: Record<string, ComboboxOption[]> = {
+  utf8mb4: [
+    { value: "utf8mb4_unicode_ci", label: "utf8mb4_unicode_ci", badge: "Default" },
+    { value: "utf8mb4_0900_ai_ci", label: "utf8mb4_0900_ai_ci", description: "MySQL 8+ Unicode 9.0" },
+    { value: "utf8mb4_general_ci", label: "utf8mb4_general_ci" },
+    { value: "utf8mb4_bin", label: "utf8mb4_bin", description: "Case-sensitive binary" },
+  ],
+  utf8mb3: [
+    { value: "utf8mb3_unicode_ci", label: "utf8mb3_unicode_ci", badge: "Default" },
+    { value: "utf8mb3_general_ci", label: "utf8mb3_general_ci" },
+    { value: "utf8mb3_bin", label: "utf8mb3_bin" },
+  ],
+  latin1: [
+    { value: "latin1_swedish_ci", label: "latin1_swedish_ci", badge: "Default" },
+    { value: "latin1_general_ci", label: "latin1_general_ci" },
+    { value: "latin1_bin", label: "latin1_bin" },
+  ],
+  ascii: [
+    { value: "ascii_general_ci", label: "ascii_general_ci", badge: "Default" },
+    { value: "ascii_bin", label: "ascii_bin" },
+  ],
+  utf16: [
+    { value: "utf16_unicode_ci", label: "utf16_unicode_ci", badge: "Default" },
+    { value: "utf16_general_ci", label: "utf16_general_ci" },
+    { value: "utf16_bin", label: "utf16_bin" },
+  ],
+  binary: [{ value: "binary", label: "binary", badge: "Default" }],
 };
 
 interface CategoryDef {
@@ -2676,184 +2764,226 @@ export const ObjectExplorer: React.FC = () => {
       )}
 
       {/* Create Database Modal */}
-      {createDbModal && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4"
-          onClick={() => !createDbModal.submitting && setCreateDbModal(null)}
-        >
-          <form
-            onSubmit={handleCreateDatabase}
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] shadow-2xl overflow-hidden text-xs"
-          >
-            <div className="flex items-center justify-between px-4 py-3 border-b border-[var(--border-subtle)]">
-              <div className="flex items-center gap-2">
-                <Database className="w-4 h-4 text-emerald-500" />
-                <div>
-                  <h3 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
-                    New Database
-                  </h3>
-                  <p className="text-[11px] text-zinc-500">
-                    {createDbModal.connection.name} ({createDbModal.connection.engine.toUpperCase()})
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                disabled={createDbModal.submitting}
-                onClick={() => setCreateDbModal(null)}
-                className="p-1 rounded hover:bg-[var(--surface-hover)] text-zinc-500"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="p-4 space-y-3">
-              <div>
-                <label className="block text-zinc-500 mb-1">Database Name</label>
-                <input
-                  autoFocus
-                  value={createDbModal.name}
-                  onChange={(e) =>
-                    setCreateDbModal((prev) =>
-                      prev ? { ...prev, name: e.target.value, error: null } : null
-                    )
-                  }
-                  placeholder="e.g. my_app_db"
-                  className="w-full h-8 px-2.5 rounded bg-[var(--surface-canvas)] border border-[var(--border-strong)] font-mono focus:outline-none focus:border-indigo-500"
-                />
-              </div>
-
-              {createDbModal.connection.engine === "mysql" && (
-                <div className="grid grid-cols-2 gap-3">
+      <Dialog
+        open={Boolean(createDbModal)}
+        onOpenChange={(open) => {
+          if (!open && !createDbModal?.submitting) {
+            setCreateDbModal(null);
+          }
+        }}
+      >
+        {createDbModal && (
+          <DialogContent className="max-w-md p-0">
+            <form onSubmit={handleCreateDatabase} className="flex flex-col">
+              <DialogHeader>
+                <div className="flex items-center gap-2.5">
+                  <EngineIcon
+                    engine={createDbModal.connection.engine}
+                    connected
+                    size="md"
+                  />
                   <div>
-                    <label className="block text-zinc-500 mb-1">Character Set</label>
-                    <select
-                      value={createDbModal.charset}
-                      onChange={(e) => {
-                        const cs = e.target.value;
-                        const defaultCol =
-                          cs === "utf8mb4"
-                            ? "utf8mb4_unicode_ci"
-                            : cs === "utf8mb3"
-                            ? "utf8mb3_unicode_ci"
-                            : cs === "latin1"
-                            ? "latin1_swedish_ci"
-                            : "";
-                        setCreateDbModal((prev) =>
-                          prev ? { ...prev, charset: cs, collation: defaultCol } : null
-                        );
-                      }}
-                      className="w-full h-8 px-2 rounded bg-[var(--surface-canvas)] border border-[var(--border-strong)] font-mono"
-                    >
-                      <option value="">Server Default</option>
-                      <option value="utf8mb4">utf8mb4</option>
-                      <option value="utf8mb3">utf8mb3</option>
-                      <option value="latin1">latin1</option>
-                      <option value="ascii">ascii</option>
-                    </select>
+                    <DialogTitle>New Database</DialogTitle>
+                    <DialogDescription>
+                      {createDbModal.connection.name} (
+                      {createDbModal.connection.engine.toUpperCase()})
+                    </DialogDescription>
                   </div>
-                  <div>
-                    <label className="block text-zinc-500 mb-1">Collation</label>
-                    <input
+                </div>
+              </DialogHeader>
+
+              <DialogBody className="space-y-3.5">
+                <div className="space-y-1.5">
+                  <Label htmlFor="create-db-name">Database Name</Label>
+                  <Input
+                    id="create-db-name"
+                    autoFocus
+                    inputSize="md"
+                    mono
+                    value={createDbModal.name}
+                    onChange={(e) =>
+                      setCreateDbModal((prev) =>
+                        prev
+                          ? { ...prev, name: e.target.value, error: null }
+                          : null
+                      )
+                    }
+                    placeholder="e.g. my_app_db"
+                  />
+                </div>
+
+                {createDbModal.connection.engine === "mysql" && (
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <div className="space-y-1.5">
+                      <Label>Character Set</Label>
+                      <Combobox
+                        size="md"
+                        options={MYSQL_CHARSET_OPTIONS}
+                        value={createDbModal.charset}
+                        onValueChange={(cs) => {
+                          const defaultCol =
+                            MYSQL_COLLATIONS_BY_CHARSET[cs]?.[0]?.value ?? "";
+                          setCreateDbModal((prev) =>
+                            prev
+                              ? { ...prev, charset: cs, collation: defaultCol }
+                              : null
+                          );
+                        }}
+                        placeholder="Server Default"
+                        searchPlaceholder="Search charset..."
+                        emptyText="No matching charset."
+                      />
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label>Collation</Label>
+                      <Combobox
+                        size="md"
+                        options={
+                          MYSQL_COLLATIONS_BY_CHARSET[createDbModal.charset] ??
+                          []
+                        }
+                        value={createDbModal.collation}
+                        onValueChange={(col) =>
+                          setCreateDbModal((prev) =>
+                            prev ? { ...prev, collation: col } : null
+                          )
+                        }
+                        allowCustomValue
+                        placeholder="utf8mb4_unicode_ci"
+                        searchPlaceholder="Search or type collation..."
+                        emptyText="Type a custom collation..."
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {createDbModal.connection.engine === "postgres" && (
+                  <div className="space-y-1.5">
+                    <Label>Encoding</Label>
+                    <Select
+                      value={createDbModal.charset || "__default__"}
+                      onValueChange={(val) =>
+                        setCreateDbModal((prev) =>
+                          prev
+                            ? {
+                                ...prev,
+                                charset: val === "__default__" ? "" : val,
+                              }
+                            : null
+                        )
+                      }
+                    >
+                      <SelectTrigger size="md">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="__default__">
+                          Server Default
+                        </SelectItem>
+                        <SelectItem value="UTF8">UTF8</SelectItem>
+                        <SelectItem value="SQL_ASCII">SQL_ASCII</SelectItem>
+                        <SelectItem value="LATIN1">LATIN1</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                )}
+
+                {createDbModal.connection.engine === "mssql" && (
+                  <div className="space-y-1.5">
+                    <Label htmlFor="create-db-mssql-collation">
+                      Collation (optional)
+                    </Label>
+                    <Input
+                      id="create-db-mssql-collation"
+                      inputSize="md"
+                      mono
                       value={createDbModal.collation}
                       onChange={(e) =>
                         setCreateDbModal((prev) =>
                           prev ? { ...prev, collation: e.target.value } : null
                         )
                       }
-                      placeholder="utf8mb4_unicode_ci"
-                      className="w-full h-8 px-2.5 rounded bg-[var(--surface-canvas)] border border-[var(--border-strong)] font-mono"
+                      placeholder="e.g. SQL_Latin1_General_CP1_CI_AS"
                     />
                   </div>
-                </div>
-              )}
+                )}
 
-              {createDbModal.connection.engine === "postgres" && (
-                <div>
-                  <label className="block text-zinc-500 mb-1">Encoding</label>
-                  <select
-                    value={createDbModal.charset}
-                    onChange={(e) =>
-                      setCreateDbModal((prev) =>
-                        prev ? { ...prev, charset: e.target.value } : null
-                      )
-                    }
-                    className="w-full h-8 px-2 rounded bg-[var(--surface-canvas)] border border-[var(--border-strong)] font-mono"
-                  >
-                    <option value="">Server Default</option>
-                    <option value="UTF8">UTF8</option>
-                    <option value="SQL_ASCII">SQL_ASCII</option>
-                    <option value="LATIN1">LATIN1</option>
-                  </select>
-                </div>
-              )}
+                {createDbModal.connection.engine === "mongodb" && (
+                  <p className="rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-2.5 text-xs leading-relaxed text-[var(--text-secondary)]">
+                    MongoDB materializes databases lazily. An initial{" "}
+                    <code className="font-mono text-[var(--text-primary)]">
+                      _init
+                    </code>{" "}
+                    collection will be created so the database appears
+                    immediately.
+                  </p>
+                )}
 
-              {createDbModal.connection.engine === "mssql" && (
-                <div>
-                  <label className="block text-zinc-500 mb-1">Collation (optional)</label>
-                  <input
-                    value={createDbModal.collation}
-                    onChange={(e) =>
-                      setCreateDbModal((prev) =>
-                        prev ? { ...prev, collation: e.target.value } : null
-                      )
-                    }
-                    placeholder="e.g. SQL_Latin1_General_CP1_CI_AS"
-                    className="w-full h-8 px-2.5 rounded bg-[var(--surface-canvas)] border border-[var(--border-strong)] font-mono"
-                  />
-                </div>
-              )}
+                {createDbModal.connection.engine !== "mongodb" &&
+                  createDbModal.name.trim() && (
+                    <CodePreview
+                      title="DDL Preview"
+                      language="sql"
+                      maxHeightClassName="max-h-28"
+                      code={
+                        createDbModal.connection.engine === "mysql"
+                          ? `CREATE DATABASE \`${createDbModal.name.trim()}\`${
+                              createDbModal.charset
+                                ? ` CHARACTER SET ${createDbModal.charset}`
+                                : ""
+                            }${
+                              createDbModal.collation
+                                ? ` COLLATE ${createDbModal.collation}`
+                                : ""
+                            };`
+                          : createDbModal.connection.engine === "postgres"
+                            ? `CREATE DATABASE "${createDbModal.name.trim()}"${
+                                createDbModal.charset
+                                  ? ` WITH ENCODING '${createDbModal.charset}'`
+                                  : ""
+                              };`
+                            : `CREATE DATABASE [${createDbModal.name.trim()}]${
+                                createDbModal.collation
+                                  ? ` COLLATE ${createDbModal.collation}`
+                                  : ""
+                              };`
+                      }
+                    />
+                  )}
 
-              {createDbModal.connection.engine === "mongodb" && (
-                <p className="text-[11px] text-zinc-500 bg-[var(--surface-canvas)] border border-[var(--border-subtle)] rounded p-2">
-                  MongoDB materializes databases lazily. An initial <code className="font-mono">_init</code> collection will be created so the database appears immediately.
-                </p>
-              )}
+                {createDbModal.error && (
+                  <div className="rounded-[var(--radius-sm)] border border-[var(--status-danger)]/30 bg-[var(--status-danger-subtle)] px-3 py-2 text-xs text-[var(--status-danger-text)]">
+                    {createDbModal.error}
+                  </div>
+                )}
+              </DialogBody>
 
-              {createDbModal.connection.engine !== "mongodb" && createDbModal.name.trim() && (
-                <div className="rounded bg-[var(--surface-canvas)] border border-[var(--border-subtle)] px-2.5 py-2 font-mono text-[11px] text-zinc-600 dark:text-zinc-400 break-all">
-                  {createDbModal.connection.engine === "mysql"
-                    ? `CREATE DATABASE \`${createDbModal.name.trim()}\`${
-                        createDbModal.charset ? ` CHARACTER SET ${createDbModal.charset}` : ""
-                      }${createDbModal.collation ? ` COLLATE ${createDbModal.collation}` : ""};`
-                    : createDbModal.connection.engine === "postgres"
-                    ? `CREATE DATABASE "${createDbModal.name.trim()}"${
-                        createDbModal.charset ? ` WITH ENCODING '${createDbModal.charset}'` : ""
-                      };`
-                    : `CREATE DATABASE [${createDbModal.name.trim()}]${
-                        createDbModal.collation ? ` COLLATE ${createDbModal.collation}` : ""
-                      };`}
-                </div>
-              )}
-
-              {createDbModal.error && (
-                <div className="rounded-lg border border-red-300 dark:border-red-900/60 bg-red-50 dark:bg-red-950/40 px-3 py-2 text-red-600 dark:text-red-400">
-                  {createDbModal.error}
-                </div>
-              )}
-            </div>
-
-            <div className="flex items-center justify-end gap-2 px-4 py-3 border-t border-[var(--border-subtle)] bg-[var(--surface-elevated)]">
-              <button
-                type="button"
-                disabled={createDbModal.submitting}
-                onClick={() => setCreateDbModal(null)}
-                className="px-3 py-1.5 rounded-lg border border-[var(--border-strong)] hover:bg-[var(--surface-hover)]"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                disabled={createDbModal.submitting || !createDbModal.name.trim()}
-                className="px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-medium disabled:opacity-50"
-              >
-                {createDbModal.submitting ? "Creating..." : "Create Database"}
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
+              <DialogFooter>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="md"
+                  disabled={createDbModal.submitting}
+                  onClick={() => setCreateDbModal(null)}
+                >
+                  Cancel
+                </Button>
+                <Button
+                  type="submit"
+                  variant="default"
+                  size="md"
+                  loading={createDbModal.submitting}
+                  disabled={
+                    createDbModal.submitting || !createDbModal.name.trim()
+                  }
+                >
+                  {createDbModal.submitting ? "Creating..." : "Create Database"}
+                </Button>
+              </DialogFooter>
+            </form>
+          </DialogContent>
+        )}
+      </Dialog>
 
       {queryModal && (
         <SaveQueryModal

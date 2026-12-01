@@ -1,22 +1,48 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
-import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
+import {
+  open as openDialog,
+  save as saveDialog,
+} from "@tauri-apps/plugin-dialog";
 import {
   CheckCircle2,
+  Database,
   Download,
   FileSpreadsheet,
   FolderOpen,
-  Loader2,
   Play,
   Save,
   Square,
+  Table2,
   Trash2,
   Upload,
   XCircle,
 } from "lucide-react";
 import { api, formatApiError } from "../lib/tauri";
 import { useWorkbenchStore, type WorkbenchTab } from "../store/useWorkbenchStore";
+import { EngineIcon } from "./EngineIcon";
 import { SqlFileRunnerPanel } from "./SqlFileRunnerPanel";
+import {
+  Badge,
+  Button,
+  Card,
+  Checkbox,
+  CodePreview,
+  Combobox,
+  EmptyState,
+  Input,
+  Label,
+  Progress,
+  SectionPanel,
+  SegmentedControl,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  StatusPill,
+  type ComboboxOption,
+} from "@/components/ui";
 import type {
   ColumnMapping,
   DataFileFormat,
@@ -27,13 +53,14 @@ import type {
   SqlExportMode,
 } from "../types/dba";
 
-const FORMAT_OPTIONS: { value: DataFileFormat; label: string; ext: string }[] = [
-  { value: "csv", label: "CSV (.csv)", ext: "csv" },
-  { value: "json", label: "JSON Array (.json)", ext: "json" },
-  { value: "jsonl", label: "JSON Lines (.jsonl)", ext: "jsonl" },
-  { value: "xlsx", label: "Excel (.xlsx)", ext: "xlsx" },
-  { value: "sql", label: "SQL Insert/Upsert (.sql)", ext: "sql" },
-];
+const FORMAT_OPTIONS: { value: DataFileFormat; label: string; ext: string }[] =
+  [
+    { value: "csv", label: "CSV (.csv)", ext: "csv" },
+    { value: "json", label: "JSON Array (.json)", ext: "json" },
+    { value: "jsonl", label: "JSON Lines (.jsonl)", ext: "jsonl" },
+    { value: "xlsx", label: "Excel (.xlsx)", ext: "xlsx" },
+    { value: "sql", label: "SQL Insert/Upsert (.sql)", ext: "sql" },
+  ];
 
 export const ImportExportWizard: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
   const {
@@ -53,7 +80,9 @@ export const ImportExportWizard: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => 
   const [mode, setMode] = useState<"export" | "import">(
     tab.wizardMode === "import" ? "import" : "export"
   );
-  const [connId, setConnId] = useState(tab.connectionId ?? connections[0]?.id ?? "");
+  const [connId, setConnId] = useState(
+    tab.connectionId ?? connections[0]?.id ?? ""
+  );
   const [database, setDatabase] = useState(tab.database ?? "");
   const [schema, setSchema] = useState(tab.schema ?? "");
   const [table, setTable] = useState(tab.table ?? tab.collection ?? "");
@@ -62,7 +91,8 @@ export const ImportExportWizard: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => 
   const [delimiter, setDelimiter] = useState(",");
   const [includeHeaders, setIncludeHeaders] = useState(true);
   const [sqlMode, setSqlMode] = useState<SqlExportMode>("insert");
-  const [errorPolicy, setErrorPolicy] = useState<ImportErrorPolicy>("stop_on_error");
+  const [errorPolicy, setErrorPolicy] =
+    useState<ImportErrorPolicy>("stop_on_error");
   const [batchSize, setBatchSize] = useState(500);
   const [truncateBefore, setTruncateBefore] = useState(false);
 
@@ -87,11 +117,71 @@ export const ImportExportWizard: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => 
     (conn?.engine === "postgres"
       ? "public"
       : conn?.engine === "mssql"
-      ? "dbo"
-      : effDb);
+        ? "dbo"
+        : effDb);
   const objects = objectsByKey[`${connId}::${effDb}::${effSchema}`] ?? [];
-  const tables = objects.filter(
-    (o) => o.kind === "table" || o.kind === "view" || o.kind === "collection"
+  const tables = useMemo(
+    () =>
+      objects.filter(
+        (o) =>
+          o.kind === "table" || o.kind === "view" || o.kind === "collection"
+      ),
+    [objects]
+  );
+
+  const connectionOptions: ComboboxOption[] = useMemo(
+    () =>
+      connections.map((c) => ({
+        value: c.id,
+        label: c.name,
+        badge: c.engine.toUpperCase(),
+        icon: (
+          <EngineIcon
+            engine={c.engine}
+            connected={connectedIds.has(c.id)}
+            size="sm"
+          />
+        ),
+        keywords: [c.engine, c.host ?? "", c.database ?? ""],
+      })),
+    [connections, connectedIds]
+  );
+
+  const databaseOptions: ComboboxOption[] = useMemo(() => {
+    if (dbs.length === 0) {
+      return effDb
+        ? [
+            {
+              value: effDb,
+              label: effDb,
+              icon: <Database className="size-3.5 text-[var(--text-muted)]" />,
+            },
+          ]
+        : [];
+    }
+    return dbs.map((d) => ({
+      value: d.name,
+      label: d.name,
+      icon: <Database className="size-3.5 text-[var(--text-muted)]" />,
+    }));
+  }, [dbs, effDb]);
+
+  const schemaOptions: ComboboxOption[] = useMemo(() => {
+    if (schemas.length === 0) {
+      return effSchema ? [{ value: effSchema, label: effSchema }] : [];
+    }
+    return schemas.map((s) => ({ value: s.name, label: s.name }));
+  }, [schemas, effSchema]);
+
+  const tableOptions: ComboboxOption[] = useMemo(
+    () =>
+      tables.map((t) => ({
+        value: t.name,
+        label: t.name,
+        badge: t.kind,
+        icon: <Table2 className="size-3.5 text-[var(--text-muted)]" />,
+      })),
+    [tables]
   );
 
   const refreshProfiles = useCallback(async () => {
@@ -120,7 +210,8 @@ export const ImportExportWizard: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => 
       if (c?.engine === "postgres" || c?.engine === "mssql") {
         const sc = await loadSchemas(cid, d);
         const defSc = c.engine === "mssql" ? "dbo" : "public";
-        const chosen = sc.find((s) => s.name === defSc)?.name ?? sc[0]?.name ?? defSc;
+        const chosen =
+          sc.find((s) => s.name === defSc)?.name ?? sc[0]?.name ?? defSc;
         setSchema(chosen);
         await loadObjects(cid, d, chosen);
       } else {
@@ -130,7 +221,27 @@ export const ImportExportWizard: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => 
     }
   };
 
-  // Auto-load table columns for Export column mapping
+  const handleSelectDatabase = async (nextDb: string) => {
+    setDatabase(nextDb);
+    setTable("");
+    if (!connId || !nextDb) return;
+    const c = connections.find((x) => x.id === connId);
+    if (c?.engine === "postgres" || c?.engine === "mssql") {
+      const sc = await loadSchemas(connId, nextDb);
+      const pref = c.engine === "mssql" ? "dbo" : "public";
+      const chosen =
+        sc.find((s) => s.name === pref)?.name ?? sc[0]?.name ?? pref;
+      setSchema(chosen);
+      await loadObjects(connId, nextDb, chosen);
+    } else if (c?.engine === "mongodb") {
+      setSchema("");
+      await loadObjects(connId, nextDb, undefined);
+    } else {
+      setSchema(nextDb);
+      await loadObjects(connId, nextDb, nextDb);
+    }
+  };
+
   const loadExportColumns = async () => {
     if (!connId || !table) return;
     setError(null);
@@ -177,7 +288,10 @@ export const ImportExportWizard: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => 
           targetType: null,
         }))
       );
-      addLog("info", `Previewed ${res.columns.length} column(s) from ${filePath}`);
+      addLog(
+        "info",
+        `Previewed ${res.columns.length} column(s) from ${filePath}`
+      );
     } catch (err) {
       setError(formatApiError(err));
     }
@@ -209,7 +323,11 @@ export const ImportExportWizard: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => 
       setError("Please select connection, table/collection, and file path.");
       return;
     }
-    if (mode === "import" && conn?.environment === "production" && !confirmedProduction) {
+    if (
+      mode === "import" &&
+      conn?.environment === "production" &&
+      !confirmedProduction
+    ) {
       openSafetyModal({
         title: `Import Data into PRODUCTION (${table})`,
         warnings: [
@@ -228,17 +346,23 @@ export const ImportExportWizard: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => 
     setResult(null);
 
     try {
-      unlistenProgress = await listen<DataJobProgress>("data-job-progress", (event) => {
-        if (event.payload && event.payload.jobId === jobId) {
-          setProgress(event.payload);
+      unlistenProgress = await listen<DataJobProgress>(
+        "data-job-progress",
+        (event) => {
+          if (event.payload && event.payload.jobId === jobId) {
+            setProgress(event.payload);
+          }
         }
-      });
+      );
 
       setActiveJobId(jobId);
       setProgress({
         jobId,
         percent: 0,
-        currentItem: mode === "export" ? `Starting export of ${table}...` : `Starting import into ${table}...`,
+        currentItem:
+          mode === "export"
+            ? `Starting export of ${table}...`
+            : `Starting import into ${table}...`,
         completedItems: 0,
         totalItems: 0,
         rowsProcessed: 0,
@@ -347,515 +471,584 @@ export const ImportExportWizard: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => 
     if (typeof cfg.format === "string") setFormat(cfg.format as DataFileFormat);
     if (typeof cfg.filePath === "string") setFilePath(cfg.filePath);
     if (typeof cfg.delimiter === "string") setDelimiter(cfg.delimiter);
-    if (typeof cfg.includeHeaders === "boolean") setIncludeHeaders(cfg.includeHeaders);
+    if (typeof cfg.includeHeaders === "boolean")
+      setIncludeHeaders(cfg.includeHeaders);
     if (typeof cfg.sqlMode === "string") setSqlMode(cfg.sqlMode as SqlExportMode);
-    if (typeof cfg.errorPolicy === "string") setErrorPolicy(cfg.errorPolicy as ImportErrorPolicy);
+    if (typeof cfg.errorPolicy === "string")
+      setErrorPolicy(cfg.errorPolicy as ImportErrorPolicy);
     if (typeof cfg.batchSize === "number") setBatchSize(cfg.batchSize);
-    if (typeof cfg.truncateBefore === "boolean") setTruncateBefore(cfg.truncateBefore);
+    if (typeof cfg.truncateBefore === "boolean")
+      setTruncateBefore(cfg.truncateBefore);
     if (Array.isArray(cfg.mappings)) setMappings(cfg.mappings as ColumnMapping[]);
     addLog("info", `Loaded profile "${p.name}"`);
   };
 
   return (
-    <div className="h-full flex flex-col bg-white dark:bg-[#1e1f22] text-xs">
-      {/* Header Toolbar */}
-      <div className="px-3 py-2 border-b border-zinc-200 dark:border-[#32343a] bg-zinc-50 dark:bg-[#25262a] flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <div className="flex rounded border border-[var(--border-strong)] overflow-hidden">
-            <button
-              onClick={() => setMode("export")}
-              className={`h-7 px-3 flex items-center gap-1.5 font-medium ${
-                mode === "export"
-                  ? "bg-indigo-600 text-white"
-                  : "hover:bg-[var(--surface-hover)]"
-              }`}
-            >
-              <Download className="w-3.5 h-3.5" /> Export Wizard
-            </button>
-            <button
-              onClick={() => setMode("import")}
-              className={`h-7 px-3 flex items-center gap-1.5 font-medium ${
-                mode === "import"
-                  ? "bg-emerald-600 text-white"
-                  : "hover:bg-[var(--surface-hover)]"
-              }`}
-            >
-              <Upload className="w-3.5 h-3.5" /> Import Wizard
-            </button>
-          </div>
-          <span className="text-zinc-500">
+    <div className="flex h-full flex-col bg-[var(--surface-canvas)] text-xs text-[var(--text-primary)]">
+      {/* Unified Header Toolbar */}
+      <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-[var(--border-subtle)] bg-[var(--surface-panel)] px-4 py-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-3">
+          <SegmentedControl
+            size="sm"
+            value={mode}
+            onValueChange={setMode}
+            options={[
+              { value: "export", label: "Export Wizard", icon: <Download /> },
+              { value: "import", label: "Import Wizard", icon: <Upload /> },
+            ]}
+          />
+          <span className="hidden text-[11px] text-[var(--text-muted)] md:inline">
             Built-in Rust Streaming Engine (CSV • JSON/JSONL • Excel .xlsx • SQL)
           </span>
         </div>
 
         {!(mode === "import" && format === "sql") && (
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-2">
             {running ? (
-              <button
+              <Button
+                type="button"
+                variant="destructive-outline"
+                size="sm"
                 onClick={handleCancel}
-                className="h-7 px-3 rounded bg-red-600 hover:bg-red-500 text-white font-medium flex items-center gap-1.5 cursor-pointer"
               >
-                <Square className="w-3 h-3 fill-current" /> Cancel Job
-              </button>
+                <Square className="fill-current" />
+                Cancel Job
+              </Button>
             ) : (
-              <button
+              <Button
+                type="button"
+                variant="default"
+                size="sm"
                 onClick={() => executeJob(false)}
-                className="h-7 px-3.5 rounded bg-indigo-600 hover:bg-indigo-500 text-white font-medium flex items-center gap-1.5 cursor-pointer"
               >
-                <Play className="w-3.5 h-3.5 fill-current" />
+                <Play className="fill-current" />
                 {mode === "export" ? "Start Export" : "Start Import"}
-              </button>
+              </Button>
             )}
           </div>
         )}
       </div>
 
       {error && (
-        <div className="px-3 py-2 bg-red-500/10 border-b border-red-500/30 text-red-400 font-mono">
-          {error}
+        <div className="flex items-center justify-between gap-2 border-b border-[var(--status-danger)]/30 bg-[var(--status-danger-subtle)] px-4 py-2 font-mono text-xs text-[var(--status-danger-text)] shrink-0">
+          <span className="break-words">{error}</span>
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            onClick={() => setError(null)}
+          >
+            Dismiss
+          </Button>
         </div>
       )}
 
       {running && progress && (
-        <div className="px-4 py-2.5 border-b border-[var(--border-subtle)] bg-blue-500/8 space-y-1.5 shrink-0">
+        <div className="space-y-1.5 border-b border-[var(--border-subtle)] bg-[var(--status-info-subtle)] px-4 py-2.5 shrink-0">
           <div className="flex items-center justify-between gap-2 text-xs">
-            <div className="flex items-center gap-2 min-w-0">
-              <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-500 shrink-0" />
-              <span className="font-semibold text-zinc-900 dark:text-zinc-100 truncate">
-                {progress.currentItem || (mode === "export" ? "Exporting data..." : "Importing data...")}
+            <div className="flex min-w-0 items-center gap-2">
+              <StatusPill variant="info" pulse>
+                Running
+              </StatusPill>
+              <span className="truncate font-medium text-[var(--text-primary)]">
+                {progress.currentItem ||
+                  (mode === "export"
+                    ? "Exporting data..."
+                    : "Importing data...")}
               </span>
             </div>
-            <div className="flex items-center gap-3 shrink-0 font-mono text-[0.74rem]">
-              <span className="text-zinc-500">
+            <div className="flex shrink-0 items-center gap-3 font-mono text-[11px] text-[var(--text-secondary)] tabular-nums">
+              <span>
                 {progress.rowsProcessed.toLocaleString()}
-                {progress.totalItems > 0 ? ` / ${progress.totalItems.toLocaleString()}` : ""} rows
+                {progress.totalItems > 0
+                  ? ` / ${progress.totalItems.toLocaleString()}`
+                  : ""}{" "}
+                rows
               </span>
               {(progress.failedItems ?? 0) > 0 && (
-                <span className="text-red-400">
+                <span className="font-semibold text-[var(--status-danger-text)]">
                   {progress.failedItems?.toLocaleString()} failed
                 </span>
               )}
-              <span className="text-zinc-500">
-                {(progress.elapsedMs / 1000).toFixed(1)}s
-              </span>
-              <span className="font-bold text-blue-500 dark:text-blue-400 w-12 text-right">
+              <span>{(progress.elapsedMs / 1000).toFixed(1)}s</span>
+              <span className="w-12 text-right font-semibold text-[var(--status-info-text)]">
                 {progress.percent.toFixed(1)}%
               </span>
             </div>
           </div>
-          <div className="w-full h-2 rounded-full bg-[var(--surface-elevated)] overflow-hidden">
-            <div
-              className="h-full bg-blue-600 dark:bg-blue-500 transition-all duration-150 ease-out rounded-full"
-              style={{ width: `${Math.max(2, Math.min(100, progress.percent))}%` }}
-            />
-          </div>
+          <Progress value={Math.max(2, progress.percent)} variant="info" />
         </div>
       )}
 
-      <div className="flex-1 overflow-auto p-4 grid grid-cols-1 lg:grid-cols-3 gap-4">
+      {/* Full-Viewport Responsive Grid */}
+      <div className="grid flex-1 grid-cols-1 gap-4 overflow-auto p-4 lg:grid-cols-12">
         {/* Left/Center Config & Mapping */}
-        <div className="lg:col-span-2 space-y-4">
-          <div className="p-3.5 rounded-lg border border-zinc-200 dark:border-[#35373c] bg-zinc-50 dark:bg-[#25262a] space-y-3">
-            <div className="font-semibold flex items-center gap-1.5">
-              <FileSpreadsheet className="w-4 h-4 text-sky-400" />
-              1. Source / Target & Format
-            </div>
-
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-              <div>
-                <label className="block text-zinc-500 mb-1">Connection</label>
-                <select
+        <div className="space-y-4 lg:col-span-8 xl:col-span-9">
+          <SectionPanel
+            title="1. Source / Target & Format"
+            bodyClassName="space-y-4"
+          >
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+              <div className="space-y-1.5">
+                <Label>Connection</Label>
+                <Combobox
+                  size="md"
+                  options={connectionOptions}
                   value={connId}
-                  onChange={(e) => {
-                    setConnId(e.target.value);
-                    ensureConnectedAndLoaded(e.target.value);
+                  onValueChange={(val) => {
+                    setConnId(val);
+                    ensureConnectedAndLoaded(val);
                   }}
-                  className="w-full h-7 px-2 rounded bg-white dark:bg-[#1e1f22] border border-[var(--border-strong)]"
-                >
-                  <option value="">Select connection...</option>
-                  {connections.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name} ({c.engine})
-                    </option>
-                  ))}
-                </select>
+                  placeholder="Select connection..."
+                  searchPlaceholder="Search connections..."
+                  emptyText="No connections found."
+                />
               </div>
-              <div>
-                <label className="block text-zinc-500 mb-1">Database</label>
-                <select
+              <div className="space-y-1.5">
+                <Label>Database</Label>
+                <Combobox
+                  size="md"
+                  options={databaseOptions}
                   value={effDb}
-                  onChange={async (e) => {
-                    const nextDb = e.target.value;
-                    setDatabase(nextDb);
-                    setTable("");
-                    if (!connId || !nextDb) return;
-                    const c = connections.find((x) => x.id === connId);
-                    if (c?.engine === "postgres" || c?.engine === "mssql") {
-                      const sc = await loadSchemas(connId, nextDb);
-                      const pref = c.engine === "mssql" ? "dbo" : "public";
-                      const chosen = sc.find((s) => s.name === pref)?.name ?? sc[0]?.name ?? pref;
-                      setSchema(chosen);
-                      await loadObjects(connId, nextDb, chosen);
-                    } else if (c?.engine === "mongodb") {
-                      setSchema("");
-                      await loadObjects(connId, nextDb, undefined);
-                    } else {
-                      setSchema(nextDb);
-                      await loadObjects(connId, nextDb, nextDb);
-                    }
-                  }}
-                  className="w-full h-7 px-2 rounded bg-white dark:bg-[#1e1f22] border border-[var(--border-strong)] font-mono"
-                >
-                  {dbs.length === 0 && <option value={effDb}>{effDb || "default"}</option>}
-                  {dbs.map((d) => (
-                    <option key={d.name} value={d.name}>
-                      {d.name}
-                    </option>
-                  ))}
-                </select>
+                  onValueChange={handleSelectDatabase}
+                  placeholder="Select database..."
+                  searchPlaceholder="Search databases..."
+                  emptyText="No databases found."
+                  disabled={!connId}
+                />
               </div>
-              <div>
-                <label className="block text-zinc-500 mb-1">Schema</label>
-                <select
+              <div className="space-y-1.5">
+                <Label>Schema</Label>
+                <Combobox
+                  size="md"
+                  options={schemaOptions}
                   value={effSchema}
-                  onChange={(e) => {
-                    setSchema(e.target.value);
-                    loadObjects(connId, effDb, e.target.value);
+                  onValueChange={(val) => {
+                    setSchema(val);
+                    loadObjects(connId, effDb, val);
                   }}
-                  className="w-full h-7 px-2 rounded bg-white dark:bg-[#1e1f22] border border-[var(--border-strong)] font-mono"
-                >
-                  {schemas.length === 0 && <option value={effSchema}>{effSchema || "—"}</option>}
-                  {schemas.map((s) => (
-                    <option key={s.name} value={s.name}>
-                      {s.name}
-                    </option>
-                  ))}
-                </select>
+                  placeholder="Schema..."
+                  searchPlaceholder="Search schemas..."
+                  emptyText="No schemas."
+                  disabled={!connId || !effDb}
+                />
               </div>
-              <div>
-                <label className="block text-zinc-500 mb-1">Table / Collection</label>
-                <input
+              <div className="space-y-1.5">
+                <Label>Table / Collection</Label>
+                <Combobox
+                  size="md"
+                  options={tableOptions}
                   value={mode === "import" && format === "sql" ? "" : table}
-                  onChange={(e) => setTable(e.target.value)}
+                  onValueChange={setTable}
+                  allowCustomValue
                   disabled={mode === "import" && format === "sql"}
-                  list="ie-tables-list"
                   placeholder={
                     mode === "import" && format === "sql"
                       ? "Entire database (.sql)"
-                      : "table_name"
+                      : "Select or type table..."
                   }
-                  className="w-full h-7 px-2 rounded bg-white dark:bg-[#1e1f22] border border-[var(--border-strong)] font-mono disabled:opacity-50"
+                  searchPlaceholder="Search tables..."
+                  emptyText="Type a table name..."
                 />
-                <datalist id="ie-tables-list">
-                  {tables.map((t) => (
-                    <option key={t.name} value={t.name} />
-                  ))}
-                </datalist>
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-              <div>
-                <label className="block text-zinc-500 mb-1">File Format</label>
-                <select
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <div className="space-y-1.5">
+                <Label>File Format</Label>
+                <Select
                   value={format}
-                  onChange={(e) => setFormat(e.target.value as DataFileFormat)}
-                  className="w-full h-7 px-2 rounded bg-white dark:bg-[#1e1f22] border border-[var(--border-strong)]"
+                  onValueChange={(val) => setFormat(val as DataFileFormat)}
                 >
-                  {FORMAT_OPTIONS.map((f) => (
-                    <option key={f.value} value={f.value}>
-                      {f.value === "sql" && mode === "import" ? "SQL Script (.sql)" : f.label}
-                    </option>
-                  ))}
-                </select>
+                  <SelectTrigger size="md">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {FORMAT_OPTIONS.map((f) => (
+                      <SelectItem key={f.value} value={f.value}>
+                        {f.value === "sql" && mode === "import"
+                          ? "SQL Script (.sql)"
+                          : f.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </div>
-              <div className="sm:col-span-2">
-                <label className="block text-zinc-500 mb-1">
+              <div className="space-y-1.5 sm:col-span-2">
+                <Label htmlFor="ie-file-path">
                   {mode === "export" ? "Output File Path" : "Input File Path"}
-                </label>
+                </Label>
                 <div className="flex gap-1.5">
-                  <input
+                  <Input
+                    id="ie-file-path"
+                    inputSize="md"
+                    mono
                     value={filePath}
                     onChange={(e) => setFilePath(e.target.value)}
                     placeholder={`/tmp/${table || "data"}.${format}`}
-                    className="flex-1 h-7 px-2 rounded bg-white dark:bg-[#1e1f22] border border-[var(--border-strong)] font-mono"
+                    className="flex-1"
                   />
-                  <button
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="md"
                     onClick={handleBrowseFile}
-                    className="h-7 px-2.5 rounded border border-[var(--border-strong)] hover:bg-[var(--surface-hover)] flex items-center gap-1 cursor-pointer"
                   >
-                    <FolderOpen className="w-3.5 h-3.5" /> Browse
-                  </button>
+                    <FolderOpen />
+                    Browse
+                  </Button>
                 </div>
               </div>
             </div>
 
             {!(mode === "import" && format === "sql") && (
-              <div className="flex flex-wrap items-center gap-4 pt-1">
+              <div className="flex flex-wrap items-center gap-4 rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-[var(--surface-panel)]/60 p-3">
                 {format === "csv" && (
-                  <label className="flex items-center gap-1.5">
-                    <span className="text-zinc-500">Delimiter:</span>
-                    <input
+                  <div className="flex items-center gap-2">
+                    <Label htmlFor="ie-delimiter">Delimiter</Label>
+                    <Input
+                      id="ie-delimiter"
+                      inputSize="sm"
+                      mono
                       value={delimiter}
                       onChange={(e) => setDelimiter(e.target.value)}
-                      className="w-10 h-6 px-1.5 text-center rounded bg-white dark:bg-[#1e1f22] border border-[var(--border-strong)] font-mono"
+                      className="w-12 text-center"
                     />
-                  </label>
+                  </div>
                 )}
                 {(format === "csv" || format === "xlsx") && (
-                  <label className="flex items-center gap-1.5">
-                    <input
-                      type="checkbox"
+                  <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--text-primary)]">
+                    <Checkbox
                       checked={includeHeaders}
-                      onChange={(e) => setIncludeHeaders(e.target.checked)}
+                      onCheckedChange={(v) => setIncludeHeaders(v === true)}
                     />
-                    {mode === "export" ? "Include header row" : "First row is header"}
+                    <span>
+                      {mode === "export"
+                        ? "Include header row"
+                        : "First row is header"}
+                    </span>
                   </label>
                 )}
                 {mode === "export" && format === "sql" && (
-                  <label className="flex items-center gap-1.5">
-                    <span className="text-zinc-500">SQL Mode:</span>
-                    <select
-                      value={sqlMode}
-                      onChange={(e) => setSqlMode(e.target.value as SqlExportMode)}
-                      className="h-6 px-2 rounded bg-white dark:bg-[#1e1f22] border border-[var(--border-strong)]"
-                    >
-                      <option value="insert">INSERT</option>
-                      <option value="upsert">UPSERT (ON CONFLICT / DUPLICATE KEY)</option>
-                    </select>
-                  </label>
+                  <div className="flex items-center gap-2">
+                    <Label>SQL Mode</Label>
+                    <div className="w-56">
+                      <Select
+                        value={sqlMode}
+                        onValueChange={(val) =>
+                          setSqlMode(val as SqlExportMode)
+                        }
+                      >
+                        <SelectTrigger size="sm">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="insert">INSERT</SelectItem>
+                          <SelectItem value="upsert">
+                            UPSERT (ON CONFLICT / DUPLICATE KEY)
+                          </SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  </div>
                 )}
                 {mode === "import" && (
                   <>
-                    <label className="flex items-center gap-1.5">
-                      <span className="text-zinc-500">Error Policy:</span>
-                      <select
-                        value={errorPolicy}
-                        onChange={(e) => setErrorPolicy(e.target.value as ImportErrorPolicy)}
-                        className="h-6 px-2 rounded bg-white dark:bg-[#1e1f22] border border-[var(--border-strong)]"
-                      >
-                        <option value="stop_on_error">Stop on error</option>
-                        <option value="skip_and_log">Skip &amp; log errors</option>
-                      </select>
-                    </label>
-                    <label className="flex items-center gap-1.5 text-amber-400">
-                      <input
-                        type="checkbox"
+                    <div className="flex items-center gap-2">
+                      <Label>Error Policy</Label>
+                      <div className="w-44">
+                        <Select
+                          value={errorPolicy}
+                          onValueChange={(val) =>
+                            setErrorPolicy(val as ImportErrorPolicy)
+                          }
+                        >
+                          <SelectTrigger size="sm">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="stop_on_error">
+                              Stop on error
+                            </SelectItem>
+                            <SelectItem value="skip_and_log">
+                              Skip &amp; log errors
+                            </SelectItem>
+                          </SelectContent>
+                        </Select>
+                      </div>
+                    </div>
+                    <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-[var(--status-warning-text)]">
+                      <Checkbox
                         checked={truncateBefore}
-                        onChange={(e) => setTruncateBefore(e.target.checked)}
+                        onCheckedChange={(v) => setTruncateBefore(v === true)}
                       />
-                      Truncate table first
+                      <span>Truncate table first</span>
                     </label>
                   </>
                 )}
-                <label className="flex items-center gap-1.5">
-                  <span className="text-zinc-500">Batch Size:</span>
-                  <input
+                <div className="flex items-center gap-2">
+                  <Label htmlFor="ie-batch-size">Batch Size</Label>
+                  <Input
+                    id="ie-batch-size"
                     type="number"
+                    inputSize="sm"
+                    mono
                     value={batchSize}
-                    onChange={(e) => setBatchSize(Number(e.target.value) || 250)}
-                    className="w-20 h-6 px-1.5 rounded bg-white dark:bg-[#1e1f22] border border-[var(--border-strong)] font-mono"
+                    onChange={(e) =>
+                      setBatchSize(Number(e.target.value) || 250)
+                    }
+                    className="w-20 text-right"
                   />
-                </label>
+                </div>
               </div>
             )}
-          </div>
+          </SectionPanel>
 
-          {/* Step 2: Either SQL File Runner (for .sql import) OR Column Mapping (for tabular formats) */}
+          {/* Step 2: SQL File Runner OR Column Mapping */}
           {mode === "import" && format === "sql" ? (
             <SqlFileRunnerPanel
               connectionId={connId}
               database={effDb}
+              schema={effSchema}
               filePath={filePath}
               onFilePathChange={setFilePath}
               hideFilePicker
+              layout="stacked"
             />
           ) : (
-            <div className="p-3.5 rounded-lg border border-zinc-200 dark:border-[#35373c] bg-zinc-50 dark:bg-[#25262a] space-y-2.5">
-            <div className="flex items-center justify-between">
-              <div className="font-semibold">2. Column Mapping & Type Transform</div>
-              <button
-                onClick={mode === "export" ? loadExportColumns : handlePreviewImport}
-                className="h-7 px-2.5 rounded border border-[var(--border-strong)] hover:bg-[var(--surface-hover)]"
-              >
-                {mode === "export" ? "Load Table Columns" : "Preview File & Detect Columns"}
-              </button>
-            </div>
-
-            {mappings.length === 0 ? (
-              <div className="py-6 text-center text-zinc-500">
-                Leave empty to map all columns 1:1 automatically, or click the button above to
-                customize column mapping.
-              </div>
-            ) : (
-              <table className="w-full border-collapse text-left">
-                <thead>
-                  <tr className="border-b border-[var(--border-subtle)] text-zinc-500">
-                    <th className="py-1 px-2 w-10">Inc</th>
-                    <th className="py-1 px-2">Source Column</th>
-                    <th className="py-1 px-2">Target Column</th>
-                    <th className="py-1 px-2">Type Cast (optional)</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {mappings.map((m, idx) => (
-                    <tr
-                      key={`${m.sourceColumn}-${idx}`}
-                      className="border-b border-zinc-200/50 dark:border-zinc-800/50"
-                    >
-                      <td className="py-1 px-2">
-                        <input
-                          type="checkbox"
-                          checked={m.included}
-                          onChange={(e) =>
-                            setMappings((prev) =>
-                              prev.map((x, i) =>
-                                i === idx ? { ...x, included: e.target.checked } : x
-                              )
-                            )
-                          }
-                        />
-                      </td>
-                      <td className="py-1 px-2 font-mono">{m.sourceColumn}</td>
-                      <td className="py-1 px-2">
-                        <input
-                          value={m.targetColumn}
-                          onChange={(e) =>
-                            setMappings((prev) =>
-                              prev.map((x, i) =>
-                                i === idx ? { ...x, targetColumn: e.target.value } : x
-                              )
-                            )
-                          }
-                          className="w-full h-6 px-1.5 rounded bg-white dark:bg-[#1e1f22] border border-[var(--border-strong)] font-mono"
-                        />
-                      </td>
-                      <td className="py-1 px-2">
-                        <input
-                          value={m.targetType ?? ""}
-                          onChange={(e) =>
-                            setMappings((prev) =>
-                              prev.map((x, i) =>
-                                i === idx ? { ...x, targetType: e.target.value || null } : x
-                              )
-                            )
-                          }
-                          placeholder="auto / int / float / bool / json"
-                          className="w-full h-6 px-1.5 rounded bg-white dark:bg-[#1e1f22] border border-[var(--border-strong)] font-mono"
-                        />
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
-
-            {previewRows.length > 0 && mode === "import" && (
-              <div className="pt-2">
-                <div className="text-[0.72rem] text-zinc-500 mb-1">
-                  File Preview (first {previewRows.length} rows)
-                </div>
-                <div className="max-h-40 overflow-auto rounded border border-[var(--border-subtle)]">
-                  <table className="w-full text-left font-mono text-[0.72rem]">
+            <SectionPanel
+              title="2. Column Mapping & Type Transform"
+              actions={
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={
+                    mode === "export" ? loadExportColumns : handlePreviewImport
+                  }
+                >
+                  {mode === "export"
+                    ? "Load Table Columns"
+                    : "Preview File & Detect Columns"}
+                </Button>
+              }
+              bodyClassName="space-y-3"
+            >
+              {mappings.length === 0 ? (
+                <EmptyState
+                  compact
+                  icon={<FileSpreadsheet />}
+                  title="Automatic 1:1 column mapping"
+                  description="Leave empty to map all columns automatically, or load columns above to rename or cast types."
+                />
+              ) : (
+                <div className="overflow-x-auto rounded-[var(--radius-sm)] border border-[var(--border-subtle)]">
+                  <table className="w-full border-collapse text-left text-xs">
+                    <thead>
+                      <tr className="border-b border-[var(--border-subtle)] bg-[var(--surface-elevated)] text-[11px] font-semibold text-[var(--text-secondary)]">
+                        <th className="w-10 px-2.5 py-2">Inc</th>
+                        <th className="px-2.5 py-2">Source Column</th>
+                        <th className="px-2.5 py-2">Target Column</th>
+                        <th className="px-2.5 py-2">Type Cast (optional)</th>
+                      </tr>
+                    </thead>
                     <tbody>
-                      {previewRows.map((row, rIdx) => (
+                      {mappings.map((m, idx) => (
                         <tr
-                          key={rIdx}
-                          className="border-b border-zinc-200/40 dark:border-zinc-800/40"
+                          key={`${m.sourceColumn}-${idx}`}
+                          className="border-b border-[var(--border-subtle)] last:border-b-0 hover:bg-[var(--surface-hover)]/40"
                         >
-                          {row.map((cell, cIdx) => (
-                            <td key={cIdx} className="px-2 py-1 truncate max-w-[160px]">
-                              {cell === null ? "NULL" : String(cell)}
-                            </td>
-                          ))}
+                          <td className="px-2.5 py-1.5">
+                            <Checkbox
+                              checked={m.included}
+                              onCheckedChange={(v) =>
+                                setMappings((prev) =>
+                                  prev.map((x, i) =>
+                                    i === idx ? { ...x, included: v === true } : x
+                                  )
+                                )
+                              }
+                            />
+                          </td>
+                          <td className="px-2.5 py-1.5 font-mono text-[var(--text-primary)]">
+                            {m.sourceColumn}
+                          </td>
+                          <td className="px-2.5 py-1.5">
+                            <Input
+                              inputSize="xs"
+                              mono
+                              value={m.targetColumn}
+                              onChange={(e) =>
+                                setMappings((prev) =>
+                                  prev.map((x, i) =>
+                                    i === idx
+                                      ? { ...x, targetColumn: e.target.value }
+                                      : x
+                                  )
+                                )
+                              }
+                            />
+                          </td>
+                          <td className="px-2.5 py-1.5">
+                            <Input
+                              inputSize="xs"
+                              mono
+                              value={m.targetType ?? ""}
+                              onChange={(e) =>
+                                setMappings((prev) =>
+                                  prev.map((x, i) =>
+                                    i === idx
+                                      ? {
+                                          ...x,
+                                          targetType: e.target.value || null,
+                                        }
+                                      : x
+                                  )
+                                )
+                              }
+                              placeholder="auto / int / float / bool / json"
+                            />
+                          </td>
                         </tr>
                       ))}
                     </tbody>
                   </table>
                 </div>
-              </div>
-            )}
-          </div>
+              )}
+
+              {previewRows.length > 0 && mode === "import" && (
+                <div className="space-y-1.5 pt-1">
+                  <div className="text-[11px] font-medium text-[var(--text-secondary)]">
+                    File Preview (first {previewRows.length} rows)
+                  </div>
+                  <div className="max-h-44 overflow-auto rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-[var(--surface-canvas)]">
+                    <table className="w-full text-left font-mono text-[11px]">
+                      <tbody>
+                        {previewRows.map((row, rIdx) => (
+                          <tr
+                            key={rIdx}
+                            className="border-b border-[var(--border-subtle)] last:border-b-0"
+                          >
+                            {row.map((cell, cIdx) => (
+                              <td
+                                key={cIdx}
+                                className="max-w-[160px] truncate px-2 py-1 text-[var(--text-primary)]"
+                              >
+                                {cell === null ? (
+                                  <span className="italic text-[var(--text-muted)]">
+                                    NULL
+                                  </span>
+                                ) : (
+                                  String(cell)
+                                )}
+                              </td>
+                            ))}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+            </SectionPanel>
           )}
 
           {/* Job Result (tabular mode) */}
           {result && !(mode === "import" && format === "sql") && (
-            <div
-              className={`p-3.5 rounded-lg border space-y-2 ${
-                result.ok
-                  ? "border-emerald-500/40 bg-emerald-500/10"
-                  : "border-red-500/40 bg-red-500/10"
-              }`}
-            >
-              <div className="flex items-center gap-2 font-semibold">
+            <Card className="p-3.5 space-y-2.5">
+              <div className="flex items-center gap-2 text-xs font-semibold">
                 {result.ok ? (
-                  <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+                  <CheckCircle2 className="size-4 shrink-0 text-[var(--status-success-text)]" />
                 ) : (
-                  <XCircle className="w-4 h-4 text-red-400" />
+                  <XCircle className="size-4 shrink-0 text-[var(--status-danger-text)]" />
                 )}
-                <span>{result.summary}</span>
-                <span className="ml-auto font-mono text-zinc-400">{result.durationMs}ms</span>
+                <span className="text-[var(--text-primary)]">
+                  {result.summary}
+                </span>
+                <Badge
+                  variant="neutral"
+                  className="ml-auto font-mono tabular-nums"
+                >
+                  {result.durationMs}ms
+                </Badge>
               </div>
               {result.errors.length > 0 && (
-                <pre className="p-2 rounded bg-[#1e1f22] text-red-300 font-mono text-[0.72rem] max-h-36 overflow-auto">
-                  {result.errors.join("\n")}
-                </pre>
+                <CodePreview
+                  title="Job Errors"
+                  code={result.errors.join("\n")}
+                  maxHeightClassName="max-h-40"
+                />
               )}
-            </div>
+            </Card>
           )}
         </div>
 
         {/* Right Column: Reusable Profiles */}
-        <div className="space-y-3">
-          <div className="p-3.5 rounded-lg border border-zinc-200 dark:border-[#35373c] bg-zinc-50 dark:bg-[#25262a] space-y-2.5">
-            <div className="font-semibold">Reusable Profiles (.dvjob.json)</div>
+        <div className="lg:col-span-4 xl:col-span-3">
+          <SectionPanel
+            title="Reusable Profiles (.dvjob.json)"
+            bodyClassName="space-y-3"
+          >
             <div className="flex gap-1.5">
-              <input
+              <Input
+                inputSize="sm"
                 value={profileName}
                 onChange={(e) => setProfileName(e.target.value)}
                 placeholder={`Save current ${mode} config...`}
-                className="flex-1 h-7 px-2 rounded bg-white dark:bg-[#1e1f22] border border-[var(--border-strong)]"
+                className="flex-1"
               />
-              <button
+              <Button
+                type="button"
+                variant="default"
+                size="sm"
+                disabled={!profileName.trim()}
                 onClick={handleSaveProfile}
-                className="h-7 px-2.5 rounded bg-indigo-600 hover:bg-indigo-500 text-white flex items-center gap-1"
               >
-                <Save className="w-3.5 h-3.5" /> Save
-              </button>
+                <Save />
+                Save
+              </Button>
             </div>
 
-            <div className="space-y-1.5 pt-1">
+            <div className="space-y-1.5">
               {profiles.length === 0 ? (
-                <div className="text-zinc-500 py-4 text-center">No saved {mode} profiles yet.</div>
+                <div className="py-6 text-center text-xs text-[var(--text-muted)]">
+                  No saved {mode} profiles yet.
+                </div>
               ) : (
                 profiles.map((p) => (
                   <div
                     key={p.id}
-                    className="p-2 rounded border border-[var(--border-subtle)] bg-white dark:bg-[#1e1f22] flex items-center justify-between gap-2"
+                    className="flex items-center justify-between gap-2 rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-[var(--surface-canvas)] p-2 transition-colors hover:border-[var(--border-strong)]"
                   >
                     <button
+                      type="button"
                       onClick={() => applyProfile(p)}
-                      className="text-left flex-1 min-w-0 hover:text-sky-400"
+                      className="min-w-0 flex-1 text-left cursor-pointer"
                     >
-                      <div className="font-medium truncate">{p.name}</div>
-                      <div className="text-[0.68rem] text-zinc-500 font-mono">
+                      <div className="truncate font-medium text-[var(--text-primary)] hover:text-[var(--accent-text)]">
+                        {p.name}
+                      </div>
+                      <div className="mt-0.5 font-mono text-[10px] text-[var(--text-muted)] tabular-nums">
                         {new Date(p.updatedAt).toLocaleString()}
                       </div>
                     </button>
-                    <button
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-xs"
                       onClick={async () => {
                         await api.deleteJobProfile(p.id);
                         refreshProfiles();
                       }}
-                      className="text-zinc-500 hover:text-red-400 p-1"
+                      aria-label={`Delete profile ${p.name}`}
                     >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
+                      <Trash2 className="text-[var(--text-muted)] hover:text-[var(--status-danger-text)]" />
+                    </Button>
                   </div>
                 ))
               )}
             </div>
-          </div>
+          </SectionPanel>
         </div>
       </div>
     </div>
