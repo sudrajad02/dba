@@ -32,6 +32,52 @@ pub struct ConnectionManager {
     pub job_cancels: JobCancelRegistry,
 }
 
+fn resolve_ssh_target(profile: &ConnectionProfile) -> (String, u16) {
+    if profile.engine == DbEngine::Mongodb {
+        let mut host = profile.host.trim().to_string();
+        let mut port = profile.port;
+
+        if crate::drivers::uri::has_mongo_scheme(&host) {
+            if let Ok(parsed) = crate::drivers::uri::parse_connection_uri(&host) {
+                host = parsed.host;
+                port = parsed.port;
+            }
+        } else if host.is_empty() {
+            if let Some(uri_str) = profile
+                .mongo
+                .as_ref()
+                .and_then(|m| m.uri_sanitized.as_deref())
+            {
+                if let Ok(parsed) = crate::drivers::uri::parse_connection_uri(uri_str) {
+                    host = parsed.host;
+                    port = parsed.port;
+                }
+            }
+        }
+
+        if let Some(first) = host.split(',').next().map(str::trim).filter(|s| !s.is_empty()) {
+            if let Some(rest) = first.strip_prefix('[') {
+                if let Some(end) = rest.find(']') {
+                    let addr = rest[..end].to_string();
+                    let p = rest[end + 1..]
+                        .strip_prefix(':')
+                        .and_then(|ps| ps.parse::<u16>().ok())
+                        .unwrap_or(port);
+                    return (addr, p);
+                }
+            } else if let Some((h, ps)) = first.rsplit_once(':') {
+                if !h.contains(':') {
+                    if let Ok(p) = ps.parse::<u16>() {
+                        return (h.to_string(), p);
+                    }
+                }
+            }
+            return (first.to_string(), port);
+        }
+    }
+    (profile.host.clone(), profile.port)
+}
+
 impl ConnectionManager {
     pub fn new(storage: Arc<StorageManager>) -> Self {
         Self {
@@ -51,6 +97,67 @@ impl ConnectionManager {
             input.profile.created_at = now;
         }
         input.profile.updated_at = now;
+
+        if input.profile.engine == DbEngine::Mongodb {
+            let candidate_uri = input
+                .profile
+                .mongo
+                .as_ref()
+                .and_then(|m| m.uri_sanitized.as_deref())
+                .map(str::trim)
+                .filter(|s| !s.is_empty() && crate::drivers::uri::has_mongo_scheme(s))
+                .map(ToString::to_string)
+                .or_else(|| {
+                    let h = input.profile.host.trim();
+                    if crate::drivers::uri::has_mongo_scheme(h) {
+                        Some(h.to_string())
+                    } else {
+                        None
+                    }
+                });
+
+            if let Some(raw_uri) = candidate_uri {
+                let parsed = crate::drivers::uri::parse_connection_uri(&raw_uri)?;
+                if let Some(pw) = parsed.password.filter(|s| !s.is_empty()) {
+                    if input.password.as_deref().unwrap_or("").is_empty() {
+                        input.password = Some(pw);
+                    }
+                }
+                let mut mg = input.profile.mongo.take().unwrap_or_default();
+                if crate::drivers::uri::has_mongo_scheme(&input.profile.host) {
+                    mg.mode = MongoConnectionMode::Uri;
+                }
+                if let Some(pm) = parsed.mongo {
+                    mg.uri_sanitized = pm.uri_sanitized;
+                    if mg.mode == MongoConnectionMode::Uri {
+                        mg.use_srv = pm.use_srv;
+                        if pm.auth_source.is_some() {
+                            mg.auth_source = pm.auth_source;
+                        }
+                        if pm.auth_mechanism.is_some() {
+                            mg.auth_mechanism = pm.auth_mechanism;
+                        }
+                        if pm.replica_set.is_some() {
+                            mg.replica_set = pm.replica_set;
+                        }
+                        if pm.direct_connection {
+                            mg.direct_connection = true;
+                        }
+                    }
+                }
+                input.profile.host = parsed.host;
+                input.profile.port = parsed.port;
+                if mg.mode == MongoConnectionMode::Uri {
+                    if !parsed.username.is_empty() {
+                        input.profile.username = parsed.username;
+                    }
+                    if parsed.database.is_some() {
+                        input.profile.database = parsed.database;
+                    }
+                }
+                input.profile.mongo = Some(mg);
+            }
+        }
 
         if let Some(pw) = input.password {
             if !pw.is_empty() {
@@ -96,13 +203,35 @@ impl ConnectionManager {
         override_password: Option<String>,
         override_ssh_secret: Option<String>,
     ) -> Result<(Arc<dyn SqlDriver>, Option<Arc<MongoDriver>>, Option<SshTunnel>)> {
-        let password = match override_password.filter(|s| !s.is_empty()) {
+        let mut password = match override_password.filter(|s| !s.is_empty()) {
             Some(p) => Some(p),
             None => match &profile.keyring_ref {
                 Some(key) => self.storage.secrets.get_secret(key)?,
                 None => None,
             },
         };
+
+        if profile.engine == DbEngine::Mongodb && password.is_none() {
+            let raw_uri = profile
+                .mongo
+                .as_ref()
+                .and_then(|m| m.uri_sanitized.as_deref())
+                .filter(|s| crate::drivers::uri::has_mongo_scheme(s))
+                .or_else(|| {
+                    if crate::drivers::uri::has_mongo_scheme(&profile.host) {
+                        Some(profile.host.as_str())
+                    } else {
+                        None
+                    }
+                });
+            if let Some(raw) = raw_uri {
+                if let Ok((_, Some(pw))) = crate::drivers::uri::sanitize_mongo_uri(raw) {
+                    if !pw.is_empty() {
+                        password = Some(pw);
+                    }
+                }
+            }
+        }
 
         let (eff_host, eff_port, tunnel) = if profile.ssh.enabled {
             let ssh_secret = match override_ssh_secret.filter(|s| !s.is_empty()) {
@@ -112,10 +241,11 @@ impl ConnectionManager {
                     None => None,
                 },
             };
+            let (target_host, target_port) = resolve_ssh_target(profile);
             let t = SshTunnel::open(
                 &profile.ssh,
-                &profile.host,
-                profile.port,
+                &target_host,
+                target_port,
                 ssh_secret.as_deref(),
             )
             .await?;
@@ -177,6 +307,8 @@ impl ConnectionManager {
                         password,
                         profile.database.clone(),
                         profile.ssl.clone(),
+                        profile.mongo.clone(),
+                        profile.ssh.enabled,
                     )
                     .await?,
                 );

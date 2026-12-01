@@ -24,7 +24,7 @@ Setelah iterasi v2 menyelesaikan visual & alur kerja Navicat Premium 3-pane, pen
 | **Phase 1** | Strict Connection & Active-DB Menu/Shortcut Gating (`NavicatToolbar`, `App`, `useWorkbenchStore`) | ✅ Selesai |
 | **Phase 2** | Unified 2D Spreadsheet Grid Selection (`useTableRangeSelection` di `DataViewer`, `QueryEditor`, `MongoViewer`) | ✅ Selesai |
 | **Phase 3** | SQL File Import Engine Hardening, Live Progress/Console Log, Import Wizard Integration & Native CLI Streaming | ✅ Selesai |
-| **Phase 4** | MongoDB Full Connectivity Overhaul (SRV/Atlas, AuthSource, DirectConnection, SSH, Limited-Priv, URI Mode UI) | ⬜ Belum Dimulai |
+| **Phase 4** | MongoDB Full Connectivity Overhaul (SRV/Atlas, AuthSource, DirectConnection, SSH, Limited-Priv, URI Mode UI) | ✅ Selesai |
 
 ### Pemetaan Kebutuhan `improvement-v3.md` → Phase
 
@@ -33,7 +33,7 @@ Setelah iterasi v2 menyelesaikan visual & alur kerja Navicat Premium 3-pane, pen
 | 1 | Pada awal belum konek apapun semua menu mati yg nyala hanya menu connection *(v3 #1)* | `NavicatToolbar.tsx`, `App.tsx`, `useWorkbenchStore.ts` | **Phase 1** | ✅ |
 | 2 | Di table bisa blok vertical atau horizontal & bisa blok pakai `Shift + arah panah` *(v3 #2)* | `src/hooks/useTableRangeSelection.ts` (baru), `DataViewer.tsx`, `QueryEditor.tsx`, `MongoViewer.tsx` | **Phase 2** | ✅ |
 | 3 | Import pakai file `.sql` jelas jalan/progress/error-nya *(v3 #3)* | `dump.rs`, `import_export.rs`, `native_cli.rs`, `manager.rs`, `src-tauri/src/lib.rs`, `DumpBackupWizard.tsx`, `ImportExportWizard.tsx`, `SqlFileRunnerPanel.tsx` (baru) | **Phase 3** | ✅ |
-| 4 | Perbaikan koneksi ke MongoDB error *(v3 #4)* | `mongodb.rs`, `uri.rs`, `models.rs`, `manager.rs`, `src-tauri/src/lib.rs`, `ConnectionModal.tsx`, `dba.ts` | **Phase 4** | ⬜ |
+| 4 | Perbaikan koneksi ke MongoDB error *(v3 #4)* | `mongodb.rs`, `uri.rs`, `models.rs`, `manager.rs`, `src-tauri/src/lib.rs`, `ConnectionModal.tsx`, `dba.ts` | **Phase 4** | ✅ |
 
 ### Non-Goals (Di Luar Scope Iterasi v3 Ini)
 - **User, Role & Privilege Manager** (`CREATE USER`, `GRANT`/`REVOKE` GUI) — tetap di backlog iterasi v4.
@@ -437,16 +437,16 @@ flowchart TD
 ### Phase 4 — MongoDB Full Connectivity Overhaul
 *Target: Koneksi MongoDB berjalan andal di seluruh skenario (Local/Docker, Atlas `mongodb+srv://`, non-admin `authSource`, Replica Set, SSH Tunnel, dan limited-privilege user) dengan penyimpanan secret tetap aman di OS Keyring.*
 
-- [ ] **Model, URI Parser & Keyring Secret Handling (`models.rs`, `uri.rs`, `manager.rs`, `dba.ts`):**
-  - [ ] Tambah `MongoConnectionOptions` (`mode`, `useSrv`, `authSource`, `authMechanism`, `replicaSet`, `directConnection`, `uriSanitized`) pada `ConnectionProfile` dengan `#[serde(default)]`.
-  - [ ] Perbaiki `parse_connection_uri` di `uri.rs` agar menjaga skema `mongodb+srv://`, multi-host, dan seluruh query parameter MongoDB, serta pisahkan password ke OS Keyring (zero plaintext password di `connections.json`).
-  - [ ] Tulis unit test Rust di `uri.rs` untuk URI lokal, Atlas `mongodb+srv://`, multi-host replica set, karakter khusus pada password, dan query params TLS/`authSource`/`directConnection`.
-- [ ] **Driver & Error Diagnostics (`crates/dba-core/src/drivers/mongodb.rs`):**
-  - [ ] Rombak `MongoDriver::connect`: dukung URI Mode & Standard Mode, `useSrv`, `authSource` fleksibel (dengan smart fallback jika tidak diset), `authMechanism`, `replicaSet`, `directConnection` (otomatis `true` saat lewat SSH Tunnel), dan TLS handling aman (termasuk default TLS untuk `mongodb+srv://`).
-  - [ ] Perbaiki ping ke `default_db`, fallback `list_databases()` ke `[default_db]` saat user tidak punya izin `listDatabases`, dan fallback `server_version()`.
-  - [ ] Perkaya `map_mongo_error` dengan kategori & saran solusi diagnostik (Auth/AuthSource, ServerSelectionTimeout/DirectConnection, DNS SRV, TLS).
-- [ ] **UI `ConnectionModal.tsx` untuk MongoDB:**
-  - [ ] Tambahkan toggle `Standard (Host / Port)` vs `Connection URI` saat engine = `MongoDB`, field `Auth Source`, `Auth Mechanism`, `Replica Set`, `Use DNS SRV`, `Direct Connection`, sinkronisasi dua arah dengan `Quick URI Import`, dan tampilan error diagnostik saat `Test Connection`.
+- [x] **Model, URI Parser & Keyring Secret Handling (`models.rs`, `uri.rs`, `manager.rs`, `dba.ts`):**
+  - [x] Tambah `MongoConnectionOptions` (`mode`, `useSrv`, `authSource`, `authMechanism`, `replicaSet`, `directConnection`, `uriSanitized`) pada `ConnectionProfile` dengan `#[serde(default)]`.
+  - [x] Perbaiki `parse_connection_uri` di `uri.rs` agar menjaga skema `mongodb+srv://`, multi-host, dan seluruh query parameter MongoDB, serta pisahkan password ke OS Keyring (zero plaintext password di `connections.json`).
+  - [x] Tulis unit test Rust di `uri.rs` untuk URI lokal, Atlas `mongodb+srv://`, multi-host replica set, karakter khusus pada password, dan query params TLS/`authSource`/`directConnection`.
+- [x] **Driver & Error Diagnostics (`crates/dba-core/src/drivers/mongodb.rs`):**
+  - [x] Rombak `MongoDriver::connect`: dukung URI Mode & Standard Mode, `useSrv`, `authSource` fleksibel (dengan smart fallback jika tidak diset), `authMechanism`, `replicaSet`, `directConnection` (otomatis `true` saat lewat SSH Tunnel), dan TLS handling aman (termasuk default TLS untuk `mongodb+srv://`).
+  - [x] Perbaiki ping ke `default_db`, fallback `list_databases()` ke `[default_db]` saat user tidak punya izin `listDatabases`, dan fallback `server_version()`.
+  - [x] Perkaya `map_mongo_error` dengan kategori & saran solusi diagnostik (Auth/AuthSource, ServerSelectionTimeout/DirectConnection, DNS SRV, TLS).
+- [x] **UI `ConnectionModal.tsx` untuk MongoDB:**
+  - [x] Tambahkan toggle `Standard (Host / Port)` vs `Connection URI` saat engine = `MongoDB`, field `Auth Source`, `Auth Mechanism`, `Replica Set`, `Use DNS SRV`, `Direct Connection`, sinkronisasi dua arah dengan `Quick URI Import`, dan tampilan error diagnostik saat `Test Connection`.
 
 **Kriteria Selesai (Acceptance Criteria) Phase 4:**
 - Koneksi MongoDB lokal/Docker (dengan/tanpa auth & replica set), Atlas `mongodb+srv://`, user terbatas non-admin, dan lewat SSH Tunnel seluruhnya berhasil *Test Connection* dan *Connect* tanpa error.

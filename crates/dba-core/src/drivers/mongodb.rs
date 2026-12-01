@@ -1,10 +1,12 @@
+use crate::drivers::uri;
 use crate::drivers::SqlDriver;
 use crate::error::{DbaError, Result};
 use crate::models::*;
 use async_trait::async_trait;
 use futures::TryStreamExt;
 use mongodb::bson::{doc, Bson, Document};
-use mongodb::options::{ClientOptions, IndexOptions, Tls, TlsOptions};
+use mongodb::error::ErrorKind;
+use mongodb::options::{AuthMechanism, ClientOptions, Credential, IndexOptions, Tls, TlsOptions};
 use mongodb::{Client, IndexModel};
 use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
@@ -16,6 +18,7 @@ pub struct MongoDriver {
 }
 
 impl MongoDriver {
+    #[allow(clippy::too_many_arguments)]
     pub async fn connect(
         host: String,
         port: u16,
@@ -23,56 +26,194 @@ impl MongoDriver {
         password: Option<String>,
         database: Option<String>,
         ssl: SslConfig,
+        mongo: Option<MongoConnectionOptions>,
+        via_ssh_tunnel: bool,
     ) -> Result<Self> {
-        let default_db = database
-            .filter(|s| !s.trim().is_empty())
-            .unwrap_or_else(|| "admin".to_string());
+        let mongo_opts = mongo.unwrap_or_default();
+        let trimmed_host = host.trim();
+        let is_uri_mode = mongo_opts.mode == MongoConnectionMode::Uri
+            || uri::has_mongo_scheme(trimmed_host);
 
-        let uri = if host.starts_with("mongodb://") || host.starts_with("mongodb+srv://") {
-            host.clone()
-        } else if !username.trim().is_empty() {
-            let pw = password.as_deref().unwrap_or("");
-            format!(
-                "mongodb://{}:{}@{}:{}/?authSource=admin",
-                url_encode(&username),
-                url_encode(pw),
-                host,
-                port
-            )
-        } else {
-            format!("mongodb://{}:{}", host, port)
-        };
+        let explicit_db = database
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToString::to_string);
+        let trimmed_user = username.trim().to_string();
+        let explicit_password = password.filter(|s| !s.is_empty());
 
-        let mut opts = ClientOptions::parse(&uri).await.map_err(map_mongo_error)?;
-        opts.connect_timeout = Some(Duration::from_secs(10));
-        opts.server_selection_timeout = Some(Duration::from_secs(10));
-
-        if ssl.mode != SslMode::Disable {
-            let allow_invalid = matches!(ssl.mode, SslMode::Prefer | SslMode::Require);
-            let ca_path = ssl
-                .ca_cert_path
+        let (mut opts, default_db, can_fallback_admin_auth) = if is_uri_mode {
+            let source_uri = mongo_opts
+                .uri_sanitized
                 .as_deref()
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
-                .map(PathBuf::from);
-            let tls_opts = TlsOptions::builder()
-                .allow_invalid_certificates(Some(allow_invalid))
-                .ca_file_path(ca_path)
-                .build();
-            if ssl.mode != SslMode::Prefer {
-                opts.tls = Some(Tls::Enabled(tls_opts));
+                .unwrap_or(trimmed_host);
+
+            let parsed = uri::parse_connection_uri(source_uri)?;
+            let eff_user = if !parsed.username.is_empty() {
+                Some(parsed.username.as_str())
+            } else if !trimmed_user.is_empty() {
+                Some(trimmed_user.as_str())
+            } else {
+                None
+            };
+            let eff_pw = explicit_password.or(parsed.password);
+            let sanitized_base = parsed
+                .mongo
+                .as_ref()
+                .and_then(|m| m.uri_sanitized.as_deref())
+                .unwrap_or(source_uri);
+
+            let mut connect_uri =
+                uri::inject_mongo_credentials(sanitized_base, eff_user, eff_pw.as_deref())?;
+            if via_ssh_tunnel {
+                connect_uri = uri::rewrite_mongo_uri_for_tunnel(&connect_uri, trimmed_host, port)?;
             }
+
+            let (uri_has_explicit_tls, uri_has_direct_conn, uri_has_auth_source) =
+                inspect_mongo_uri_query(&connect_uri);
+            let is_srv = !via_ssh_tunnel && uri::has_mongo_scheme(&connect_uri)
+                && connect_uri.to_ascii_lowercase().starts_with("mongodb+srv://");
+
+            let mut opts = ClientOptions::parse(&connect_uri)
+                .await
+                .map_err(map_mongo_error)?;
+            if opts.connect_timeout.is_none() {
+                opts.connect_timeout = Some(Duration::from_secs(10));
+            }
+            if opts.server_selection_timeout.is_none() {
+                opts.server_selection_timeout = Some(Duration::from_secs(10));
+            }
+
+            if via_ssh_tunnel {
+                opts.direct_connection = Some(true);
+            } else if mongo_opts.direct_connection
+                && !uri_has_direct_conn
+                && !is_srv
+                && !parsed.host.contains(',')
+            {
+                opts.direct_connection = Some(true);
+            }
+
+            if opts.repl_set_name.is_none() {
+                if let Some(rs) = mongo_opts
+                    .replica_set
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    opts.repl_set_name = Some(rs.to_string());
+                }
+            }
+
+            if let Some(ref mut cred) = opts.credential {
+                if !uri_has_auth_source && cred.source.is_none() {
+                    if let Some(src) = mongo_opts
+                        .auth_source
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                    {
+                        cred.source = Some(src.to_string());
+                    }
+                }
+                if cred.mechanism.is_none() {
+                    cred.mechanism = parse_auth_mechanism(mongo_opts.auth_mechanism.as_deref());
+                }
+            }
+
+            apply_mongo_tls(&mut opts, &ssl, true, uri_has_explicit_tls);
+
+            let eff_db = explicit_db
+                .or(parsed.database)
+                .unwrap_or_else(|| "admin".to_string());
+            (opts, eff_db, false)
+        } else {
+            let is_srv = mongo_opts.use_srv && !via_ssh_tunnel;
+            let base_uri =
+                build_standard_mongo_uri(trimmed_host, port, is_srv, explicit_db.as_deref())?;
+
+            let mut opts = ClientOptions::parse(&base_uri)
+                .await
+                .map_err(map_mongo_error)?;
+            opts.connect_timeout = Some(Duration::from_secs(10));
+            opts.server_selection_timeout = Some(Duration::from_secs(10));
+
+            if let Some(rs) = mongo_opts
+                .replica_set
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                opts.repl_set_name = Some(rs.to_string());
+            }
+
+            if via_ssh_tunnel
+                || (mongo_opts.direct_connection && !is_srv && !trimmed_host.contains(','))
+            {
+                opts.direct_connection = Some(true);
+            }
+
+            let mechanism = parse_auth_mechanism(mongo_opts.auth_mechanism.as_deref());
+            let explicit_auth_source = mongo_opts
+                .auth_source
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToString::to_string);
+
+            let mut can_fallback = false;
+            if !trimmed_user.is_empty() || matches!(mechanism, Some(AuthMechanism::MongoDbX509)) {
+                let initial_source = if let Some(ref src) = explicit_auth_source {
+                    Some(src.clone())
+                } else if matches!(mechanism, Some(AuthMechanism::MongoDbX509)) {
+                    Some("$external".to_string())
+                } else if let Some(ref db_name) = explicit_db {
+                    can_fallback = db_name != "admin" && !trimmed_user.is_empty();
+                    Some(db_name.clone())
+                } else {
+                    Some("admin".to_string())
+                };
+
+                opts.credential = Some(
+                    Credential::builder()
+                        .username(if trimmed_user.is_empty() {
+                            None
+                        } else {
+                            Some(trimmed_user.clone())
+                        })
+                        .password(explicit_password)
+                        .source(initial_source)
+                        .mechanism(mechanism)
+                        .build(),
+                );
+            }
+
+            apply_mongo_tls(&mut opts, &ssl, false, false);
+
+            let eff_db = explicit_db.unwrap_or_else(|| "admin".to_string());
+            (opts, eff_db, can_fallback)
+        };
+
+        let client = Client::with_options(opts.clone()).map_err(map_mongo_error)?;
+        match try_ping(&client, &default_db).await {
+            Ok(()) => Ok(Self { client, default_db }),
+            Err(err) if can_fallback_admin_auth && is_auth_error(&err) => {
+                if let Some(ref mut cred) = opts.credential {
+                    cred.source = Some("admin".to_string());
+                }
+                let retry_client = Client::with_options(opts).map_err(map_mongo_error)?;
+                try_ping(&retry_client, &default_db)
+                    .await
+                    .map_err(map_mongo_error)?;
+                Ok(Self {
+                    client: retry_client,
+                    default_db,
+                })
+            }
+            Err(err) => Err(map_mongo_error(err)),
         }
-
-        let client = Client::with_options(opts).map_err(map_mongo_error)?;
-        // Verify connectivity via ping
-        client
-            .database("admin")
-            .run_command(doc! { "ping": 1 })
-            .await
-            .map_err(map_mongo_error)?;
-
-        Ok(Self { client, default_db })
     }
 
     fn db_name<'a>(&'a self, database: Option<&'a str>) -> &'a str {
@@ -610,17 +751,250 @@ fn mongo_stage_to_node(stage: &serde_json::Value) -> ExplainNode {
     }
 }
 
-fn map_mongo_error(err: mongodb::error::Error) -> DbaError {
-    DbaError::Database {
-        message: err.to_string(),
-        code: None,
-        detail: None,
-        line: None,
+fn build_standard_mongo_uri(
+    host: &str,
+    port: u16,
+    use_srv: bool,
+    database: Option<&str>,
+) -> Result<String> {
+    let trimmed = host.trim();
+    if trimmed.is_empty() {
+        return Err(DbaError::InvalidUri("MongoDB host cannot be empty".into()));
+    }
+
+    let db_suffix = database
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|d| format!("/{}", uri::percent_encode_userinfo(d)))
+        .unwrap_or_default();
+
+    if use_srv {
+        // DNS SRV forbids explicit port numbers; strip accidental `:port` on single hostname.
+        let clean_host = if let Some((h, p)) = trimmed.rsplit_once(':') {
+            if !h.contains(':') && !h.starts_with('[') && p.parse::<u16>().is_ok() {
+                h
+            } else {
+                trimmed
+            }
+        } else {
+            trimmed
+        };
+        return Ok(format!("mongodb+srv://{}{}", clean_host, db_suffix));
+    }
+
+    let mut formatted_hosts = Vec::new();
+    for seg in trimmed.split(',') {
+        let s = seg.trim();
+        if s.is_empty() {
+            continue;
+        }
+        if s.starts_with('[') {
+            if s.contains("]:") {
+                formatted_hosts.push(s.to_string());
+            } else {
+                formatted_hosts.push(format!("{}:{}", s, port));
+            }
+        } else if s.contains(':') {
+            let colon_count = s.matches(':').count();
+            if colon_count == 1 {
+                formatted_hosts.push(s.to_string());
+            } else {
+                // Bare IPv6 address without brackets
+                formatted_hosts.push(format!("[{}]:{}", s, port));
+            }
+        } else {
+            formatted_hosts.push(format!("{}:{}", s, port));
+        }
+    }
+
+    if formatted_hosts.is_empty() {
+        return Err(DbaError::InvalidUri("MongoDB host cannot be empty".into()));
+    }
+
+    Ok(format!("mongodb://{}{}", formatted_hosts.join(","), db_suffix))
+}
+
+fn parse_auth_mechanism(raw: Option<&str>) -> Option<AuthMechanism> {
+    let s = raw.map(str::trim).filter(|s| !s.is_empty())?;
+    match s.to_ascii_uppercase().as_str() {
+        "DEFAULT" => None,
+        "SCRAM-SHA-256" => Some(AuthMechanism::ScramSha256),
+        "SCRAM-SHA-1" => Some(AuthMechanism::ScramSha1),
+        "MONGODB-X509" | "X509" => Some(AuthMechanism::MongoDbX509),
+        _ => None,
     }
 }
 
-fn url_encode(s: &str) -> String {
-    url::form_urlencoded::byte_serialize(s.as_bytes()).collect()
+fn inspect_mongo_uri_query(uri: &str) -> (bool, bool, bool) {
+    let mut has_tls = false;
+    let mut has_direct = false;
+    let mut has_auth_source = false;
+    if let Some((_, q)) = uri.split_once('?') {
+        for (k, _) in url::form_urlencoded::parse(q.as_bytes()) {
+            let lower = k.to_ascii_lowercase();
+            match lower.as_str() {
+                "tls" | "ssl" => has_tls = true,
+                "directconnection" => has_direct = true,
+                "authsource" => has_auth_source = true,
+                _ => {}
+            }
+        }
+    }
+    (has_tls, has_direct, has_auth_source)
+}
+
+fn apply_mongo_tls(
+    opts: &mut ClientOptions,
+    ssl: &SslConfig,
+    is_uri_mode: bool,
+    uri_has_explicit_tls: bool,
+) {
+    let ca_path = ssl
+        .ca_cert_path
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from);
+
+    if is_uri_mode && uri_has_explicit_tls {
+        if let Some(ca) = ca_path {
+            if let Some(Tls::Enabled(ref mut tls_opts)) = opts.tls {
+                if tls_opts.ca_file_path.is_none() {
+                    tls_opts.ca_file_path = Some(ca);
+                }
+            }
+        }
+        return;
+    }
+
+    match ssl.mode {
+        SslMode::Disable => {
+            opts.tls = Some(Tls::Disabled);
+        }
+        SslMode::Prefer => {
+            // Preserve URI/SRV default (TLS enabled for mongodb+srv://, plain for mongodb://)
+            if let Some(ca) = ca_path {
+                if let Some(Tls::Enabled(ref mut tls_opts)) = opts.tls {
+                    if tls_opts.ca_file_path.is_none() {
+                        tls_opts.ca_file_path = Some(ca);
+                    }
+                }
+            }
+        }
+        SslMode::Require | SslMode::VerifyCa | SslMode::VerifyFull => {
+            let tls_opts = TlsOptions::builder()
+                .allow_invalid_certificates(Some(ssl.mode == SslMode::Require))
+                .ca_file_path(ca_path)
+                .build();
+            opts.tls = Some(Tls::Enabled(tls_opts));
+        }
+    }
+}
+
+async fn try_ping(
+    client: &Client,
+    default_db: &str,
+) -> std::result::Result<(), mongodb::error::Error> {
+    match client
+        .database(default_db)
+        .run_command(doc! { "ping": 1 })
+        .await
+    {
+        Ok(_) => Ok(()),
+        Err(err) if default_db != "admin" && is_auth_or_perm_error(&err) => {
+            match client
+                .database("admin")
+                .run_command(doc! { "ping": 1 })
+                .await
+            {
+                Ok(_) => Ok(()),
+                Err(_) => Err(err),
+            }
+        }
+        Err(err) => Err(err),
+    }
+}
+
+fn command_error_code(err: &mongodb::error::Error) -> Option<i32> {
+    match err.kind.as_ref() {
+        ErrorKind::Command(cmd) => Some(cmd.code),
+        _ => None,
+    }
+}
+
+fn is_auth_error(err: &mongodb::error::Error) -> bool {
+    if matches!(err.kind.as_ref(), ErrorKind::Authentication { .. }) {
+        return true;
+    }
+    if command_error_code(err) == Some(18) {
+        return true;
+    }
+    let lower = err.to_string().to_ascii_lowercase();
+    lower.contains("authentication failed") || lower.contains("auth failed")
+}
+
+fn is_auth_or_perm_error(err: &mongodb::error::Error) -> bool {
+    if is_auth_error(err) || command_error_code(err) == Some(13) {
+        return true;
+    }
+    let lower = err.to_string().to_ascii_lowercase();
+    lower.contains("not authorized") || lower.contains("unauthorized")
+}
+
+fn format_mongo_diagnostic(raw: &str, code: Option<i32>, kind_tag: &str) -> String {
+    let lower = raw.to_ascii_lowercase();
+    let hint = if kind_tag == "auth"
+        || code == Some(18)
+        || lower.contains("authentication failed")
+        || lower.contains("auth failed")
+    {
+        Some("Hint: Check username/password and Auth Source (e.g., 'admin' or your target database).")
+    } else if code == Some(13) || lower.contains("not authorized") || lower.contains("unauthorized") {
+        Some("Hint: User lacks permission for this operation. Try setting a specific Default Database the user can access.")
+    } else if kind_tag == "dns"
+        || lower.contains("srv")
+        || lower.contains("dns")
+        || lower.contains("failed to lookup")
+        || lower.contains("no records found")
+    {
+        Some("Hint: Failed to resolve DNS SRV (mongodb+srv://). Check internet/DNS resolver or switch to a standard mongodb:// connection string.")
+    } else if lower.contains("tls")
+        || lower.contains("ssl")
+        || lower.contains("handshake")
+        || lower.contains("certificate")
+    {
+        Some("Hint: TLS handshake failed. Check SSL/TLS settings (use Disable/Prefer for local non-TLS servers, or Require / CA Cert for remote/Atlas).")
+    } else if kind_tag == "server_selection"
+        || lower.contains("server selection timeout")
+        || lower.contains("timed out")
+        || lower.contains("connection refused")
+    {
+        Some("Hint: Server is unreachable or topology discovery timed out. For Docker, single-node replica set, or SSH Tunnel, try enabling Direct Connection.")
+    } else {
+        None
+    };
+
+    match hint {
+        Some(h) => format!("{}\n{}", raw, h),
+        None => raw.to_string(),
+    }
+}
+
+fn map_mongo_error(err: mongodb::error::Error) -> DbaError {
+    let code = command_error_code(&err);
+    let kind_tag = match err.kind.as_ref() {
+        ErrorKind::Authentication { .. } => "auth",
+        ErrorKind::DnsResolve { .. } => "dns",
+        ErrorKind::ServerSelection { .. } => "server_selection",
+        _ => "other",
+    };
+    let message = format_mongo_diagnostic(&err.to_string(), code, kind_tag);
+    DbaError::Database {
+        message,
+        code: code.map(|c| c.to_string()),
+        detail: None,
+        line: None,
+    }
 }
 
 fn json_value_to_bson(val: &serde_json::Value) -> Result<Bson> {
@@ -684,32 +1058,46 @@ fn parse_json_pipeline(raw: Option<&str>) -> Result<Vec<Document>> {
 #[async_trait]
 impl SqlDriver for MongoDriver {
     async fn server_version(&self) -> Result<String> {
-        let res = self
+        let res = match self
             .client
             .database("admin")
             .run_command(doc! { "buildInfo": 1 })
             .await
-            .map_err(map_mongo_error)?;
-        let ver = res
-            .get_str("version")
-            .map(|v| format!("MongoDB {}", v))
-            .unwrap_or_else(|_| "MongoDB".to_string());
+        {
+            Ok(doc) => Ok(doc),
+            Err(_) if self.default_db != "admin" => {
+                self.client
+                    .database(&self.default_db)
+                    .run_command(doc! { "buildInfo": 1 })
+                    .await
+            }
+            Err(e) => Err(e),
+        };
+        let ver = match res {
+            Ok(doc) => doc
+                .get_str("version")
+                .map(|v| format!("MongoDB {}", v))
+                .unwrap_or_else(|_| "MongoDB".to_string()),
+            Err(_) => "MongoDB".to_string(),
+        };
         Ok(ver)
     }
 
     async fn list_databases(&self) -> Result<Vec<DatabaseInfo>> {
-        let specs = self
-            .client
-            .list_databases()
-            .await
-            .map_err(map_mongo_error)?;
-        Ok(specs
-            .into_iter()
-            .map(|d| DatabaseInfo {
-                name: d.name,
-                size_bytes: Some(d.size_on_disk as i64),
-            })
-            .collect())
+        match self.client.list_databases().await {
+            Ok(specs) => Ok(specs
+                .into_iter()
+                .map(|d| DatabaseInfo {
+                    name: d.name,
+                    size_bytes: Some(d.size_on_disk as i64),
+                })
+                .collect()),
+            Err(err) if is_auth_or_perm_error(&err) => Ok(vec![DatabaseInfo {
+                name: self.default_db.clone(),
+                size_bytes: None,
+            }]),
+            Err(err) => Err(map_mongo_error(err)),
+        }
     }
 
     async fn list_schemas(&self, _database: Option<&str>) -> Result<Vec<SchemaInfo>> {
@@ -1052,5 +1440,64 @@ impl SqlDriver for MongoDriver {
             .await
             .map_err(map_mongo_error)?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn builds_standard_and_srv_mongo_uris() {
+        assert_eq!(
+            build_standard_mongo_uri("127.0.0.1", 27017, false, Some("app")).unwrap(),
+            "mongodb://127.0.0.1:27017/app"
+        );
+        assert_eq!(
+            build_standard_mongo_uri("h1:27018, h2", 27017, false, None).unwrap(),
+            "mongodb://h1:27018,h2:27017"
+        );
+        assert_eq!(
+            build_standard_mongo_uri("cluster0.abc.mongodb.net:27017", 27017, true, Some("mydb"))
+                .unwrap(),
+            "mongodb+srv://cluster0.abc.mongodb.net/mydb"
+        );
+    }
+
+    #[test]
+    fn parses_mongo_auth_mechanisms() {
+        assert!(parse_auth_mechanism(None).is_none());
+        assert!(parse_auth_mechanism(Some("DEFAULT")).is_none());
+        assert_eq!(
+            parse_auth_mechanism(Some("SCRAM-SHA-256")),
+            Some(AuthMechanism::ScramSha256)
+        );
+        assert_eq!(
+            parse_auth_mechanism(Some("SCRAM-SHA-1")),
+            Some(AuthMechanism::ScramSha1)
+        );
+        assert_eq!(
+            parse_auth_mechanism(Some("MONGODB-X509")),
+            Some(AuthMechanism::MongoDbX509)
+        );
+    }
+
+    #[test]
+    fn formats_actionable_diagnostics() {
+        let auth_msg = format_mongo_diagnostic("Authentication failed.", Some(18), "auth");
+        assert!(auth_msg.contains("Auth Source"));
+
+        let timeout_msg = format_mongo_diagnostic(
+            "Server selection timeout: No available servers.",
+            None,
+            "server_selection",
+        );
+        assert!(timeout_msg.contains("Direct Connection"));
+
+        let dns_msg = format_mongo_diagnostic("SRV lookup failed", None, "dns");
+        assert!(dns_msg.contains("mongodb+srv://"));
+
+        let tls_msg = format_mongo_diagnostic("rustls handshake failure", None, "other");
+        assert!(tls_msg.contains("SSL/TLS"));
     }
 }

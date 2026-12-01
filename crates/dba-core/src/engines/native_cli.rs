@@ -277,6 +277,15 @@ pub async fn run_native_cli(
             args.push(format!("--host={}:{}", effective_host, effective_port));
             if !profile.username.is_empty() {
                 args.push(format!("--username={}", profile.username));
+                if let Some(auth_db) = profile
+                    .mongo
+                    .as_ref()
+                    .and_then(|m| m.auth_source.as_deref())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    args.push(format!("--authenticationDatabase={}", auth_db));
+                }
             }
             if let Some(pw) = password.filter(|p| !p.is_empty()) {
                 let yaml = format!("password: {}\n", serde_json::to_string(pw).unwrap_or_default());
@@ -300,6 +309,15 @@ pub async fn run_native_cli(
             args.push(format!("--host={}:{}", effective_host, effective_port));
             if !profile.username.is_empty() {
                 args.push(format!("--username={}", profile.username));
+                if let Some(auth_db) = profile
+                    .mongo
+                    .as_ref()
+                    .and_then(|m| m.auth_source.as_deref())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    args.push(format!("--authenticationDatabase={}", auth_db));
+                }
             }
             if let Some(pw) = password.filter(|p| !p.is_empty()) {
                 let yaml = format!("password: {}\n", serde_json::to_string(pw).unwrap_or_default());

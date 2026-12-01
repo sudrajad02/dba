@@ -198,6 +198,7 @@ mod tests {
             read_only,
             ssl: SslConfig::default(),
             ssh: SshConfig::default(),
+            mongo: None,
             created_at: Utc::now(),
             updated_at: Utc::now(),
         }

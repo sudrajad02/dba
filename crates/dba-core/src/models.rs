@@ -88,6 +88,30 @@ pub struct SshConfig {
     pub keyring_ref: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum MongoConnectionMode {
+    #[default]
+    Standard,
+    Uri,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct MongoConnectionOptions {
+    #[serde(default)]
+    pub mode: MongoConnectionMode,
+    #[serde(default)]
+    pub use_srv: bool,
+    pub auth_source: Option<String>,
+    pub auth_mechanism: Option<String>,
+    pub replica_set: Option<String>,
+    #[serde(default)]
+    pub direct_connection: bool,
+    /// Sanitized MongoDB URI without plaintext password (password stored exclusively in OS Keyring).
+    pub uri_sanitized: Option<String>,
+}
+
 /// Stored in `connections.json` (zero plaintext secrets).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -108,6 +132,8 @@ pub struct ConnectionProfile {
     pub ssl: SslConfig,
     #[serde(default)]
     pub ssh: SshConfig,
+    #[serde(default)]
+    pub mongo: Option<MongoConnectionOptions>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -131,6 +157,8 @@ pub struct ParsedConnectionUri {
     pub username: String,
     pub password: Option<String>,
     pub ssl_mode: Option<SslMode>,
+    #[serde(default)]
+    pub mongo: Option<MongoConnectionOptions>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -21,6 +21,18 @@ export interface SshConfig {
   keyringRef?: string | null;
 }
 
+export type MongoConnectionMode = "standard" | "uri";
+
+export interface MongoConnectionOptions {
+  mode: MongoConnectionMode;
+  useSrv: boolean;
+  authSource?: string | null;
+  authMechanism?: string | null;
+  replicaSet?: string | null;
+  directConnection: boolean;
+  uriSanitized?: string | null;
+}
+
 export interface ConnectionProfile {
   id: string;
   name: string;
@@ -36,6 +48,7 @@ export interface ConnectionProfile {
   readOnly: boolean;
   ssl: SslConfig;
   ssh: SshConfig;
+  mongo?: MongoConnectionOptions | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -54,6 +67,7 @@ export interface ParsedConnectionUri {
   username: string;
   password?: string | null;
   sslMode?: SslMode | null;
+  mongo?: MongoConnectionOptions | null;
 }
 
 export interface ConnectionTestResult {
