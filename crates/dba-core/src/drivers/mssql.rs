@@ -1,6 +1,6 @@
 use crate::drivers::{
     build_order_clause, build_staged_change_sql, build_where_clause, generate_table_design_ddl,
-    qualified_table, split_mssql_batches, strip_leading_sql_comments, SqlDriver,
+    qualified_table, split_mssql_batches, strip_leading_sql_comments, SqlDriver, SqlScriptSession,
 };
 use crate::error::{DbaError, Result};
 use crate::models::*;
@@ -35,6 +35,44 @@ impl Drop for SpidGuard {
                 spids.lock().await.remove(&qid);
             });
         }
+    }
+}
+
+struct MssqlScriptSession {
+    client: MssqlClient,
+    _guard: SpidGuard,
+}
+
+#[async_trait]
+impl SqlScriptSession for MssqlScriptSession {
+    async fn execute_statement(&mut self, sql: &str) -> Result<()> {
+        self.client
+            .simple_query(sql)
+            .await
+            .map_err(map_mssql_error)?
+            .into_results()
+            .await
+            .map_err(map_mssql_error)?;
+        Ok(())
+    }
+
+    async fn begin_transaction(&mut self) -> Result<()> {
+        self.execute_statement("BEGIN TRANSACTION").await
+    }
+
+    async fn commit_transaction(&mut self) -> Result<()> {
+        self.execute_statement("COMMIT TRANSACTION").await
+    }
+
+    async fn rollback_transaction(&mut self) -> Result<()> {
+        let _ = self
+            .execute_statement("IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION")
+            .await;
+        Ok(())
+    }
+
+    async fn cleanup(&mut self) {
+        let _ = self.rollback_transaction().await;
     }
 }
 
@@ -1012,6 +1050,37 @@ impl SqlDriver for MssqlDriver {
             }
         }
         Ok(())
+    }
+
+    async fn open_script_session(
+        &self,
+        database: Option<&str>,
+        session_id: &str,
+    ) -> Result<Box<dyn SqlScriptSession>> {
+        let mut client = self.open_client(database).await?;
+        if let Ok(Some(row)) = client
+            .simple_query("SELECT CAST(@@SPID AS SMALLINT)")
+            .await
+            .map_err(map_mssql_error)?
+            .into_row()
+            .await
+            .map_err(map_mssql_error)
+        {
+            if let Some(spid) = row.try_get::<i16, _>(0).ok().flatten() {
+                self.active_spids
+                    .lock()
+                    .await
+                    .insert(session_id.to_string(), spid);
+            }
+        }
+        let guard = SpidGuard {
+            spids: Arc::clone(&self.active_spids),
+            query_id: session_id.to_string(),
+        };
+        Ok(Box::new(MssqlScriptSession {
+            client,
+            _guard: guard,
+        }))
     }
 
     async fn explain_query(&self, database: Option<&str>, sql: &str) -> Result<ExplainPlanResult> {

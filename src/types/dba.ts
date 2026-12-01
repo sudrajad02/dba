@@ -562,6 +562,21 @@ export interface DataJobProgress {
   totalItems: number;
   rowsProcessed: number;
   elapsedMs: number;
+  phase?: "preparing" | "running" | "finalizing" | "completed" | "failed" | "cancelled" | string;
+  bytesProcessed?: number;
+  totalBytes?: number;
+  failedItems?: number;
+  etaMs?: number | null;
+}
+
+export interface DataJobLogEvent {
+  jobId: string;
+  timestamp: string;
+  level: "info" | "warn" | "error" | "success" | string;
+  line?: number | null;
+  statementIndex?: number | null;
+  message: string;
+  sqlSnippet?: string | null;
 }
 
 export interface DataJobProfile {
@@ -591,6 +606,7 @@ export interface ExecuteSqlFileRequest {
   database?: string | null;
   filePath: string;
   errorPolicy: ImportErrorPolicy;
+  wrapInTransaction?: boolean;
   confirmedProduction: boolean;
 }
 
@@ -604,6 +620,7 @@ export interface NativeCliToolInfo {
 }
 
 export interface NativeCliRunRequest {
+  jobId?: string | null;
   connectionId: string;
   database?: string | null;
   tool: string;

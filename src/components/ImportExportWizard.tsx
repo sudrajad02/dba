@@ -1,10 +1,12 @@
 import React, { useCallback, useEffect, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import {
   CheckCircle2,
   Download,
   FileSpreadsheet,
   FolderOpen,
+  Loader2,
   Play,
   Save,
   Square,
@@ -14,10 +16,12 @@ import {
 } from "lucide-react";
 import { api, formatApiError } from "../lib/tauri";
 import { useWorkbenchStore, type WorkbenchTab } from "../store/useWorkbenchStore";
+import { SqlFileRunnerPanel } from "./SqlFileRunnerPanel";
 import type {
   ColumnMapping,
   DataFileFormat,
   DataJobProfile,
+  DataJobProgress,
   DataJobResult,
   ImportErrorPolicy,
   SqlExportMode,
@@ -66,6 +70,7 @@ export const ImportExportWizard: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => 
   const [previewRows, setPreviewRows] = useState<unknown[][]>([]);
   const [running, setRunning] = useState(false);
   const [activeJobId, setActiveJobId] = useState<string | null>(null);
+  const [progress, setProgress] = useState<DataJobProgress | null>(null);
   const [result, setResult] = useState<DataJobResult | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -217,13 +222,31 @@ export const ImportExportWizard: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => 
       return;
     }
 
-    const jobId = `job-${Date.now()}`;
-    setActiveJobId(jobId);
-    setRunning(true);
+    const jobId = `job-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    let unlistenProgress: (() => void) | null = null;
     setError(null);
     setResult(null);
 
     try {
+      unlistenProgress = await listen<DataJobProgress>("data-job-progress", (event) => {
+        if (event.payload && event.payload.jobId === jobId) {
+          setProgress(event.payload);
+        }
+      });
+
+      setActiveJobId(jobId);
+      setProgress({
+        jobId,
+        percent: 0,
+        currentItem: mode === "export" ? `Starting export of ${table}...` : `Starting import into ${table}...`,
+        completedItems: 0,
+        totalItems: 0,
+        rowsProcessed: 0,
+        elapsedMs: 0,
+        phase: "preparing",
+      });
+      setRunning(true);
+
       if (mode === "export") {
         const res = await api.exportTableData({
           jobId,
@@ -240,7 +263,7 @@ export const ImportExportWizard: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => 
           columnMappings: mappings,
         });
         setResult(res);
-        addLog(res.ok ? "success" : "warn", res.summary);
+        addLog(res.ok ? "success" : "warn", res.summary, undefined, true);
       } else {
         const res = await api.importTableData({
           jobId,
@@ -259,15 +282,20 @@ export const ImportExportWizard: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => 
           confirmedProduction,
         });
         setResult(res);
-        addLog(res.ok ? "success" : "error", res.summary);
+        addLog(res.ok ? "success" : "error", res.summary, undefined, true);
+        if (res.rowsProcessed > 0 && effDb) {
+          await loadObjects(connId, effDb, effSchema || effDb);
+        }
       }
     } catch (err) {
       const msg = formatApiError(err);
       setError(msg);
-      addLog("error", msg);
+      addLog("error", msg, undefined, true);
     } finally {
+      unlistenProgress?.();
       setRunning(false);
       setActiveJobId(null);
+      setProgress(null);
     }
   };
 
@@ -345,10 +373,7 @@ export const ImportExportWizard: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => 
               <Download className="w-3.5 h-3.5" /> Export Wizard
             </button>
             <button
-              onClick={() => {
-                setMode("import");
-                if (format === "sql") setFormat("csv");
-              }}
+              onClick={() => setMode("import")}
               className={`h-7 px-3 flex items-center gap-1.5 font-medium ${
                 mode === "import"
                   ? "bg-emerald-600 text-white"
@@ -363,29 +388,67 @@ export const ImportExportWizard: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => 
           </span>
         </div>
 
-        <div className="flex items-center gap-1.5">
-          {running ? (
-            <button
-              onClick={handleCancel}
-              className="h-7 px-3 rounded bg-red-600 hover:bg-red-500 text-white font-medium flex items-center gap-1.5"
-            >
-              <Square className="w-3 h-3 fill-current" /> Cancel Job
-            </button>
-          ) : (
-            <button
-              onClick={() => executeJob(false)}
-              className="h-7 px-3.5 rounded bg-indigo-600 hover:bg-indigo-500 text-white font-medium flex items-center gap-1.5"
-            >
-              <Play className="w-3.5 h-3.5 fill-current" />
-              {mode === "export" ? "Start Export" : "Start Import"}
-            </button>
-          )}
-        </div>
+        {!(mode === "import" && format === "sql") && (
+          <div className="flex items-center gap-1.5">
+            {running ? (
+              <button
+                onClick={handleCancel}
+                className="h-7 px-3 rounded bg-red-600 hover:bg-red-500 text-white font-medium flex items-center gap-1.5 cursor-pointer"
+              >
+                <Square className="w-3 h-3 fill-current" /> Cancel Job
+              </button>
+            ) : (
+              <button
+                onClick={() => executeJob(false)}
+                className="h-7 px-3.5 rounded bg-indigo-600 hover:bg-indigo-500 text-white font-medium flex items-center gap-1.5 cursor-pointer"
+              >
+                <Play className="w-3.5 h-3.5 fill-current" />
+                {mode === "export" ? "Start Export" : "Start Import"}
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
       {error && (
         <div className="px-3 py-2 bg-red-500/10 border-b border-red-500/30 text-red-400 font-mono">
           {error}
+        </div>
+      )}
+
+      {running && progress && (
+        <div className="px-4 py-2.5 border-b border-[var(--border-subtle)] bg-blue-500/8 space-y-1.5 shrink-0">
+          <div className="flex items-center justify-between gap-2 text-xs">
+            <div className="flex items-center gap-2 min-w-0">
+              <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-500 shrink-0" />
+              <span className="font-semibold text-zinc-900 dark:text-zinc-100 truncate">
+                {progress.currentItem || (mode === "export" ? "Exporting data..." : "Importing data...")}
+              </span>
+            </div>
+            <div className="flex items-center gap-3 shrink-0 font-mono text-[0.74rem]">
+              <span className="text-zinc-500">
+                {progress.rowsProcessed.toLocaleString()}
+                {progress.totalItems > 0 ? ` / ${progress.totalItems.toLocaleString()}` : ""} rows
+              </span>
+              {(progress.failedItems ?? 0) > 0 && (
+                <span className="text-red-400">
+                  {progress.failedItems?.toLocaleString()} failed
+                </span>
+              )}
+              <span className="text-zinc-500">
+                {(progress.elapsedMs / 1000).toFixed(1)}s
+              </span>
+              <span className="font-bold text-blue-500 dark:text-blue-400 w-12 text-right">
+                {progress.percent.toFixed(1)}%
+              </span>
+            </div>
+          </div>
+          <div className="w-full h-2 rounded-full bg-[var(--surface-elevated)] overflow-hidden">
+            <div
+              className="h-full bg-blue-600 dark:bg-blue-500 transition-all duration-150 ease-out rounded-full"
+              style={{ width: `${Math.max(2, Math.min(100, progress.percent))}%` }}
+            />
+          </div>
         </div>
       )}
 
@@ -472,11 +535,16 @@ export const ImportExportWizard: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => 
               <div>
                 <label className="block text-zinc-500 mb-1">Table / Collection</label>
                 <input
-                  value={table}
+                  value={mode === "import" && format === "sql" ? "" : table}
                   onChange={(e) => setTable(e.target.value)}
+                  disabled={mode === "import" && format === "sql"}
                   list="ie-tables-list"
-                  placeholder="table_name"
-                  className="w-full h-7 px-2 rounded bg-white dark:bg-[#1e1f22] border border-[var(--border-strong)] font-mono"
+                  placeholder={
+                    mode === "import" && format === "sql"
+                      ? "Entire database (.sql)"
+                      : "table_name"
+                  }
+                  className="w-full h-7 px-2 rounded bg-white dark:bg-[#1e1f22] border border-[var(--border-strong)] font-mono disabled:opacity-50"
                 />
                 <datalist id="ie-tables-list">
                   {tables.map((t) => (
@@ -494,9 +562,9 @@ export const ImportExportWizard: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => 
                   onChange={(e) => setFormat(e.target.value as DataFileFormat)}
                   className="w-full h-7 px-2 rounded bg-white dark:bg-[#1e1f22] border border-[var(--border-strong)]"
                 >
-                  {FORMAT_OPTIONS.filter((f) => mode === "export" || f.value !== "sql").map((f) => (
+                  {FORMAT_OPTIONS.map((f) => (
                     <option key={f.value} value={f.value}>
-                      {f.label}
+                      {f.value === "sql" && mode === "import" ? "SQL Script (.sql)" : f.label}
                     </option>
                   ))}
                 </select>
@@ -514,7 +582,7 @@ export const ImportExportWizard: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => 
                   />
                   <button
                     onClick={handleBrowseFile}
-                    className="h-7 px-2.5 rounded border border-[var(--border-strong)] hover:bg-[var(--surface-hover)] flex items-center gap-1"
+                    className="h-7 px-2.5 rounded border border-[var(--border-strong)] hover:bg-[var(--surface-hover)] flex items-center gap-1 cursor-pointer"
                   >
                     <FolderOpen className="w-3.5 h-3.5" /> Browse
                   </button>
@@ -522,77 +590,88 @@ export const ImportExportWizard: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => 
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-4 pt-1">
-              {format === "csv" && (
-                <label className="flex items-center gap-1.5">
-                  <span className="text-zinc-500">Delimiter:</span>
-                  <input
-                    value={delimiter}
-                    onChange={(e) => setDelimiter(e.target.value)}
-                    className="w-10 h-6 px-1.5 text-center rounded bg-white dark:bg-[#1e1f22] border border-[var(--border-strong)] font-mono"
-                  />
-                </label>
-              )}
-              {(format === "csv" || format === "xlsx") && (
-                <label className="flex items-center gap-1.5">
-                  <input
-                    type="checkbox"
-                    checked={includeHeaders}
-                    onChange={(e) => setIncludeHeaders(e.target.checked)}
-                  />
-                  {mode === "export" ? "Include header row" : "First row is header"}
-                </label>
-              )}
-              {mode === "export" && format === "sql" && (
-                <label className="flex items-center gap-1.5">
-                  <span className="text-zinc-500">SQL Mode:</span>
-                  <select
-                    value={sqlMode}
-                    onChange={(e) => setSqlMode(e.target.value as SqlExportMode)}
-                    className="h-6 px-2 rounded bg-white dark:bg-[#1e1f22] border border-[var(--border-strong)]"
-                  >
-                    <option value="insert">INSERT</option>
-                    <option value="upsert">UPSERT (ON CONFLICT / DUPLICATE KEY)</option>
-                  </select>
-                </label>
-              )}
-              {mode === "import" && (
-                <>
+            {!(mode === "import" && format === "sql") && (
+              <div className="flex flex-wrap items-center gap-4 pt-1">
+                {format === "csv" && (
                   <label className="flex items-center gap-1.5">
-                    <span className="text-zinc-500">Error Policy:</span>
-                    <select
-                      value={errorPolicy}
-                      onChange={(e) => setErrorPolicy(e.target.value as ImportErrorPolicy)}
-                      className="h-6 px-2 rounded bg-white dark:bg-[#1e1f22] border border-[var(--border-strong)]"
-                    >
-                      <option value="stop_on_error">Stop on error</option>
-                      <option value="skip_and_log">Skip & log errors</option>
-                    </select>
+                    <span className="text-zinc-500">Delimiter:</span>
+                    <input
+                      value={delimiter}
+                      onChange={(e) => setDelimiter(e.target.value)}
+                      className="w-10 h-6 px-1.5 text-center rounded bg-white dark:bg-[#1e1f22] border border-[var(--border-strong)] font-mono"
+                    />
                   </label>
-                  <label className="flex items-center gap-1.5 text-amber-400">
+                )}
+                {(format === "csv" || format === "xlsx") && (
+                  <label className="flex items-center gap-1.5">
                     <input
                       type="checkbox"
-                      checked={truncateBefore}
-                      onChange={(e) => setTruncateBefore(e.target.checked)}
+                      checked={includeHeaders}
+                      onChange={(e) => setIncludeHeaders(e.target.checked)}
                     />
-                    Truncate table first
+                    {mode === "export" ? "Include header row" : "First row is header"}
                   </label>
-                </>
-              )}
-              <label className="flex items-center gap-1.5">
-                <span className="text-zinc-500">Batch Size:</span>
-                <input
-                  type="number"
-                  value={batchSize}
-                  onChange={(e) => setBatchSize(Number(e.target.value) || 250)}
-                  className="w-20 h-6 px-1.5 rounded bg-white dark:bg-[#1e1f22] border border-[var(--border-strong)] font-mono"
-                />
-              </label>
-            </div>
+                )}
+                {mode === "export" && format === "sql" && (
+                  <label className="flex items-center gap-1.5">
+                    <span className="text-zinc-500">SQL Mode:</span>
+                    <select
+                      value={sqlMode}
+                      onChange={(e) => setSqlMode(e.target.value as SqlExportMode)}
+                      className="h-6 px-2 rounded bg-white dark:bg-[#1e1f22] border border-[var(--border-strong)]"
+                    >
+                      <option value="insert">INSERT</option>
+                      <option value="upsert">UPSERT (ON CONFLICT / DUPLICATE KEY)</option>
+                    </select>
+                  </label>
+                )}
+                {mode === "import" && (
+                  <>
+                    <label className="flex items-center gap-1.5">
+                      <span className="text-zinc-500">Error Policy:</span>
+                      <select
+                        value={errorPolicy}
+                        onChange={(e) => setErrorPolicy(e.target.value as ImportErrorPolicy)}
+                        className="h-6 px-2 rounded bg-white dark:bg-[#1e1f22] border border-[var(--border-strong)]"
+                      >
+                        <option value="stop_on_error">Stop on error</option>
+                        <option value="skip_and_log">Skip &amp; log errors</option>
+                      </select>
+                    </label>
+                    <label className="flex items-center gap-1.5 text-amber-400">
+                      <input
+                        type="checkbox"
+                        checked={truncateBefore}
+                        onChange={(e) => setTruncateBefore(e.target.checked)}
+                      />
+                      Truncate table first
+                    </label>
+                  </>
+                )}
+                <label className="flex items-center gap-1.5">
+                  <span className="text-zinc-500">Batch Size:</span>
+                  <input
+                    type="number"
+                    value={batchSize}
+                    onChange={(e) => setBatchSize(Number(e.target.value) || 250)}
+                    className="w-20 h-6 px-1.5 rounded bg-white dark:bg-[#1e1f22] border border-[var(--border-strong)] font-mono"
+                  />
+                </label>
+              </div>
+            )}
           </div>
 
-          {/* Step 2: Column Mapping */}
-          <div className="p-3.5 rounded-lg border border-zinc-200 dark:border-[#35373c] bg-zinc-50 dark:bg-[#25262a] space-y-2.5">
+          {/* Step 2: Either SQL File Runner (for .sql import) OR Column Mapping (for tabular formats) */}
+          {mode === "import" && format === "sql" ? (
+            <SqlFileRunnerPanel
+              connectionId={connId}
+              database={effDb}
+              filePath={filePath}
+              onFilePathChange={setFilePath}
+              hideFilePicker
+            />
+          ) : (
+            <div className="p-3.5 rounded-lg border border-zinc-200 dark:border-[#35373c] bg-zinc-50 dark:bg-[#25262a] space-y-2.5">
             <div className="flex items-center justify-between">
               <div className="font-semibold">2. Column Mapping & Type Transform</div>
               <button
@@ -697,9 +776,10 @@ export const ImportExportWizard: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => 
               </div>
             )}
           </div>
+          )}
 
-          {/* Job Result */}
-          {result && (
+          {/* Job Result (tabular mode) */}
+          {result && !(mode === "import" && format === "sql") && (
             <div
               className={`p-3.5 rounded-lg border space-y-2 ${
                 result.ok

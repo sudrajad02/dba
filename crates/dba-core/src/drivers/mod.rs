@@ -10,6 +10,34 @@ use crate::error::Result;
 use crate::models::*;
 use async_trait::async_trait;
 
+/// Dedicated pinned single-connection session for executing `.sql` script files sequentially.
+/// Ensures session-scoped state (`USE db`, `LOCK TABLES`/`UNLOCK TABLES`, `SET FOREIGN_KEY_CHECKS=0`,
+/// `SET @var`, `CREATE TEMPORARY TABLE`, `BEGIN`/`COMMIT`/`ROLLBACK`) stays on one connection.
+#[async_trait]
+pub trait SqlScriptSession: Send {
+    /// Execute a single SQL statement on this pinned session.
+    async fn execute_statement(&mut self, sql: &str) -> Result<()>;
+
+    /// Begin a transaction on this pinned session.
+    async fn begin_transaction(&mut self) -> Result<()> {
+        self.execute_statement("BEGIN").await
+    }
+
+    /// Commit the active transaction on this pinned session.
+    async fn commit_transaction(&mut self) -> Result<()> {
+        self.execute_statement("COMMIT").await
+    }
+
+    /// Rollback the active transaction on this pinned session.
+    async fn rollback_transaction(&mut self) -> Result<()> {
+        let _ = self.execute_statement("ROLLBACK").await;
+        Ok(())
+    }
+
+    /// Best-effort cleanup on cancellation or abort (e.g., `UNLOCK TABLES` / `ROLLBACK`).
+    async fn cleanup(&mut self) {}
+}
+
 #[async_trait]
 pub trait SqlDriver: Send + Sync {
     async fn server_version(&self) -> Result<String>;
@@ -132,6 +160,18 @@ pub trait SqlDriver: Send + Sync {
         let _ = req;
         Err(crate::error::DbaError::UnsupportedEngine(
             "Saving object DDL is not supported for this engine".into(),
+        ))
+    }
+    /// Opens a dedicated, pinned single-connection session for running multi-statement SQL scripts
+    /// (preserving `USE db`, `LOCK TABLES`, `SET @var`, `SET FOREIGN_KEY_CHECKS`, `BEGIN`/`COMMIT`).
+    async fn open_script_session(
+        &self,
+        database: Option<&str>,
+        job_id: &str,
+    ) -> Result<Box<dyn SqlScriptSession>> {
+        let _ = (database, job_id);
+        Err(crate::error::DbaError::UnsupportedEngine(
+            "Script session execution is not supported for this engine".into(),
         ))
     }
 }

@@ -903,7 +903,29 @@ impl ConnectionManager {
         self.job_cancels.cancel(job_id)
     }
 
+    /// Cancels a running data job flag and best-effort interrupts any in-flight SQL statement
+    /// running under that `job_id` (e.g. a pinned `SqlScriptSession`).
+    pub async fn cancel_data_job_and_query(&self, job_id: &str) -> bool {
+        let flagged = self.job_cancels.cancel(job_id);
+        let drivers: Vec<Arc<dyn SqlDriver>> = {
+            let map = self.active.read().await;
+            map.values().map(|c| c.driver.clone()).collect()
+        };
+        for drv in drivers {
+            let _ = drv.cancel_query(job_id).await;
+        }
+        flagged
+    }
+
     pub async fn export_table_data(&self, req: &ExportRequest) -> Result<DataJobResult> {
+        self.export_table_data_with_progress(req, None).await
+    }
+
+    pub async fn export_table_data_with_progress(
+        &self,
+        req: &ExportRequest,
+        on_progress: Option<dump::ProgressCallback>,
+    ) -> Result<DataJobResult> {
         let (profile, drv) = self.get_active(&req.connection_id).await?;
         let job_id = req
             .job_id
@@ -911,7 +933,15 @@ impl ConnectionManager {
             .filter(|s| !s.trim().is_empty())
             .unwrap_or_else(|| Uuid::new_v4().to_string());
         let cancel = self.job_cancels.register(&job_id);
-        let res = import_export::run_export(drv, profile.engine, req, job_id.clone(), cancel).await;
+        let res = import_export::run_export(
+            drv,
+            profile.engine,
+            req,
+            job_id.clone(),
+            cancel,
+            on_progress,
+        )
+        .await;
         self.job_cancels.unregister(&job_id);
         res
     }
@@ -921,6 +951,14 @@ impl ConnectionManager {
     }
 
     pub async fn import_table_data(&self, req: &ImportRequest) -> Result<DataJobResult> {
+        self.import_table_data_with_progress(req, None).await
+    }
+
+    pub async fn import_table_data_with_progress(
+        &self,
+        req: &ImportRequest,
+        on_progress: Option<dump::ProgressCallback>,
+    ) -> Result<DataJobResult> {
         let (profile, drv, mongo) = {
             let map = self.active.read().await;
             let conn = map
@@ -944,9 +982,16 @@ impl ConnectionManager {
             .filter(|s| !s.trim().is_empty())
             .unwrap_or_else(|| Uuid::new_v4().to_string());
         let cancel = self.job_cancels.register(&job_id);
-        let res =
-            import_export::run_import(drv, mongo, profile.engine, req, job_id.clone(), cancel)
-                .await;
+        let res = import_export::run_import(
+            drv,
+            mongo,
+            profile.engine,
+            req,
+            job_id.clone(),
+            cancel,
+            on_progress,
+        )
+        .await;
         self.job_cancels.unregister(&job_id);
         res
     }
@@ -974,13 +1019,14 @@ impl ConnectionManager {
     }
 
     pub async fn execute_sql_file(&self, req: &ExecuteSqlFileRequest) -> Result<DataJobResult> {
-        self.execute_sql_file_with_progress(req, None).await
+        self.execute_sql_file_with_progress(req, None, None).await
     }
 
     pub async fn execute_sql_file_with_progress(
         &self,
         req: &ExecuteSqlFileRequest,
         on_progress: Option<dump::ProgressCallback>,
+        on_log: Option<dump::LogCallback>,
     ) -> Result<DataJobResult> {
         let (profile, drv) = self.get_active(&req.connection_id).await?;
         if profile.read_only {
@@ -999,7 +1045,16 @@ impl ConnectionManager {
             .filter(|s| !s.trim().is_empty())
             .unwrap_or_else(|| Uuid::new_v4().to_string());
         let cancel = self.job_cancels.register(&job_id);
-        let res = dump::run_execute_sql_file(drv, req, job_id.clone(), cancel, on_progress).await;
+        let res = dump::run_execute_sql_file(
+            drv,
+            profile.engine,
+            req,
+            job_id.clone(),
+            cancel,
+            on_progress,
+            on_log,
+        )
+        .await;
         self.job_cancels.unregister(&job_id);
         res
     }
@@ -1009,6 +1064,14 @@ impl ConnectionManager {
     }
 
     pub async fn run_native_cli(&self, req: &NativeCliRunRequest) -> Result<NativeCliRunResult> {
+        self.run_native_cli_with_log(req, None).await
+    }
+
+    pub async fn run_native_cli_with_log(
+        &self,
+        req: &NativeCliRunRequest,
+        on_log: Option<dump::LogCallback>,
+    ) -> Result<NativeCliRunResult> {
         let profile = self
             .storage
             .get_connection(&req.connection_id)?
@@ -1049,7 +1112,25 @@ impl ConnectionManager {
                 (profile.host.clone(), profile.port)
             }
         };
-        native_cli::run_native_cli(&profile, &eff_host, eff_port, password.as_deref(), req).await
+        let job_id = req
+            .job_id
+            .clone()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| Uuid::new_v4().to_string());
+        let cancel = self.job_cancels.register(&job_id);
+        let res = native_cli::run_native_cli(
+            &profile,
+            &eff_host,
+            eff_port,
+            password.as_deref(),
+            req,
+            job_id.clone(),
+            cancel,
+            on_log,
+        )
+        .await;
+        self.job_cancels.unregister(&job_id);
+        res
     }
 
     pub fn get_default_type_mappings(

@@ -1,6 +1,6 @@
 use crate::drivers::{
     build_order_clause, build_staged_change_sql, build_where_clause, qualified_table, quote_ident,
-    split_mysql_statements, strip_leading_sql_comments, SqlDriver,
+    split_mysql_statements, strip_leading_sql_comments, SqlDriver, SqlScriptSession,
 };
 use crate::error::{DbaError, Result};
 use crate::models::*;
@@ -9,6 +9,7 @@ use mysql_async::prelude::*;
 use mysql_async::{OptsBuilder, Pool, Row, SslOpts, Value};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Instant;
 use tokio::sync::Mutex;
 
@@ -20,7 +21,7 @@ pub struct MysqlDriver {
     default_db: Option<String>,
     ssl: SslConfig,
     pool: Pool,
-    active_conn_ids: Mutex<HashMap<String, u32>>,
+    active_conn_ids: Arc<Mutex<HashMap<String, u32>>>,
 }
 
 impl MysqlDriver {
@@ -69,7 +70,7 @@ impl MysqlDriver {
             default_db: database.filter(|s| !s.trim().is_empty()),
             ssl,
             pool,
-            active_conn_ids: Mutex::new(HashMap::new()),
+            active_conn_ids: Arc::new(Mutex::new(HashMap::new())),
         })
     }
 
@@ -88,6 +89,38 @@ impl MysqlDriver {
             .filter(|s| !s.trim().is_empty())
             .or_else(|| schema.filter(|s| !s.trim().is_empty()))
             .or(self.default_db.as_deref())
+    }
+}
+
+struct MysqlScriptSession {
+    conn: mysql_async::Conn,
+    active_conn_ids: Arc<Mutex<HashMap<String, u32>>>,
+    session_id: String,
+}
+
+impl Drop for MysqlScriptSession {
+    fn drop(&mut self) {
+        if let Ok(mut guard) = self.active_conn_ids.try_lock() {
+            guard.remove(&self.session_id);
+        } else {
+            let map = Arc::clone(&self.active_conn_ids);
+            let sid = self.session_id.clone();
+            tokio::spawn(async move {
+                map.lock().await.remove(&sid);
+            });
+        }
+    }
+}
+
+#[async_trait]
+impl SqlScriptSession for MysqlScriptSession {
+    async fn execute_statement(&mut self, sql: &str) -> Result<()> {
+        self.conn.query_drop(sql).await.map_err(map_mysql_error)
+    }
+
+    async fn cleanup(&mut self) {
+        let _ = self.conn.query_drop("UNLOCK TABLES").await;
+        let _ = self.conn.query_drop("ROLLBACK").await;
     }
 }
 
@@ -735,6 +768,24 @@ impl SqlDriver for MysqlDriver {
             }
         }
         Ok(())
+    }
+
+    async fn open_script_session(
+        &self,
+        database: Option<&str>,
+        session_id: &str,
+    ) -> Result<Box<dyn SqlScriptSession>> {
+        let conn = self.get_conn(database).await?;
+        let conn_id = conn.id();
+        {
+            let mut active = self.active_conn_ids.lock().await;
+            active.insert(session_id.to_string(), conn_id);
+        }
+        Ok(Box::new(MysqlScriptSession {
+            conn,
+            active_conn_ids: Arc::clone(&self.active_conn_ids),
+            session_id: session_id.to_string(),
+        }))
     }
 
     async fn explain_query(&self, database: Option<&str>, sql: &str) -> Result<ExplainPlanResult> {

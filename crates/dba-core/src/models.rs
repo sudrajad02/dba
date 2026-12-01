@@ -798,6 +798,33 @@ pub struct DataJobProgress {
     pub total_items: u64,
     pub rows_processed: u64,
     pub elapsed_ms: u64,
+    /// "preparing" | "running" | "finalizing" | "completed" | "failed" | "cancelled"
+    #[serde(default)]
+    pub phase: String,
+    #[serde(default)]
+    pub bytes_processed: u64,
+    #[serde(default)]
+    pub total_bytes: u64,
+    #[serde(default)]
+    pub failed_items: u64,
+    #[serde(default)]
+    pub eta_ms: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DataJobLogEvent {
+    pub job_id: String,
+    pub timestamp: String,
+    /// "info" | "warn" | "error" | "success"
+    pub level: String,
+    #[serde(default)]
+    pub line: Option<u64>,
+    #[serde(default)]
+    pub statement_index: Option<u64>,
+    pub message: String,
+    #[serde(default)]
+    pub sql_snippet: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -840,6 +867,8 @@ pub struct ExecuteSqlFileRequest {
     #[serde(default)]
     pub error_policy: ImportErrorPolicy,
     #[serde(default)]
+    pub wrap_in_transaction: bool,
+    #[serde(default)]
     pub confirmed_production: bool,
 }
 
@@ -857,6 +886,8 @@ pub struct NativeCliToolInfo {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NativeCliRunRequest {
+    #[serde(default)]
+    pub job_id: Option<String>,
     pub connection_id: String,
     pub database: Option<String>,
     pub tool: String, // "pg_dump" | "pg_restore" | "mysqldump" | "mysql" | "mongodump" | "mongorestore" | "bcp" | "sqlpackage"

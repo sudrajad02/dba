@@ -23,7 +23,7 @@ Setelah iterasi v2 menyelesaikan visual & alur kerja Navicat Premium 3-pane, pen
 | :---: | :--- | :---: |
 | **Phase 1** | Strict Connection & Active-DB Menu/Shortcut Gating (`NavicatToolbar`, `App`, `useWorkbenchStore`) | ✅ Selesai |
 | **Phase 2** | Unified 2D Spreadsheet Grid Selection (`useTableRangeSelection` di `DataViewer`, `QueryEditor`, `MongoViewer`) | ✅ Selesai |
-| **Phase 3** | SQL File Import Engine Hardening, Live Progress/Console Log, Import Wizard Integration & Native CLI Streaming | ⬜ Belum Dimulai |
+| **Phase 3** | SQL File Import Engine Hardening, Live Progress/Console Log, Import Wizard Integration & Native CLI Streaming | ✅ Selesai |
 | **Phase 4** | MongoDB Full Connectivity Overhaul (SRV/Atlas, AuthSource, DirectConnection, SSH, Limited-Priv, URI Mode UI) | ⬜ Belum Dimulai |
 
 ### Pemetaan Kebutuhan `improvement-v3.md` → Phase
@@ -32,7 +32,7 @@ Setelah iterasi v2 menyelesaikan visual & alur kerja Navicat Premium 3-pane, pen
 | :-: | :--- | :--- | :---: | :---: |
 | 1 | Pada awal belum konek apapun semua menu mati yg nyala hanya menu connection *(v3 #1)* | `NavicatToolbar.tsx`, `App.tsx`, `useWorkbenchStore.ts` | **Phase 1** | ✅ |
 | 2 | Di table bisa blok vertical atau horizontal & bisa blok pakai `Shift + arah panah` *(v3 #2)* | `src/hooks/useTableRangeSelection.ts` (baru), `DataViewer.tsx`, `QueryEditor.tsx`, `MongoViewer.tsx` | **Phase 2** | ✅ |
-| 3 | Import pakai file `.sql` jelas jalan/progress/error-nya *(v3 #3)* | `dump.rs`, `import_export.rs`, `native_cli.rs`, `manager.rs`, `src-tauri/src/lib.rs`, `DumpBackupWizard.tsx`, `ImportExportWizard.tsx`, `SqlFileRunnerPanel.tsx` (baru) | **Phase 3** | ⬜ |
+| 3 | Import pakai file `.sql` jelas jalan/progress/error-nya *(v3 #3)* | `dump.rs`, `import_export.rs`, `native_cli.rs`, `manager.rs`, `src-tauri/src/lib.rs`, `DumpBackupWizard.tsx`, `ImportExportWizard.tsx`, `SqlFileRunnerPanel.tsx` (baru) | **Phase 3** | ✅ |
 | 4 | Perbaikan koneksi ke MongoDB error *(v3 #4)* | `mongodb.rs`, `uri.rs`, `models.rs`, `manager.rs`, `src-tauri/src/lib.rs`, `ConnectionModal.tsx`, `dba.ts` | **Phase 4** | ⬜ |
 
 ### Non-Goals (Di Luar Scope Iterasi v3 Ini)
@@ -417,16 +417,16 @@ flowchart TD
 ### Phase 3 — SQL File Import Hardening, Live Progress/Log & Import Wizard Integration
 *Target: Menjalankan import file `.sql` (maupun import tabular & Native CLI) selalu jelas status, progress, log real-time, dan detail error per barisnya, serta dapat diakses dari `Backup` maupun `Import Wizard`.*
 
-- [ ] **Backend SQL Parser, Pinned Session, Progress & Streaming Logs (`crates/dba-core`, `src-tauri/src/lib.rs`):**
-  - [ ] Tambahkan dedicated pinned single-session (`open_script_session` di `SqlDriver` untuk MySQL/PG/MSSQL) agar `LOCK TABLES`/`UNLOCK TABLES`, `SET FOREIGN_KEY_CHECKS=0`, `SET @var`, `USE db`, dan `BEGIN`/`COMMIT`/`ROLLBACK` berjalan pada 1 sesi yang sama (anti-deadlock & tanpa `USE` berulang).
-  - [ ] Perbarui `run_execute_sql_file` di `dump.rs`: dialect-aware lexer (MySQL `\'`/`\\`/`#`/`/*!...*/`/backtick/`DELIMITER`, PG `$tag$`/nested comment/deteksi `COPY ... FROM stdin`, MSSQL `GO`/`[...]`, UTF-8 BOM), pelacakan nomor baris `stmt_start_line`, warning 0-statement, dan opsi `wrap_in_transaction` (BEGIN/COMMIT/ROLLBACK).
-  - [ ] Perkaya `DataJobProgress` (`phase`, `bytesProcessed`, `totalBytes`, `failedItems`, `etaMs`) dan tambah event **`data-job-log`** (`DataJobLogEvent`) yang di-emit per error/milestone + progress per statement/throttled.
-  - [ ] Tambah `ProgressCallback` ke `import_table_data` & `export_table_data` (`import_export.rs`), dan ubah `run_native_cli` (`native_cli.rs`) ke async streaming stdout/stderr via `data-job-log` + dukungan cancel child process.
-  - [ ] Tulis unit test Rust di `dump.rs` untuk MySQL escaped quotes `\'`, `DELIMITER`, `#` comments, PG `$func$`, MSSQL `GO`, line number tracking, dan UTF-8 BOM.
-- [ ] **Reusable `<SqlFileRunnerPanel>` & Wizard Integration (`src/components/`):**
-  - [ ] Buat `src/components/SqlFileRunnerPanel.tsx` dengan anti-race-condition `await listen(...)` sebelum invoke, pinned status/progress banner (`%`, bytes, executed/failed, elapsed + ETA), live console log (ring buffer 1.000 entri, filter `All`/`Errors Only`, tombol `Copy Log`), checkbox `Wrap in single transaction`, spinner tombol, toast notifikasi selesai/gagal, dan auto-refresh sidebar `loadObjects`/`loadSchemas`.
-  - [ ] Integrasikan `<SqlFileRunnerPanel>` ke `DumpBackupWizard.tsx` (tab `Execute SQL File`) dan tambahkan streaming log view pada tab `Native CLI Tools`.
-  - [ ] Aktifkan opsi format `SQL Script (.sql)` di `ImportExportWizard.tsx` (mode Import) yang me-render `<SqlFileRunnerPanel>`, serta tambahkan live progress bar (`data-job-progress`) untuk import/export CSV, JSON, JSONL, dan Excel `.xlsx`.
+- [x] **Backend SQL Parser, Pinned Session, Progress & Streaming Logs (`crates/dba-core`, `src-tauri/src/lib.rs`):**
+  - [x] Tambahkan dedicated pinned single-session (`open_script_session` di `SqlDriver` untuk MySQL/PG/MSSQL) agar `LOCK TABLES`/`UNLOCK TABLES`, `SET FOREIGN_KEY_CHECKS=0`, `SET @var`, `USE db`, dan `BEGIN`/`COMMIT`/`ROLLBACK` berjalan pada 1 sesi yang sama (anti-deadlock & tanpa `USE` berulang).
+  - [x] Perbarui `run_execute_sql_file` di `dump.rs`: dialect-aware lexer (MySQL `\'`/`\\`/`#`/`/*!...*/`/backtick/`DELIMITER`, PG `$tag$`/nested comment/deteksi `COPY ... FROM stdin`, MSSQL `GO`/`[...]`, UTF-8 BOM), pelacakan nomor baris `stmt_start_line`, warning 0-statement, dan opsi `wrap_in_transaction` (BEGIN/COMMIT/ROLLBACK).
+  - [x] Perkaya `DataJobProgress` (`phase`, `bytesProcessed`, `totalBytes`, `failedItems`, `etaMs`) dan tambah event **`data-job-log`** (`DataJobLogEvent`) yang di-emit per error/milestone + progress per statement/throttled.
+  - [x] Tambah `ProgressCallback` ke `import_table_data` & `export_table_data` (`import_export.rs`), dan ubah `run_native_cli` (`native_cli.rs`) ke async streaming stdout/stderr via `data-job-log` + dukungan cancel child process.
+  - [x] Tulis unit test Rust di `dump.rs` untuk MySQL escaped quotes `\'`, `DELIMITER`, `#` comments, PG `$func$`, MSSQL `GO`, line number tracking, dan UTF-8 BOM.
+- [x] **Reusable `<SqlFileRunnerPanel>` & Wizard Integration (`src/components/`):**
+  - [x] Buat `src/components/SqlFileRunnerPanel.tsx` dengan anti-race-condition `await listen(...)` sebelum invoke, pinned status/progress banner (`%`, bytes, executed/failed, elapsed + ETA), live console log (ring buffer 1.000 entri, filter `All`/`Errors Only`, tombol `Copy Log`), checkbox `Wrap in single transaction`, spinner tombol, toast notifikasi selesai/gagal, dan auto-refresh sidebar `loadObjects`/`loadSchemas`.
+  - [x] Integrasikan `<SqlFileRunnerPanel>` ke `DumpBackupWizard.tsx` (tab `Execute SQL File`) dan tambahkan streaming log view pada tab `Native CLI Tools`.
+  - [x] Aktifkan opsi format `SQL Script (.sql)` di `ImportExportWizard.tsx` (mode Import) yang me-render `<SqlFileRunnerPanel>`, serta tambahkan live progress bar (`data-job-progress`) untuk import/export CSV, JSON, JSONL, dan Excel `.xlsx`.
 
 **Kriteria Selesai (Acceptance Criteria) Phase 3:**
 - Menjalankan file `.sql` (dari `Backup -> Execute SQL File`, klik kanan DB, maupun `Import/Export -> Import Wizard`) langsung menampilkan progress bar `%`, bytes, jumlah statement, elapsed/ETA, dan live console log sejak awal tanpa event terlewat.

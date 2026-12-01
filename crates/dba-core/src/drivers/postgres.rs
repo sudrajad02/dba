@@ -1,6 +1,6 @@
 use crate::drivers::{
     build_order_clause, build_staged_change_sql, build_where_clause, qualified_table, quote_ident,
-    split_sql_statements, strip_leading_sql_comments, SqlDriver,
+    split_sql_statements, strip_leading_sql_comments, SqlDriver, SqlScriptSession,
 };
 use crate::error::{DbaError, Result};
 use crate::models::*;
@@ -263,7 +263,38 @@ pub struct PostgresDriver {
     default_db: String,
     ssl: SslConfig,
     clients: Mutex<HashMap<String, Arc<Client>>>,
-    cancel_tokens: Mutex<HashMap<String, CancelToken>>,
+    cancel_tokens: Arc<Mutex<HashMap<String, CancelToken>>>,
+}
+
+struct PostgresScriptSession {
+    client: Arc<Client>,
+    cancel_tokens: Arc<Mutex<HashMap<String, CancelToken>>>,
+    session_id: String,
+}
+
+impl Drop for PostgresScriptSession {
+    fn drop(&mut self) {
+        if let Ok(mut guard) = self.cancel_tokens.try_lock() {
+            guard.remove(&self.session_id);
+        } else {
+            let map = Arc::clone(&self.cancel_tokens);
+            let sid = self.session_id.clone();
+            tokio::spawn(async move {
+                map.lock().await.remove(&sid);
+            });
+        }
+    }
+}
+
+#[async_trait]
+impl SqlScriptSession for PostgresScriptSession {
+    async fn execute_statement(&mut self, sql: &str) -> Result<()> {
+        self.client.batch_execute(sql).await.map_err(map_pg_error)
+    }
+
+    async fn cleanup(&mut self) {
+        let _ = self.client.batch_execute("ROLLBACK").await;
+    }
 }
 
 impl PostgresDriver {
@@ -286,7 +317,7 @@ impl PostgresDriver {
             default_db: default_db.clone(),
             ssl,
             clients: Mutex::new(HashMap::new()),
-            cancel_tokens: Mutex::new(HashMap::new()),
+            cancel_tokens: Arc::new(Mutex::new(HashMap::new())),
         };
         // Verify connectivity immediately
         let _ = driver.get_client(Some(&default_db)).await?;
@@ -1271,6 +1302,28 @@ impl SqlDriver for PostgresDriver {
             }
         }
         Ok(())
+    }
+
+    async fn open_script_session(
+        &self,
+        database: Option<&str>,
+        session_id: &str,
+    ) -> Result<Box<dyn SqlScriptSession>> {
+        let db = database
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or(&self.default_db)
+            .to_string();
+        let client = self.open_client(&db).await?;
+        let cancel_token = client.cancel_token();
+        {
+            let mut tokens = self.cancel_tokens.lock().await;
+            tokens.insert(session_id.to_string(), cancel_token);
+        }
+        Ok(Box::new(PostgresScriptSession {
+            client,
+            cancel_tokens: Arc::clone(&self.cancel_tokens),
+            session_id: session_id.to_string(),
+        }))
     }
 
     async fn explain_query(&self, database: Option<&str>, sql: &str) -> Result<ExplainPlanResult> {

@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
-import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
+import { save as saveDialog } from "@tauri-apps/plugin-dialog";
 import {
   CheckCircle2,
   FileCode2,
@@ -15,10 +15,11 @@ import {
 } from "lucide-react";
 import { api, formatApiError } from "../lib/tauri";
 import { useWorkbenchStore, type WorkbenchTab } from "../store/useWorkbenchStore";
+import { SqlFileRunnerPanel } from "./SqlFileRunnerPanel";
 import type {
+  DataJobLogEvent,
   DataJobProgress,
   DataJobResult,
-  ImportErrorPolicy,
   NativeCliRunResult,
   NativeCliToolInfo,
 } from "../types/dba";
@@ -62,7 +63,6 @@ export const DumpBackupWizard: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
 
   // Streaming Execute SQL File state
   const [sqlFilePath, setSqlFilePath] = useState("");
-  const [errorPolicy, setErrorPolicy] = useState<ImportErrorPolicy>("stop_on_error");
 
   // Native CLI state
   const [cliTools, setCliTools] = useState<NativeCliToolInfo[]>([]);
@@ -75,34 +75,14 @@ export const DumpBackupWizard: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
   const [cliDataOnly, setCliDataOnly] = useState(false);
   const [cliExtraArgs, setCliExtraArgs] = useState("");
   const [cliResult, setCliResult] = useState<NativeCliRunResult | null>(null);
+  const [cliLogs, setCliLogs] = useState<DataJobLogEvent[]>([]);
 
-  // Common job state
+  // Common job state (for Built-in SQL Dump & Native CLI)
   const [running, setRunning] = useState(false);
   const [activeJobId, setActiveJobId] = useState<string | null>(null);
   const [progress, setProgress] = useState<DataJobProgress | null>(null);
   const [jobResult, setJobResult] = useState<DataJobResult | null>(null);
   const [error, setError] = useState<string | null>(null);
-
-  // Subscribe to backend streaming progress events for active job
-  useEffect(() => {
-    if (!activeJobId) return;
-    let unlisten: (() => void) | undefined;
-    let cancelled = false;
-    listen<DataJobProgress>("data-job-progress", (event) => {
-      if (event.payload && event.payload.jobId === activeJobId) {
-        setProgress(event.payload);
-      }
-    })
-      .then((fn) => {
-        if (cancelled) fn();
-        else unlisten = fn;
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-      unlisten?.();
-    };
-  }, [activeJobId]);
 
   const conn = connections.find((c) => c.id === connId);
   const dbs = databasesByConn[connId] ?? [];
@@ -201,21 +181,28 @@ export const DumpBackupWizard: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
         return;
       }
     }
-    const jobId = `dump-${Date.now()}`;
-    setActiveJobId(jobId);
-    setProgress({
-      jobId,
-      percent: 0,
-      currentItem: tbls[0] ?? "Initializing...",
-      completedItems: 0,
-      totalItems: tbls.length,
-      rowsProcessed: 0,
-      elapsedMs: 0,
-    });
-    setRunning(true);
+    const jobId = `dump-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    let unlistenProgress: (() => void) | null = null;
     setError(null);
     setJobResult(null);
     try {
+      unlistenProgress = await listen<DataJobProgress>("data-job-progress", (event) => {
+        if (event.payload && event.payload.jobId === jobId) {
+          setProgress(event.payload);
+        }
+      });
+      setActiveJobId(jobId);
+      setProgress({
+        jobId,
+        percent: 0,
+        currentItem: tbls[0] ?? "Initializing...",
+        completedItems: 0,
+        totalItems: tbls.length,
+        rowsProcessed: 0,
+        elapsedMs: 0,
+        phase: "preparing",
+      });
+      setRunning(true);
       const res = await api.dumpSql({
         jobId,
         connectionId: connId,
@@ -229,58 +216,13 @@ export const DumpBackupWizard: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
         chunkSize,
       });
       setJobResult(res);
-      addLog(res.ok ? "success" : "warn", res.summary);
+      addLog(res.ok ? "success" : "warn", res.summary, undefined, true);
     } catch (err) {
-      setError(formatApiError(err));
+      const msg = formatApiError(err);
+      setError(msg);
+      addLog("error", `SQL dump failed: ${msg}`, undefined, true);
     } finally {
-      setRunning(false);
-      setActiveJobId(null);
-      setProgress(null);
-    }
-  };
-
-  const handleRunSqlFile = async (confirmedProduction = false) => {
-    if (!connId || !sqlFilePath.trim()) {
-      setError("Select a connection and .sql script file path.");
-      return;
-    }
-    if (conn?.environment === "production" && !confirmedProduction) {
-      openSafetyModal({
-        title: `Execute SQL File on PRODUCTION (${conn.name})`,
-        warnings: [`Target connection "${conn.name}" is marked PRODUCTION!`],
-        sqlPreview: `-- Streaming execute file:\n${sqlFilePath}`,
-        onConfirm: () => handleRunSqlFile(true),
-      });
-      return;
-    }
-    const jobId = `execsql-${Date.now()}`;
-    setActiveJobId(jobId);
-    setProgress({
-      jobId,
-      percent: 0,
-      currentItem: "Starting SQL file execution...",
-      completedItems: 0,
-      totalItems: 0,
-      rowsProcessed: 0,
-      elapsedMs: 0,
-    });
-    setRunning(true);
-    setError(null);
-    setJobResult(null);
-    try {
-      const res = await api.executeSqlFile({
-        jobId,
-        connectionId: connId,
-        database: effDb || null,
-        filePath: sqlFilePath.trim(),
-        errorPolicy,
-        confirmedProduction,
-      });
-      setJobResult(res);
-      addLog(res.ok ? "success" : "error", res.summary);
-    } catch (err) {
-      setError(formatApiError(err));
-    } finally {
+      unlistenProgress?.();
       setRunning(false);
       setActiveJobId(null);
       setProgress(null);
@@ -303,11 +245,25 @@ export const DumpBackupWizard: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
       return;
     }
 
-    setRunning(true);
+    const jobId = `cli-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    let unlistenLog: (() => void) | null = null;
     setError(null);
     setCliResult(null);
+    setCliLogs([]);
+
     try {
+      unlistenLog = await listen<DataJobLogEvent>("data-job-log", (event) => {
+        if (event.payload && event.payload.jobId === jobId) {
+          setCliLogs((prev) =>
+            prev.length >= 1000 ? [...prev.slice(prev.length - 999), event.payload] : [...prev, event.payload]
+          );
+        }
+      });
+      setActiveJobId(jobId);
+      setRunning(true);
+
       const res = await api.runNativeCli({
+        jobId,
         connectionId: connId,
         database: effDb || null,
         tool: selectedTool,
@@ -326,12 +282,28 @@ export const DumpBackupWizard: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
       setCliResult(res);
       addLog(
         res.ok ? "success" : "error",
-        `${selectedTool} exited with code ${res.exitCode} (${res.durationMs}ms)`
+        `${selectedTool} exited with code ${res.exitCode} (${res.durationMs}ms)`,
+        undefined,
+        true
       );
+      if (isRestore && res.ok && effDb) {
+        if (conn?.engine === "postgres" || conn?.engine === "mssql") {
+          const sc = await loadSchemas(connId, effDb);
+          const pref = conn.engine === "mssql" ? "dbo" : "public";
+          const chosen = sc.find((s) => s.name === pref)?.name ?? sc[0]?.name ?? pref;
+          await loadObjects(connId, effDb, chosen);
+        } else {
+          await loadObjects(connId, effDb, effDb);
+        }
+      }
     } catch (err) {
-      setError(formatApiError(err));
+      const msg = formatApiError(err);
+      setError(msg);
+      addLog("error", `${selectedTool} failed: ${msg}`, undefined, true);
     } finally {
+      unlistenLog?.();
       setRunning(false);
+      setActiveJobId(null);
     }
   };
 
@@ -606,54 +578,13 @@ export const DumpBackupWizard: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
         )}
 
         {section === "execute_sql" && (
-          <div className="max-w-3xl p-3.5 rounded-lg border border-zinc-200 dark:border-[#35373c] bg-zinc-50 dark:bg-[#25262a] space-y-3">
-            <div className="font-semibold">Streaming Execute SQL File (Low-RAM Reader)</div>
-            <p className="text-zinc-500">
-              Streams large <code>.sql</code> dump files statement-by-statement without loading the
-              entire file into memory.
-            </p>
-            <div className="flex gap-1.5">
-              <input
-                value={sqlFilePath}
-                onChange={(e) => setSqlFilePath(e.target.value)}
-                placeholder="/path/to/dump.sql"
-                className="flex-1 h-7 px-2 rounded bg-white dark:bg-[#1e1f22] border border-[var(--border-strong)] font-mono"
-              />
-              <button
-                onClick={async () => {
-                  const p = await openDialog({
-                    multiple: false,
-                    filters: [{ name: "SQL", extensions: ["sql"] }],
-                  });
-                  if (typeof p === "string") setSqlFilePath(p);
-                }}
-                className="h-7 px-2.5 rounded border border-[var(--border-strong)] flex items-center gap-1"
-              >
-                <FolderOpen className="w-3.5 h-3.5" /> Browse
-              </button>
-            </div>
-
-            <div className="flex items-center gap-3">
-              <label className="flex items-center gap-1.5">
-                <span className="text-zinc-500">Error Policy:</span>
-                <select
-                  value={errorPolicy}
-                  onChange={(e) => setErrorPolicy(e.target.value as ImportErrorPolicy)}
-                  className="h-7 px-2 rounded bg-white dark:bg-[#1e1f22] border border-[var(--border-strong)]"
-                >
-                  <option value="stop_on_error">Stop on first error</option>
-                  <option value="skip_and_log">Continue & log errors</option>
-                </select>
-              </label>
-            </div>
-
-            <button
-              disabled={running}
-              onClick={() => handleRunSqlFile(false)}
-              className="h-8 px-4 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-medium flex items-center gap-1.5"
-            >
-              <Play className="w-3.5 h-3.5 fill-current" /> Execute SQL File
-            </button>
+          <div className="max-w-4xl">
+            <SqlFileRunnerPanel
+              connectionId={connId}
+              database={effDb}
+              filePath={sqlFilePath}
+              onFilePathChange={setSqlFilePath}
+            />
           </div>
         )}
 
@@ -781,14 +712,69 @@ export const DumpBackupWizard: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
                 />
               </div>
 
-              <button
-                disabled={running}
-                onClick={() => handleRunNativeCli(false)}
-                className="h-8 px-4 rounded bg-indigo-600 hover:bg-indigo-500 text-white font-medium flex items-center gap-1.5"
-              >
-                <Play className="w-3.5 h-3.5 fill-current" /> Run {selectedTool}
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  disabled={running}
+                  onClick={() => handleRunNativeCli(false)}
+                  className="h-8 px-4 rounded bg-indigo-600 hover:bg-indigo-500 disabled:opacity-60 text-white font-medium flex items-center gap-1.5 cursor-pointer"
+                >
+                  {running ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" /> Running {selectedTool}...
+                    </>
+                  ) : (
+                    <>
+                      <Play className="w-3.5 h-3.5 fill-current" /> Run {selectedTool}
+                    </>
+                  )}
+                </button>
+                {running && activeJobId && (
+                  <button
+                    onClick={() => api.cancelDataJob(activeJobId)}
+                    className="h-8 px-3 rounded bg-red-600 hover:bg-red-500 text-white font-medium flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Square className="w-3 h-3 fill-current" /> Cancel
+                  </button>
+                )}
+              </div>
             </div>
+
+            {(cliLogs.length > 0 || running) && (
+              <div className="rounded-lg border border-zinc-200 dark:border-[#35373c] overflow-hidden">
+                <div className="px-3 py-1.5 bg-zinc-100 dark:bg-[#232428] border-b border-zinc-200 dark:border-[#35373c] flex items-center justify-between">
+                  <div className="flex items-center gap-2 font-semibold text-[0.74rem]">
+                    <Terminal className="w-3.5 h-3.5 text-indigo-400" />
+                    Live CLI Output ({cliLogs.length} lines)
+                  </div>
+                  {!running && cliLogs.length > 0 && (
+                    <button
+                      onClick={() => setCliLogs([])}
+                      className="text-[0.7rem] text-zinc-400 hover:text-zinc-200 cursor-pointer"
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
+                <pre className="p-2.5 bg-[#16171a] text-zinc-200 font-mono text-[0.72rem] max-h-56 overflow-auto whitespace-pre-wrap select-text">
+                  {cliLogs.map((l, idx) => (
+                    <div
+                      key={`${l.timestamp}-${idx}`}
+                      className={
+                        l.level === "error"
+                          ? "text-red-400"
+                          : l.level === "warn"
+                          ? "text-amber-300"
+                          : l.level === "success"
+                          ? "text-emerald-400"
+                          : "text-zinc-200"
+                      }
+                    >
+                      {l.message}
+                    </div>
+                  ))}
+                </pre>
+              </div>
+            )}
 
             {cliResult && (
               <div

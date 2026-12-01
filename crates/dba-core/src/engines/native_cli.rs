@@ -1,9 +1,15 @@
+use crate::engines::dump::LogCallback;
 use crate::error::{DbaError, Result};
 use crate::models::*;
+use chrono::Utc;
 use std::fs::File;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
-use std::time::Instant;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use tokio::io::{AsyncBufReadExt, BufReader as TokioBufReader};
+use tokio::process::Command as TokioCommand;
 
 const TOOL_SPECS: &[(&str, DbEngine, &str)] = &[
     ("pg_dump", DbEngine::Postgres, "dump"),
@@ -122,6 +128,9 @@ pub async fn run_native_cli(
     effective_port: u16,
     password: Option<&str>,
     req: &NativeCliRunRequest,
+    job_id: String,
+    cancel: Arc<AtomicBool>,
+    on_log: Option<LogCallback>,
 ) -> Result<NativeCliRunResult> {
     let start = Instant::now();
     let bin_path = find_in_path(&req.tool).ok_or_else(|| {
@@ -359,28 +368,168 @@ pub async fn run_native_cli(
         format!("{} {}", req.tool, preview_args.join(" "))
     };
 
-    let output = tokio::task::spawn_blocking(move || {
-        let _keep_secret_files = temp_secret_files;
-        let mut cmd = Command::new(bin_path);
-        cmd.args(&args);
-        for (k, v) in envs {
-            cmd.env(k, v);
+    let _keep_secret_files = temp_secret_files;
+    let mut cmd = TokioCommand::new(&bin_path);
+    cmd.args(&args);
+    for (k, v) in envs {
+        cmd.env(k, v);
+    }
+    if let Some(ref path) = stdin_file_path {
+        let f = File::open(path)?;
+        cmd.stdin(Stdio::from(f));
+    }
+    cmd.stdout(Stdio::piped());
+    cmd.stderr(Stdio::piped());
+
+    if let Some(ref cb) = on_log {
+        cb(DataJobLogEvent {
+            job_id: job_id.clone(),
+            timestamp: Utc::now().to_rfc3339(),
+            level: "info".into(),
+            line: None,
+            statement_index: None,
+            message: format!("Running: {}", command_preview),
+            sql_snippet: None,
+        });
+    }
+
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| DbaError::Storage(format!("Failed to spawn '{}': {}", req.tool, e)))?;
+
+    let stdout_pipe = child.stdout.take();
+    let stderr_pipe = child.stderr.take();
+
+    let stdout_log_cb = on_log.clone();
+    let stdout_job_id = job_id.clone();
+    let stdout_task = tokio::spawn(async move {
+        let mut buf = String::new();
+        if let Some(pipe) = stdout_pipe {
+            let mut reader = TokioBufReader::new(pipe).lines();
+            while let Ok(Some(line)) = reader.next_line().await {
+                if buf.len() < 256 * 1024 {
+                    buf.push_str(&line);
+                    buf.push('\n');
+                }
+                if let Some(ref cb) = stdout_log_cb {
+                    cb(DataJobLogEvent {
+                        job_id: stdout_job_id.clone(),
+                        timestamp: Utc::now().to_rfc3339(),
+                        level: "info".into(),
+                        line: None,
+                        statement_index: None,
+                        message: line,
+                        sql_snippet: None,
+                    });
+                }
+            }
         }
-        if let Some(path) = stdin_file_path {
-            let f = File::open(&path)?;
-            cmd.stdin(Stdio::from(f));
+        buf
+    });
+
+    let stderr_log_cb = on_log.clone();
+    let stderr_job_id = job_id.clone();
+    let stderr_task = tokio::spawn(async move {
+        let mut buf = String::new();
+        if let Some(pipe) = stderr_pipe {
+            let mut reader = TokioBufReader::new(pipe).lines();
+            while let Ok(Some(line)) = reader.next_line().await {
+                if buf.len() < 256 * 1024 {
+                    buf.push_str(&line);
+                    buf.push('\n');
+                }
+                if let Some(ref cb) = stderr_log_cb {
+                    let lower = line.to_ascii_lowercase();
+                    let level = if lower.contains("error") || lower.contains("fatal") {
+                        "error"
+                    } else {
+                        "warn"
+                    };
+                    cb(DataJobLogEvent {
+                        job_id: stderr_job_id.clone(),
+                        timestamp: Utc::now().to_rfc3339(),
+                        level: level.into(),
+                        line: None,
+                        statement_index: None,
+                        message: line,
+                        sql_snippet: None,
+                    });
+                }
+            }
         }
-        cmd.output()
-    })
-    .await
-    .map_err(|e| DbaError::Storage(format!("CLI task join error: {}", e)))??;
+        buf
+    });
+
+    let mut cancelled = false;
+    let status: Option<std::process::ExitStatus> = loop {
+        tokio::select! {
+            res = child.wait() => {
+                break Some(res.map_err(|e| DbaError::Storage(format!("CLI wait error: {}", e)))?);
+            }
+            _ = tokio::time::sleep(Duration::from_millis(120)) => {
+                if cancel.load(Ordering::SeqCst) {
+                    cancelled = true;
+                    let _ = child.kill().await;
+                    let _ = child.wait().await;
+                    if let Some(ref cb) = on_log {
+                        cb(DataJobLogEvent {
+                            job_id: job_id.clone(),
+                            timestamp: Utc::now().to_rfc3339(),
+                            level: "warn".into(),
+                            line: None,
+                            statement_index: None,
+                            message: format!("Cancelled '{}' process.", req.tool),
+                            sql_snippet: None,
+                        });
+                    }
+                    break None;
+                }
+            }
+        }
+    };
+
+    let stdout = stdout_task.await.unwrap_or_default();
+    let stderr = stderr_task.await.unwrap_or_default();
+    let ok = !cancelled && status.map(|s| s.success()).unwrap_or(false);
+    let exit_code = if cancelled {
+        -1
+    } else {
+        status.and_then(|s| s.code()).unwrap_or(-1)
+    };
+
+    if let Some(ref cb) = on_log {
+        cb(DataJobLogEvent {
+            job_id,
+            timestamp: Utc::now().to_rfc3339(),
+            level: if cancelled {
+                "warn".into()
+            } else if ok {
+                "success".into()
+            } else {
+                "error".into()
+            },
+            line: None,
+            statement_index: None,
+            message: if cancelled {
+                format!("{} cancelled.", req.tool)
+            } else {
+                format!(
+                    "{} finished with exit code {} ({}ms).",
+                    req.tool,
+                    exit_code,
+                    start.elapsed().as_millis()
+                )
+            },
+            sql_snippet: None,
+        });
+    }
 
     Ok(NativeCliRunResult {
-        ok: output.status.success(),
-        exit_code: output.status.code().unwrap_or(-1),
+        ok,
+        exit_code,
         command_preview,
-        stdout: String::from_utf8_lossy(&output.stdout).to_string(),
-        stderr: String::from_utf8_lossy(&output.stderr).to_string(),
+        stdout,
+        stderr,
         duration_ms: start.elapsed().as_millis() as u64,
     })
 }

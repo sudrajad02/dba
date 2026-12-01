@@ -1,5 +1,6 @@
 use crate::drivers::mongodb::MongoDriver;
 use crate::drivers::{qualified_table, quote_ident, sql_literal, SqlDriver};
+use crate::engines::dump::ProgressCallback;
 use crate::engines::xlsx::{read_xlsx, write_xlsx};
 use crate::error::{DbaError, Result};
 use crate::models::*;
@@ -117,6 +118,7 @@ pub async fn run_export(
     req: &ExportRequest,
     job_id: String,
     cancel: Arc<AtomicBool>,
+    on_progress: Option<ProgressCallback>,
 ) -> Result<DataJobResult> {
     let start = Instant::now();
     let delim = req
@@ -125,6 +127,46 @@ pub async fn run_export(
         .and_then(|s| s.chars().next())
         .unwrap_or(',');
     let page_size = req.batch_size.unwrap_or(1000).clamp(50, 5000) as u64;
+
+    let emit_progress = |phase: &str, percent: f64, current_item: String, done: u64, total: u64| {
+        if let Some(ref cb) = on_progress {
+            let elapsed_ms = start.elapsed().as_millis() as u64;
+            let eta_ms = if phase == "completed" || phase == "cancelled" || phase == "failed" {
+                Some(0)
+            } else if done > 0 && total > done && elapsed_ms >= 250 {
+                let rate = done as f64 / elapsed_ms as f64;
+                if rate > 0.0 {
+                    Some(((total - done) as f64 / rate) as u64)
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+            cb(DataJobProgress {
+                job_id: job_id.clone(),
+                percent: percent.clamp(0.0, 100.0),
+                current_item,
+                completed_items: done,
+                total_items: total,
+                rows_processed: done,
+                elapsed_ms,
+                phase: phase.to_string(),
+                bytes_processed: 0,
+                total_bytes: 0,
+                failed_items: 0,
+                eta_ms,
+            });
+        }
+    };
+
+    emit_progress(
+        "preparing",
+        0.0,
+        format!("Preparing export for {}...", req.table),
+        0,
+        0,
+    );
 
     if let Some(parent) = Path::new(&req.output_path).parent() {
         if !parent.as_os_str().is_empty() {
@@ -294,6 +336,20 @@ pub async fn run_export(
             rows_processed += 1;
         }
 
+        let total_est = rs.total_count.unwrap_or(0);
+        let pct = if total_est > 0 {
+            ((rows_processed as f64 / total_est as f64) * 100.0).min(99.5)
+        } else {
+            ((page as f64 * 10.0) % 90.0).max(5.0)
+        };
+        emit_progress(
+            "running",
+            pct,
+            format!("Exported {} row(s) from {}", rows_processed, req.table),
+            rows_processed,
+            total_est,
+        );
+
         if cancelled || (rs.rows.len() as u64) < page_size {
             break;
         }
@@ -311,6 +367,18 @@ pub async fn run_export(
     if req.format == DataFileFormat::Xlsx {
         write_xlsx(&req.output_path, &req.table, &xlsx_headers, &xlsx_rows)?;
     }
+
+    emit_progress(
+        if cancelled { "cancelled" } else { "completed" },
+        if cancelled { 0.0 } else { 100.0 },
+        if cancelled {
+            format!("Export cancelled after {} row(s)", rows_processed)
+        } else {
+            format!("Exported {} row(s)", rows_processed)
+        },
+        rows_processed,
+        rows_processed,
+    );
 
     Ok(DataJobResult {
         job_id,
@@ -561,6 +629,7 @@ pub async fn run_import(
     req: &ImportRequest,
     job_id: String,
     cancel: Arc<AtomicBool>,
+    on_progress: Option<ProgressCallback>,
 ) -> Result<DataJobResult> {
     let start = Instant::now();
     let delim = req
@@ -570,6 +639,48 @@ pub async fn run_import(
         .unwrap_or(',');
     let batch_size = req.batch_size.unwrap_or(200).clamp(1, 2000);
 
+    let emit_progress =
+        |phase: &str, percent: f64, current_item: String, done: u64, total: u64, failed: u64| {
+            if let Some(ref cb) = on_progress {
+                let elapsed_ms = start.elapsed().as_millis() as u64;
+                let eta_ms = if phase == "completed" || phase == "cancelled" || phase == "failed" {
+                    Some(0)
+                } else if done > 0 && total > done && elapsed_ms >= 250 {
+                    let rate = done as f64 / elapsed_ms as f64;
+                    if rate > 0.0 {
+                        Some(((total - done) as f64 / rate) as u64)
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
+                cb(DataJobProgress {
+                    job_id: job_id.clone(),
+                    percent: percent.clamp(0.0, 100.0),
+                    current_item,
+                    completed_items: done,
+                    total_items: total,
+                    rows_processed: done,
+                    elapsed_ms,
+                    phase: phase.to_string(),
+                    bytes_processed: 0,
+                    total_bytes: 0,
+                    failed_items: failed,
+                    eta_ms,
+                });
+            }
+        };
+
+    emit_progress(
+        "preparing",
+        0.0,
+        format!("Loading records from {}...", req.file_path),
+        0,
+        0,
+        0,
+    );
+
     if req.truncate_before {
         driver
             .truncate_table(req.database.as_deref(), req.schema.as_deref(), &req.table)
@@ -578,6 +689,16 @@ pub async fn run_import(
 
     // Load records as (source_col -> Value) rows
     let records = load_import_records(req, delim)?;
+    let total_records = records.len() as u64;
+
+    emit_progress(
+        "running",
+        0.0,
+        format!("Importing {} row(s) into {}...", total_records, req.table),
+        0,
+        total_records,
+        0,
+    );
 
     let mut rows_processed = 0u64;
     let mut rows_failed = 0u64;
@@ -692,11 +813,53 @@ pub async fn run_import(
                 }
             }
         }
+
+        let processed_total = rows_processed + rows_failed;
+        let pct = if total_records > 0 {
+            ((processed_total as f64 / total_records as f64) * 100.0).min(99.5)
+        } else {
+            100.0
+        };
+        emit_progress(
+            "running",
+            pct,
+            format!(
+                "Imported {} / {} row(s) into {}",
+                rows_processed, total_records, req.table
+            ),
+            rows_processed,
+            total_records,
+            rows_failed,
+        );
     }
+
+    let ok = !cancelled && (rows_failed == 0 || req.error_policy == ImportErrorPolicy::SkipAndLog);
+    emit_progress(
+        if cancelled {
+            "cancelled"
+        } else if ok {
+            "completed"
+        } else {
+            "failed"
+        },
+        if cancelled {
+            ((rows_processed as f64 / total_records.max(1) as f64) * 100.0).min(99.5)
+        } else {
+            100.0
+        },
+        if cancelled {
+            format!("Import cancelled ({} imported)", rows_processed)
+        } else {
+            format!("Imported {} row(s) into {}", rows_processed, req.table)
+        },
+        rows_processed,
+        total_records,
+        rows_failed,
+    );
 
     Ok(DataJobResult {
         job_id,
-        ok: !cancelled && (rows_failed == 0 || req.error_policy == ImportErrorPolicy::SkipAndLog),
+        ok,
         cancelled,
         rows_processed,
         rows_failed,

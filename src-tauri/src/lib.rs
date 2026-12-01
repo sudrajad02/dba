@@ -752,18 +752,22 @@ async fn mongo_explain_mql(
 // ============================================================================
 
 #[tauri::command]
-fn cancel_data_job(state: State<'_, AppState>, job_id: String) -> bool {
-    state.manager.cancel_data_job(&job_id)
+async fn cancel_data_job(state: State<'_, AppState>, job_id: String) -> CmdResult<bool> {
+    Ok(state.manager.cancel_data_job_and_query(&job_id).await)
 }
 
 #[tauri::command]
 async fn export_table_data(
+    app: AppHandle,
     state: State<'_, AppState>,
     request: ExportRequest,
 ) -> CmdResult<DataJobResult> {
+    let cb: dba_core::engines::dump::ProgressCallback = Arc::new(move |progress| {
+        let _ = app.emit("data-job-progress", progress);
+    });
     state
         .manager
-        .export_table_data(&request)
+        .export_table_data_with_progress(&request, Some(cb))
         .await
         .map_err(Into::into)
 }
@@ -782,12 +786,16 @@ async fn preview_import_file(
 
 #[tauri::command]
 async fn import_table_data(
+    app: AppHandle,
     state: State<'_, AppState>,
     request: ImportRequest,
 ) -> CmdResult<DataJobResult> {
+    let cb: dba_core::engines::dump::ProgressCallback = Arc::new(move |progress| {
+        let _ = app.emit("data-job-progress", progress);
+    });
     state
         .manager
-        .import_table_data(&request)
+        .import_table_data_with_progress(&request, Some(cb))
         .await
         .map_err(Into::into)
 }
@@ -814,12 +822,16 @@ async fn execute_sql_file(
     state: State<'_, AppState>,
     request: ExecuteSqlFileRequest,
 ) -> CmdResult<DataJobResult> {
+    let app_prog = app.clone();
     let cb: dba_core::engines::dump::ProgressCallback = Arc::new(move |progress| {
-        let _ = app.emit("data-job-progress", progress);
+        let _ = app_prog.emit("data-job-progress", progress);
+    });
+    let log_cb: dba_core::engines::dump::LogCallback = Arc::new(move |log_ev| {
+        let _ = app.emit("data-job-log", log_ev);
     });
     state
         .manager
-        .execute_sql_file_with_progress(&request, Some(cb))
+        .execute_sql_file_with_progress(&request, Some(cb), Some(log_cb))
         .await
         .map_err(Into::into)
 }
@@ -834,12 +846,16 @@ async fn detect_native_cli_tools(state: State<'_, AppState>) -> CmdResult<Vec<Na
 
 #[tauri::command]
 async fn run_native_cli(
+    app: AppHandle,
     state: State<'_, AppState>,
     request: NativeCliRunRequest,
 ) -> CmdResult<NativeCliRunResult> {
+    let log_cb: dba_core::engines::dump::LogCallback = Arc::new(move |log_ev| {
+        let _ = app.emit("data-job-log", log_ev);
+    });
     state
         .manager
-        .run_native_cli(&request)
+        .run_native_cli_with_log(&request, Some(log_cb))
         .await
         .map_err(Into::into)
 }
