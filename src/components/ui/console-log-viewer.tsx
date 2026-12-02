@@ -242,7 +242,7 @@ export function ConsoleLogViewer({
           ref={scrollRef}
           onScroll={handleScroll}
           className={cn(
-            "flex-1 overflow-y-auto px-3 py-2 font-mono text-xs leading-relaxed",
+            "flex-1 overflow-y-auto px-3 py-2 font-mono text-[11px] leading-snug",
             darkTerminal
               ? "bg-[#121316] text-zinc-200"
               : "bg-[var(--surface-code)] text-[var(--text-primary)]"
@@ -258,7 +258,7 @@ export function ConsoleLogViewer({
               {emptyMessage}
             </div>
           ) : (
-            <div className="space-y-1">
+            <div className="space-y-0.5">
               {filteredEntries.map((entry) => {
                 const isExpanded = expandedIds.has(entry.id);
                 const hasSnippet = Boolean(entry.snippet?.trim());

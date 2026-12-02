@@ -94,9 +94,11 @@ export function Combobox({
           data-slot="combobox-trigger"
           className={cn(selectTriggerVariants({ size }), className)}
         >
-          <span className="flex min-w-0 flex-1 items-center gap-1.5 truncate">
+          <span className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden text-left">
             {selectedOption?.icon && (
-              <span className="shrink-0">{selectedOption.icon}</span>
+              <span className="inline-flex shrink-0 items-center">
+                {selectedOption.icon}
+              </span>
             )}
             <span
               className={cn(

@@ -213,6 +213,7 @@ export const ObjectExplorer: React.FC = () => {
     openExecuteRoutineModal,
     inspectDatabaseObject,
     addLog,
+    runActivity,
     savedQueries,
     browserContext,
     setBrowserContext,
@@ -287,16 +288,18 @@ export const ObjectExplorer: React.FC = () => {
       ],
       sqlPreview: `DELETE PROFILE "${conn.name}"`,
       onConfirm: async () => {
-        try {
-          if (connectedIds.has(conn.id)) {
-            await disconnectFrom(conn.id);
+        await runActivity(`Deleting connection "${conn.name}"...`, async () => {
+          try {
+            if (connectedIds.has(conn.id)) {
+              await disconnectFrom(conn.id);
+            }
+            await api.deleteConnection(conn.id);
+            await refreshConnections();
+            addLog("warn", `Deleted connection "${conn.name}"`, undefined, true);
+          } catch (err) {
+            addLog("error", `Delete connection failed: ${formatApiError(err)}`);
           }
-          await api.deleteConnection(conn.id);
-          await refreshConnections();
-          addLog("warn", `Deleted connection "${conn.name}"`, undefined, true);
-        } catch (err) {
-          addLog("error", `Delete connection failed: ${formatApiError(err)}`);
-        }
+        });
       },
     });
   };
@@ -323,17 +326,19 @@ export const ObjectExplorer: React.FC = () => {
         }
       }
       const executeCreate = async (confirmedProd: boolean) => {
-        await api.createDatabase(
-          connection.id,
-          trimmed,
-          charset.trim() || undefined,
-          collation.trim() || undefined,
-          confirmedProd
-        );
-        addLog("success", `Created database "${trimmed}" on ${connection.name}`, undefined, true);
-        await loadDatabases(connection.id);
-        setExpanded((prev) => new Set(prev).add(`conn:${connection.id}`));
-        setCreateDbModal(null);
+        await runActivity(`Creating database "${trimmed}"...`, async () => {
+          await api.createDatabase(
+            connection.id,
+            trimmed,
+            charset.trim() || undefined,
+            collation.trim() || undefined,
+            confirmedProd
+          );
+          addLog("success", `Created database "${trimmed}" on ${connection.name}`, undefined, true);
+          await loadDatabases(connection.id);
+          setExpanded((prev) => new Set(prev).add(`conn:${connection.id}`));
+          setCreateDbModal(null);
+        });
       };
       if (connection.environment === "production") {
         setCreateDbModal((prev) => (prev ? { ...prev, submitting: false } : null));
@@ -380,13 +385,15 @@ export const ObjectExplorer: React.FC = () => {
           ? `db.getSiblingDB("${db}").dropDatabase()`
           : `DROP DATABASE ${quoted};`,
       onConfirm: async () => {
-        try {
-          await api.dropDatabase(conn.id, db, true);
-          addLog("warn", `Dropped database "${db}" on ${conn.name}`, undefined, true);
-          await loadDatabases(conn.id);
-        } catch (err) {
-          addLog("error", `Drop database failed: ${formatApiError(err)}`);
-        }
+        await runActivity(`Dropping database "${db}"...`, async () => {
+          try {
+            await api.dropDatabase(conn.id, db, true);
+            addLog("warn", `Dropped database "${db}" on ${conn.name}`, undefined, true);
+            await loadDatabases(conn.id);
+          } catch (err) {
+            addLog("error", `Drop database failed: ${formatApiError(err)}`);
+          }
+        });
       },
     });
   };
@@ -409,19 +416,21 @@ export const ObjectExplorer: React.FC = () => {
       ],
       sqlPreview,
       onConfirm: async () => {
-        try {
-          await api.dropSchema(
-            conn.id,
-            schemaName,
-            true,
-            db,
-            conn.engine === "postgres"
-          );
-          addLog("warn", `Dropped schema "${schemaName}" in ${db}`, undefined, true);
-          await loadSchemas(conn.id, db);
-        } catch (err) {
-          addLog("error", `Drop schema failed: ${formatApiError(err)}`);
-        }
+        await runActivity(`Dropping schema "${schemaName}"...`, async () => {
+          try {
+            await api.dropSchema(
+              conn.id,
+              schemaName,
+              true,
+              db,
+              conn.engine === "postgres"
+            );
+            addLog("warn", `Dropped schema "${schemaName}" in ${db}`, undefined, true);
+            await loadSchemas(conn.id, db);
+          } catch (err) {
+            addLog("error", `Drop schema failed: ${formatApiError(err)}`);
+          }
+        });
       },
     });
   };
@@ -800,16 +809,18 @@ export const ObjectExplorer: React.FC = () => {
     const { mode, connection, database, schema, tableName } = promptModal;
     if (mode === "rename_table" && tableName) {
       const runRename = async (confirmedProd: boolean) => {
-        await api.renameTable(
-          connection.id,
-          tableName,
-          value,
-          database,
-          schema,
-          confirmedProd
-        );
-        addLog("success", `Renamed "${tableName}" to "${value}"`, undefined, true);
-        await loadObjects(connection.id, database, schema ?? database);
+        await runActivity(`Renaming "${tableName}" to "${value}"...`, async () => {
+          await api.renameTable(
+            connection.id,
+            tableName,
+            value,
+            database,
+            schema,
+            confirmedProd
+          );
+          addLog("success", `Renamed "${tableName}" to "${value}"`, undefined, true);
+          await loadObjects(connection.id, database, schema ?? database);
+        });
       };
       if (connection.environment === "production") {
         openSafetyModal({
@@ -831,17 +842,19 @@ export const ObjectExplorer: React.FC = () => {
       await runRename(false);
     } else if (mode === "duplicate_table" && tableName) {
       const runDup = async (confirmedProd: boolean) => {
-        await api.duplicateTable(
-          connection.id,
-          tableName,
-          value,
-          checked,
-          database,
-          schema,
-          confirmedProd
-        );
-        addLog("success", `Duplicated "${tableName}" -> "${value}"`, undefined, true);
-        await loadObjects(connection.id, database, schema ?? database);
+        await runActivity(`Duplicating "${tableName}" -> "${value}"...`, async () => {
+          await api.duplicateTable(
+            connection.id,
+            tableName,
+            value,
+            checked,
+            database,
+            schema,
+            confirmedProd
+          );
+          addLog("success", `Duplicated "${tableName}" -> "${value}"`, undefined, true);
+          await loadObjects(connection.id, database, schema ?? database);
+        });
       };
       if (connection.environment === "production") {
         openSafetyModal({
@@ -861,9 +874,11 @@ export const ObjectExplorer: React.FC = () => {
       await runDup(false);
     } else if (mode === "create_schema") {
       const runCreate = async (confirmedProd: boolean) => {
-        await api.createSchema(connection.id, value, database, confirmedProd);
-        addLog("success", `Created schema "${value}" in ${database}`, undefined, true);
-        await loadSchemas(connection.id, database);
+        await runActivity(`Creating schema "${value}"...`, async () => {
+          await api.createSchema(connection.id, value, database, confirmedProd);
+          addLog("success", `Created schema "${value}" in ${database}`, undefined, true);
+          await loadSchemas(connection.id, database);
+        });
       };
       if (connection.environment === "production") {
         openSafetyModal({
@@ -900,12 +915,14 @@ export const ObjectExplorer: React.FC = () => {
       ],
       sqlPreview: `TRUNCATE TABLE ${schema ? `${schema}.` : ""}${table};`,
       onConfirm: async () => {
-        try {
-          await api.truncateTable(conn.id, table, true, db, schema);
-          addLog("warn", `Truncated table ${table}`, undefined, true);
-        } catch (err) {
-          addLog("error", formatApiError(err));
-        }
+        await runActivity(`Truncating table "${table}"...`, async () => {
+          try {
+            await api.truncateTable(conn.id, table, true, db, schema);
+            addLog("warn", `Truncated table ${table}`, undefined, true);
+          } catch (err) {
+            addLog("error", formatApiError(err));
+          }
+        });
       },
     });
   };
@@ -926,13 +943,15 @@ export const ObjectExplorer: React.FC = () => {
       ],
       sqlPreview: `DROP ${obj.kind.toUpperCase()} ${schema ? `${schema}.` : ""}${obj.name};`,
       onConfirm: async () => {
-        try {
-          await api.dropObject(conn.id, obj.name, obj.kind, true, db, schema);
-          addLog("warn", `Dropped ${obj.kind} ${obj.name}`, undefined, true);
-          await loadObjects(conn.id, db, schema ?? db);
-        } catch (err) {
-          addLog("error", formatApiError(err));
-        }
+        await runActivity(`Dropping ${obj.kind} "${obj.name}"...`, async () => {
+          try {
+            await api.dropObject(conn.id, obj.name, obj.kind, true, db, schema);
+            addLog("warn", `Dropped ${obj.kind} ${obj.name}`, undefined, true);
+            await loadObjects(conn.id, db, schema ?? db);
+          } catch (err) {
+            addLog("error", formatApiError(err));
+          }
+        });
       },
     });
   };

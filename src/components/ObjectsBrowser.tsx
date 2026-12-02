@@ -73,6 +73,7 @@ export const ObjectsBrowser: React.FC = () => {
     openExecuteRoutineModal,
     inspectDatabaseObject,
     addLog,
+    runActivity,
     refreshSavedQueries,
     copiedObject,
     setCopiedObject,
@@ -490,18 +491,20 @@ export const ObjectsBrowser: React.FC = () => {
       ],
       sqlPreview: `TRUNCATE TABLE ${browserContext.schema ? `${browserContext.schema}.` : ""}${obj.name};`,
       onConfirm: async () => {
-        try {
-          await api.truncateTable(
-            conn.id,
-            obj.name,
-            true,
-            browserContext.database ?? undefined,
-            browserContext.schema ?? undefined
-          );
-          addLog("warn", `Truncated table ${obj.name}`, undefined, true);
-        } catch (err) {
-          addLog("error", formatApiError(err));
-        }
+        await runActivity(`Truncating table "${obj.name}"...`, async () => {
+          try {
+            await api.truncateTable(
+              conn.id,
+              obj.name,
+              true,
+              browserContext.database ?? undefined,
+              browserContext.schema ?? undefined
+            );
+            addLog("warn", `Truncated table ${obj.name}`, undefined, true);
+          } catch (err) {
+            addLog("error", formatApiError(err));
+          }
+        });
       },
     });
   };
@@ -520,20 +523,22 @@ export const ObjectsBrowser: React.FC = () => {
         browserContext.schema ? `${browserContext.schema}.` : ""
       }${obj.name};`,
       onConfirm: async () => {
-        try {
-          await api.dropObject(
-            conn.id,
-            obj.name,
-            obj.kind,
-            true,
-            browserContext.database ?? undefined,
-            browserContext.schema ?? undefined
-          );
-          addLog("warn", `Dropped ${obj.kind} ${obj.name}`, undefined, true);
-          await handleRefresh();
-        } catch (err) {
-          addLog("error", formatApiError(err));
-        }
+        await runActivity(`Dropping ${obj.kind} "${obj.name}"...`, async () => {
+          try {
+            await api.dropObject(
+              conn.id,
+              obj.name,
+              obj.kind,
+              true,
+              browserContext.database ?? undefined,
+              browserContext.schema ?? undefined
+            );
+            addLog("warn", `Dropped ${obj.kind} ${obj.name}`, undefined, true);
+            await handleRefresh();
+          } catch (err) {
+            addLog("error", formatApiError(err));
+          }
+        });
       },
     });
   };
@@ -544,17 +549,19 @@ export const ObjectsBrowser: React.FC = () => {
     const sc = browserContext.schema ?? undefined;
     if (promptModal.mode === "rename_table") {
       const runRename = async (confirmedProd: boolean) => {
-        await api.renameTable(
-          conn.id,
-          promptModal.tableName,
-          value,
-          db,
-          sc,
-          confirmedProd
-        );
-        addLog("success", `Renamed "${promptModal.tableName}" to "${value}"`, undefined, true);
-        setSelectedName(value);
-        await loadObjects(conn.id, db, sc ?? db);
+        await runActivity(`Renaming "${promptModal.tableName}" to "${value}"...`, async () => {
+          await api.renameTable(
+            conn.id,
+            promptModal.tableName,
+            value,
+            db,
+            sc,
+            confirmedProd
+          );
+          addLog("success", `Renamed "${promptModal.tableName}" to "${value}"`, undefined, true);
+          setSelectedName(value);
+          await loadObjects(conn.id, db, sc ?? db);
+        });
       };
       if (conn.environment === "production") {
         openSafetyModal({
@@ -576,17 +583,19 @@ export const ObjectsBrowser: React.FC = () => {
       await runRename(false);
     } else {
       const runDup = async (confirmedProd: boolean) => {
-        await api.duplicateTable(
-          conn.id,
-          promptModal.tableName,
-          value,
-          checked,
-          db,
-          sc,
-          confirmedProd
-        );
-        addLog("success", `Duplicated "${promptModal.tableName}" -> "${value}"`, undefined, true);
-        await loadObjects(conn.id, db, sc ?? db);
+        await runActivity(`Duplicating "${promptModal.tableName}" -> "${value}"...`, async () => {
+          await api.duplicateTable(
+            conn.id,
+            promptModal.tableName,
+            value,
+            checked,
+            db,
+            sc,
+            confirmedProd
+          );
+          addLog("success", `Duplicated "${promptModal.tableName}" -> "${value}"`, undefined, true);
+          await loadObjects(conn.id, db, sc ?? db);
+        });
       };
       if (conn.environment === "production") {
         openSafetyModal({

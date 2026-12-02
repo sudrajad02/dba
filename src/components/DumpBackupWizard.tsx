@@ -91,6 +91,16 @@ export const DumpBackupWizard: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
 
   // Streaming Execute SQL File state
   const [sqlFilePath, setSqlFilePath] = useState("");
+  const [sqlRunnerRunning, setSqlRunnerRunning] = useState(false);
+  const [sqlRunnerJobId, setSqlRunnerJobId] = useState<string | null>(null);
+
+  const handleSqlRunnerRunningChange = useCallback(
+    (isRunning: boolean, jobId: string | null) => {
+      setSqlRunnerRunning(isRunning);
+      setSqlRunnerJobId(jobId);
+    },
+    []
+  );
 
   // Native CLI state
   const [cliTools, setCliTools] = useState<NativeCliToolInfo[]>([]);
@@ -426,6 +436,7 @@ export const DumpBackupWizard: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
               value: "execute_sql",
               label: "Execute SQL File",
               icon: <FileCode2 />,
+              badge: sqlRunnerRunning ? "Running" : undefined,
             },
             {
               value: "native_cli",
@@ -445,6 +456,7 @@ export const DumpBackupWizard: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
               placeholder="Select Connection..."
               searchPlaceholder="Search connections..."
               emptyText="No connections found."
+              disabled={running || sqlRunnerRunning}
               ariaLabel="Connection"
             />
           </div>
@@ -457,7 +469,7 @@ export const DumpBackupWizard: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
               placeholder="Select Database..."
               searchPlaceholder="Search databases..."
               emptyText="No databases available."
-              disabled={!connId}
+              disabled={!connId || running || sqlRunnerRunning}
               ariaLabel="Database"
             />
           </div>
@@ -524,19 +536,62 @@ export const DumpBackupWizard: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
         </div>
       )}
 
-      {/* Workspace Body */}
-      {section === "execute_sql" ? (
-        <div className="flex min-h-0 flex-1 flex-col overflow-auto p-4 lg:overflow-hidden">
-          <SqlFileRunnerPanel
-            connectionId={connId}
-            database={effDb}
-            schema={effSchema}
-            filePath={sqlFilePath}
-            onFilePathChange={setSqlFilePath}
-            layout="split"
-          />
+      {/* Background SQL File Runner Notice when viewing another section */}
+      {sqlRunnerRunning && section !== "execute_sql" && (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--status-info-subtle)] px-4 py-2 text-xs shrink-0">
+          <div className="flex min-w-0 items-center gap-2">
+            <StatusPill variant="info" pulse>
+              Running
+            </StatusPill>
+            <span className="truncate font-medium text-[var(--text-primary)]">
+              SQL file execution is still running in the background
+              {sqlFilePath ? ` (${sqlFilePath.split(/[\\/]/).pop()})` : ""}.
+            </span>
+          </div>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <Button
+              type="button"
+              variant="outline"
+              size="xs"
+              onClick={() => setSection("execute_sql")}
+            >
+              View Progress
+            </Button>
+            {sqlRunnerJobId && (
+              <Button
+                type="button"
+                variant="destructive-outline"
+                size="xs"
+                onClick={() => api.cancelDataJob(sqlRunnerJobId).catch(() => {})}
+              >
+                <Square className="fill-current" />
+                Cancel
+              </Button>
+            )}
+          </div>
         </div>
-      ) : (
+      )}
+
+      {/* Workspace Body (keep SqlFileRunnerPanel mounted so switching sections never drops active progress/logs) */}
+      <div
+        className={
+          section === "execute_sql"
+            ? "flex min-h-0 flex-1 flex-col overflow-auto p-4 lg:overflow-hidden"
+            : "hidden"
+        }
+      >
+        <SqlFileRunnerPanel
+          connectionId={connId}
+          database={effDb}
+          schema={effSchema}
+          filePath={sqlFilePath}
+          onFilePathChange={setSqlFilePath}
+          layout="split"
+          onRunningChange={handleSqlRunnerRunningChange}
+        />
+      </div>
+
+      {section !== "execute_sql" && (
         <div className="flex-1 overflow-auto p-4 space-y-4">
           {section === "dump" && (
             <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">

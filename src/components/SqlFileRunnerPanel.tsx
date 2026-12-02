@@ -307,7 +307,9 @@ export const SqlFileRunnerPanel: React.FC<SqlFileRunnerPanelProps> = ({
     () =>
       logs.map((l, idx) => ({
         id: `${l.timestamp}-${idx}`,
-        timestamp: new Date(l.timestamp).toLocaleTimeString(),
+        timestamp: new Date(l.timestamp).toLocaleTimeString([], {
+          hour12: false,
+        }),
         level:
           l.level === "error" || l.level === "warn" || l.level === "success"
             ? l.level
@@ -395,6 +397,7 @@ export const SqlFileRunnerPanel: React.FC<SqlFileRunnerPanelProps> = ({
               inputSize="md"
               mono
               value={filePath}
+              title={filePath || undefined}
               onChange={(e) => {
                 onFilePathChange(e.target.value);
                 if (fatalError) setFatalError(null);

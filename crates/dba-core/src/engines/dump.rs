@@ -1166,7 +1166,10 @@ pub async fn run_execute_sql_file(
                                         failed,
                                     );
                                 }
-                                if executed % 250 == 0 || last_milestone_log.elapsed().as_secs() >= 3 {
+                                let since_last_log_ms = last_milestone_log.elapsed().as_millis();
+                                if since_last_log_ms >= 3000
+                                    || (executed % 250 == 0 && since_last_log_ms >= 1500)
+                                {
                                     last_milestone_log = Instant::now();
                                     let pct = ((bytes_processed as f64 / total_bytes as f64)
                                         * 100.0)
@@ -1176,7 +1179,7 @@ pub async fn run_execute_sql_file(
                                         Some(start_line),
                                         Some(stmt_counter),
                                         format!(
-                                            "Progress: {} statements executed ({:.1}%, {} / {})",
+                                            "Progress: {} stmts ({:.1}%, {} / {})",
                                             executed,
                                             pct,
                                             format_bytes(bytes_processed),

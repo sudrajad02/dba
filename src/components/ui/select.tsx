@@ -9,7 +9,7 @@ const SelectGroup = SelectPrimitive.Group;
 const SelectValue = SelectPrimitive.Value;
 
 const selectTriggerVariants = cva(
-  "flex w-full items-center justify-between gap-2 whitespace-nowrap bg-[var(--surface-input)] text-[var(--text-primary)] border border-[var(--border-strong)] select-none cursor-pointer transition-colors duration-150 data-[placeholder]:text-[var(--text-muted)] focus:outline-none focus-visible:border-[var(--border-focus)] focus-visible:shadow-[var(--ring-focus)] disabled:cursor-not-allowed disabled:opacity-50 [&>span]:line-clamp-1 [&>span]:text-left",
+  "flex w-full items-center justify-between gap-2 whitespace-nowrap bg-[var(--surface-input)] text-[var(--text-primary)] border border-[var(--border-strong)] select-none cursor-pointer transition-colors duration-150 data-[placeholder]:text-[var(--text-muted)] focus:outline-none focus-visible:border-[var(--border-focus)] focus-visible:shadow-[var(--ring-focus)] disabled:cursor-not-allowed disabled:opacity-50",
   {
     variants: {
       size: {
@@ -35,7 +35,11 @@ const SelectTrigger = React.forwardRef<
   <SelectPrimitive.Trigger
     ref={ref}
     data-slot="select-trigger"
-    className={cn(selectTriggerVariants({ size }), className)}
+    className={cn(
+      selectTriggerVariants({ size }),
+      "[&>span]:line-clamp-1 [&>span]:text-left",
+      className
+    )}
     {...props}
   >
     {children}

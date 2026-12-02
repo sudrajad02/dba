@@ -208,6 +208,10 @@ interface WorkbenchStore {
   ) => Promise<void>;
   consoleLogs: ConsoleLogEntry[];
   toasts: ConsoleLogEntry[];
+  activities: { id: string; label: string; startedAt: number }[];
+  startActivity: (label: string) => string;
+  endActivity: (id: string) => void;
+  runActivity: <T>(label: string, fn: () => Promise<T>) => Promise<T>;
   addLog: (
     level: ConsoleLogEntry["level"],
     message: string,
@@ -858,6 +862,26 @@ export const useWorkbenchStore = create<WorkbenchStore>((set, get) => ({
 
   consoleLogs: [],
   toasts: [],
+  activities: [],
+  startActivity: (label) => {
+    const id = makeId();
+    set((s) => ({
+      activities: [...s.activities, { id, label, startedAt: Date.now() }],
+    }));
+    return id;
+  },
+  endActivity: (id) =>
+    set((s) => ({
+      activities: s.activities.filter((a) => a.id !== id),
+    })),
+  runActivity: async (label, fn) => {
+    const id = get().startActivity(label);
+    try {
+      return await fn();
+    } finally {
+      get().endActivity(id);
+    }
+  },
   addLog: (level, message, sql, showToast) => {
     const entry: ConsoleLogEntry = {
       id: makeId(),
@@ -987,33 +1011,37 @@ export const useWorkbenchStore = create<WorkbenchStore>((set, get) => ({
 
   connectTo: async (connectionId) => {
     const profile = get().connections.find((c) => c.id === connectionId);
-    try {
-      const res = await api.connectDb(connectionId);
-      set((s) => {
-        const next = new Set(s.connectedIds);
-        next.add(connectionId);
-        return { connectedIds: next, activeConnectionId: connectionId };
-      });
-      get().addLog(
-        "success",
-        `Connected to ${profile?.name ?? connectionId} (${res.latencyMs}ms)${
-          res.serverVersion ? ` — ${res.serverVersion.slice(0, 60)}` : ""
-        }`
-      );
-      await get().loadDatabases(connectionId);
-      return true;
-    } catch (err) {
-      get().addLog(
-        "error",
-        `Connection failed (${profile?.name ?? connectionId}): ${formatApiError(err)}`
-      );
-      set({ bottomDrawerOpen: true, bottomDrawerTab: "console" });
-      return false;
-    }
+    const label = `Connecting to ${profile?.name ?? connectionId}...`;
+    return get().runActivity(label, async () => {
+      try {
+        const res = await api.connectDb(connectionId);
+        set((s) => {
+          const next = new Set(s.connectedIds);
+          next.add(connectionId);
+          return { connectedIds: next, activeConnectionId: connectionId };
+        });
+        get().addLog(
+          "success",
+          `Connected to ${profile?.name ?? connectionId} (${res.latencyMs}ms)${
+            res.serverVersion ? ` — ${res.serverVersion.slice(0, 60)}` : ""
+          }`
+        );
+        await get().loadDatabases(connectionId);
+        return true;
+      } catch (err) {
+        get().addLog(
+          "error",
+          `Connection failed (${profile?.name ?? connectionId}): ${formatApiError(err)}`
+        );
+        set({ bottomDrawerOpen: true, bottomDrawerTab: "console" });
+        return false;
+      }
+    });
   },
 
   disconnectFrom: async (connectionId) => {
     const profile = get().connections.find((c) => c.id === connectionId);
+    return get().runActivity(`Disconnecting from ${profile?.name ?? connectionId}...`, async () => {
     try {
       await api.disconnectDb(connectionId);
       set((s) => {
@@ -1085,6 +1113,7 @@ export const useWorkbenchStore = create<WorkbenchStore>((set, get) => ({
     } catch (err) {
       get().addLog("error", formatApiError(err));
     }
+    });
   },
 
   loadDatabases: async (connectionId) => {
