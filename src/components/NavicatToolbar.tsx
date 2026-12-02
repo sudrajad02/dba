@@ -71,10 +71,10 @@ const RibbonButton: React.FC<RibbonButtonProps> = ({
     title={title}
     className={`relative flex flex-col items-center justify-center gap-0.5 px-2.5 py-1 min-w-[58px] rounded-[var(--radius-sm)] transition-colors duration-150 select-none shrink-0 focus-visible:outline-none focus-visible:shadow-[var(--ring-focus)] ${
       disabled
-        ? "opacity-40 cursor-not-allowed text-[var(--text-muted)]"
+        ? "opacity-35 grayscale cursor-not-allowed text-[var(--text-muted)]"
         : active
         ? "bg-[var(--accent-subtle)] text-[var(--accent-text)]"
-        : "text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] cursor-pointer"
+        : "text-[var(--text-primary)] hover:bg-[var(--surface-hover)] cursor-pointer"
     }`}
   >
     <div className="flex items-center justify-center">{icon}</div>
@@ -620,7 +620,7 @@ export const NavicatToolbar: React.FC = () => {
 
         {/* Group 2: Object Categories */}
         <RibbonButton
-          icon={<Table2 className="w-4 h-4" />}
+          icon={<Table2 className="w-4 h-4 text-sky-600 dark:text-sky-400" />}
           label="Table"
           disabled={!hasActiveDb}
           active={hasActiveDb && isObjectsActive && browserContext.category === "table"}
@@ -628,7 +628,7 @@ export const NavicatToolbar: React.FC = () => {
           onClick={() => hasActiveDb && setBrowserContext({ category: "table" }, true)}
         />
         <RibbonButton
-          icon={<Eye className="w-4 h-4" />}
+          icon={<Eye className="w-4 h-4 text-cyan-600 dark:text-cyan-400" />}
           label="View"
           disabled={!hasActiveDb}
           active={hasActiveDb && isObjectsActive && browserContext.category === "view"}
@@ -636,7 +636,7 @@ export const NavicatToolbar: React.FC = () => {
           onClick={() => hasActiveDb && setBrowserContext({ category: "view" }, true)}
         />
         <RibbonButton
-          icon={<FunctionSquare className="w-4 h-4" />}
+          icon={<FunctionSquare className="w-4 h-4 text-violet-600 dark:text-violet-400" />}
           label="Function"
           disabled={!hasActiveDb || isMongoContext}
           active={
@@ -657,7 +657,7 @@ export const NavicatToolbar: React.FC = () => {
           }
         />
         <RibbonButton
-          icon={<Zap className="w-4 h-4" />}
+          icon={<Zap className="w-4 h-4 text-amber-600 dark:text-amber-400" />}
           label="Trigger"
           disabled={!hasActiveDb || isMongoContext}
           active={
@@ -678,7 +678,7 @@ export const NavicatToolbar: React.FC = () => {
           }
         />
         <RibbonButton
-          icon={<FileCode2 className="w-4 h-4" />}
+          icon={<FileCode2 className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />}
           label="Query"
           disabled={!hasActiveDb}
           active={hasActiveDb && isObjectsActive && browserContext.category === "query"}
@@ -690,14 +690,14 @@ export const NavicatToolbar: React.FC = () => {
 
         {/* Group 3: Power Tools */}
         <RibbonButton
-          icon={<Network className="w-4 h-4" />}
+          icon={<Network className="w-4 h-4 text-purple-600 dark:text-purple-400" />}
           label="Model"
           disabled={!hasActiveDb}
           title={hasActiveDb ? "Visual ER Diagram & Data Modeling" : dbGateTooltip}
           onClick={() => hasActiveDb && openToolTab("er_model")}
         />
         <RibbonButton
-          icon={<HardDriveDownload className="w-4 h-4" />}
+          icon={<HardDriveDownload className="w-4 h-4 text-teal-600 dark:text-teal-400" />}
           label="Backup"
           disabled={!hasActiveDb}
           title={
@@ -708,14 +708,14 @@ export const NavicatToolbar: React.FC = () => {
           onClick={() => hasActiveDb && openToolTab("dump_backup")}
         />
         <RibbonButton
-          icon={<GitCompare className="w-4 h-4" />}
+          icon={<GitCompare className="w-4 h-4 text-blue-600 dark:text-blue-400" />}
           label="Sync"
           disabled={!hasActiveDb}
           title={hasActiveDb ? "Structure & Data Synchronization" : dbGateTooltip}
           onClick={() => hasActiveDb && openToolTab("sync")}
         />
         <RibbonButton
-          icon={<ArrowLeftRight className="w-4 h-4" />}
+          icon={<ArrowLeftRight className="w-4 h-4 text-orange-600 dark:text-orange-400" />}
           label="Transfer"
           disabled={!hasActiveDb}
           title={
@@ -724,7 +724,7 @@ export const NavicatToolbar: React.FC = () => {
           onClick={() => hasActiveDb && openToolTab("data_transfer")}
         />
         <RibbonButton
-          icon={<Download className="w-4 h-4" />}
+          icon={<Download className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />}
           label="Import/Export"
           disabled={!hasActiveDb}
           title={
@@ -735,7 +735,7 @@ export const NavicatToolbar: React.FC = () => {
           onClick={() => hasActiveDb && openToolTab("import_export")}
         />
         <RibbonButton
-          icon={<Wrench className="w-4 h-4" />}
+          icon={<Wrench className="w-4 h-4 text-rose-600 dark:text-rose-400" />}
           label="Tools"
           hasDropdown
           disabled={!hasActiveDb}

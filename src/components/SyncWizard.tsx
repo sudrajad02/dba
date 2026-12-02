@@ -4,7 +4,6 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronRight,
-  Copy,
   Database,
   GitCompare,
   Play,
@@ -14,6 +13,21 @@ import {
 } from "lucide-react";
 import { api, formatApiError } from "../lib/tauri";
 import { useWorkbenchStore, type WorkbenchTab } from "../store/useWorkbenchStore";
+import { EngineIcon } from "./EngineIcon";
+import {
+  Badge,
+  Button,
+  Checkbox,
+  CodePreview,
+  Combobox,
+  EmptyState,
+  Input,
+  Label,
+  SectionPanel,
+  SegmentedControl,
+  type BadgeProps,
+  type ComboboxOption,
+} from "@/components/ui";
 import type {
   DataSyncPlan,
   StructureSyncPlan,
@@ -21,11 +35,11 @@ import type {
   SyncExecutionResult,
 } from "../types/dba";
 
-const STATUS_BADGE: Record<SyncDiffStatus, string> = {
-  new: "bg-emerald-500/15 text-emerald-500 border-emerald-500/30",
-  modified: "bg-amber-500/15 text-amber-500 border-amber-500/30",
-  deleted: "bg-red-500/15 text-red-500 border-red-500/30",
-  unchanged: "bg-zinc-500/15 text-zinc-400 border-zinc-500/20",
+const STATUS_VARIANT: Record<SyncDiffStatus, BadgeProps["variant"]> = {
+  new: "success",
+  modified: "warning",
+  deleted: "destructive",
+  unchanged: "neutral",
 };
 
 export const SyncWizard: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
@@ -114,6 +128,76 @@ export const SyncWizard: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
       : tgtConn?.engine === "mssql"
       ? "dbo"
       : effTgtDb);
+
+  const sqlConnectionOptions: ComboboxOption[] = useMemo(
+    () =>
+      sqlConns.map((c) => ({
+        value: c.id,
+        label: c.name,
+        badge: c.engine.toUpperCase(),
+        icon: (
+          <EngineIcon
+            engine={c.engine}
+            connected={connectedIds.has(c.id)}
+            size="sm"
+          />
+        ),
+        keywords: [c.engine, c.host ?? "", c.database ?? ""],
+      })),
+    [sqlConns, connectedIds]
+  );
+
+  const srcDatabaseOptions: ComboboxOption[] = useMemo(() => {
+    if (srcDbs.length === 0) {
+      return effSrcDb
+        ? [
+            {
+              value: effSrcDb,
+              label: effSrcDb,
+              icon: <Database className="size-3.5 text-[var(--text-muted)]" />,
+            },
+          ]
+        : [];
+    }
+    return srcDbs.map((d) => ({
+      value: d.name,
+      label: d.name,
+      icon: <Database className="size-3.5 text-[var(--text-muted)]" />,
+    }));
+  }, [srcDbs, effSrcDb]);
+
+  const srcSchemaOptions: ComboboxOption[] = useMemo(() => {
+    if (srcSchemas.length === 0) {
+      return effSrcSchema ? [{ value: effSrcSchema, label: effSrcSchema }] : [];
+    }
+    return srcSchemas.map((s) => ({ value: s.name, label: s.name }));
+  }, [srcSchemas, effSrcSchema]);
+
+  const tgtDatabaseOptions: ComboboxOption[] = useMemo(() => {
+    if (tgtDbs.length === 0) {
+      return effTgtDb
+        ? [
+            {
+              value: effTgtDb,
+              label: effTgtDb,
+              icon: <Database className="size-3.5 text-[var(--text-muted)]" />,
+            },
+          ]
+        : [];
+    }
+    return tgtDbs.map((d) => ({
+      value: d.name,
+      label: d.name,
+      icon: <Database className="size-3.5 text-[var(--text-muted)]" />,
+    }));
+  }, [tgtDbs, effTgtDb]);
+
+  const tgtSchemaOptions: ComboboxOption[] = useMemo(() => {
+    if (tgtSchemas.length === 0) {
+      return effTgtSchema ? [{ value: effTgtSchema, label: effTgtSchema }] : [];
+    }
+    return tgtSchemas.map((s) => ({ value: s.name, label: s.name }));
+  }, [tgtSchemas, effTgtSchema]);
 
   const initConn = async (cid: string, isSrc: boolean) => {
     if (!cid) return;
@@ -284,94 +368,85 @@ export const SyncWizard: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
   );
 
   return (
-    <div className="h-full flex flex-col bg-white dark:bg-[#1e1f22] text-xs overflow-hidden">
+    <div className="flex h-full flex-col overflow-hidden bg-[var(--surface-canvas)] text-xs text-[var(--text-primary)]">
       {/* Header Bar */}
-      <div className="px-4 py-2.5 border-b border-zinc-200 dark:border-[#32343a] bg-zinc-50 dark:bg-[#25262a] flex items-center justify-between gap-3 shrink-0">
-        <div className="flex items-center gap-3">
-          <div className="flex items-center gap-1.5 font-semibold text-sm text-zinc-900 dark:text-zinc-100">
-            <GitCompare className="w-4 h-4 text-orange-400" />
+      <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-[var(--border-subtle)] bg-[var(--surface-panel)] px-4 py-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="flex items-center gap-1.5 text-sm font-semibold text-[var(--text-primary)]">
+            <GitCompare className="size-4 text-[var(--accent-text)]" />
             <span>Synchronization</span>
           </div>
-          <div className="flex rounded-md border border-zinc-300 dark:border-[#3b3d44] overflow-hidden">
-            <button
-              onClick={() => {
-                setMode("structure");
-                setExecResult(null);
-              }}
-              className={`px-3 py-1 font-medium cursor-pointer ${
-                mode === "structure"
-                  ? "bg-orange-500 text-white"
-                  : "bg-white dark:bg-[#1e1f22] text-zinc-600 dark:text-zinc-300"
-              }`}
-            >
-              Structure Sync
-            </button>
-            <button
-              onClick={() => {
-                setMode("data");
-                setExecResult(null);
-              }}
-              className={`px-3 py-1 font-medium cursor-pointer ${
-                mode === "data"
-                  ? "bg-orange-500 text-white"
-                  : "bg-white dark:bg-[#1e1f22] text-zinc-600 dark:text-zinc-300"
-              }`}
-            >
-              Data Sync
-            </button>
-          </div>
+          <SegmentedControl
+            size="sm"
+            value={mode}
+            onValueChange={(next) => {
+              setMode(next);
+              setExecResult(null);
+            }}
+            options={[
+              { value: "structure", label: "Structure Sync" },
+              { value: "data", label: "Data Sync" },
+            ]}
+          />
         </div>
 
         <div className="flex items-center gap-2">
-          <button
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
             onClick={mode === "structure" ? handleCompareStructure : handleCompareData}
             disabled={comparing || !srcConnId || !tgtConnId}
-            className="h-7 px-3 rounded bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white font-medium flex items-center gap-1.5 cursor-pointer"
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${comparing ? "animate-spin" : ""}`} />
+            <RefreshCw className={comparing ? "animate-spin" : ""} />
             <span>{comparing ? "Comparing..." : "Compare"}</span>
-          </button>
-          <button
+          </Button>
+          <Button
+            type="button"
+            variant="default"
+            size="sm"
             onClick={handleApplySync}
             disabled={executing || activeStatements.length === 0}
-            className="h-7 px-3 rounded bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white font-medium flex items-center gap-1.5 cursor-pointer"
+            loading={executing}
           >
-            <Play className="w-3.5 h-3.5" />
+            {!executing && <Play className="fill-current" />}
             <span>
               {executing
                 ? "Applying..."
                 : `Apply (${activeStatements.length} stmt)`}
             </span>
-          </button>
+          </Button>
         </div>
       </div>
 
       {/* Source -> Target Picker */}
-      <div className="px-4 py-3 border-b border-zinc-200 dark:border-[#32343a] grid grid-cols-1 lg:grid-cols-[1fr_auto_1fr] gap-3 items-center shrink-0">
-        <div className="p-2.5 rounded-md border border-zinc-200 dark:border-[#35373c] bg-zinc-50 dark:bg-[#23252a] space-y-2">
-          <div className="font-semibold text-zinc-500 uppercase text-[0.65rem] tracking-wider flex items-center gap-1">
-            <Database className="w-3 h-3 text-sky-400" /> Source (Reference)
-          </div>
-          <div className="grid grid-cols-3 gap-2">
-            <select
+      <div className="grid grid-cols-1 items-center gap-3 border-b border-[var(--border-subtle)] bg-[var(--surface-panel)]/40 px-4 py-3 lg:grid-cols-[1fr_auto_1fr] shrink-0">
+        <SectionPanel
+          title="Source (Reference)"
+          bodyClassName="grid grid-cols-1 gap-2 sm:grid-cols-3 p-3"
+        >
+          <div className="space-y-1">
+            <Label>Connection</Label>
+            <Combobox
+              size="sm"
+              options={sqlConnectionOptions}
               value={srcConnId}
-              onChange={(e) => {
-                setSrcConnId(e.target.value);
-                initConn(e.target.value, true);
+              onValueChange={(val) => {
+                setSrcConnId(val);
+                initConn(val, true);
               }}
-              className="h-7 px-2 rounded border border-zinc-300 dark:border-[#3b3d44] bg-white dark:bg-[#1e1f22]"
-            >
-              <option value="">Select Connection</option>
-              {sqlConns.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name} ({c.engine})
-                </option>
-              ))}
-            </select>
-            <select
+              placeholder="Select connection..."
+              searchPlaceholder="Search connections..."
+              emptyText="No connections found."
+            />
+          </div>
+          <div className="space-y-1">
+            <Label>Database</Label>
+            <Combobox
+              size="sm"
+              options={srcDatabaseOptions}
               value={effSrcDb}
-              onChange={async (e) => {
-                const nextDb = e.target.value;
+              onValueChange={async (nextDb) => {
                 setSrcDb(nextDb);
                 if (!srcConnId || !nextDb) return;
                 if (srcConn?.engine === "postgres" || srcConn?.engine === "mssql") {
@@ -385,82 +460,76 @@ export const SyncWizard: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
                   await loadObjects(srcConnId, nextDb, nextDb);
                 }
               }}
-              className="h-7 px-2 rounded border border-zinc-300 dark:border-[#3b3d44] bg-white dark:bg-[#1e1f22]"
-            >
-              {srcDbs.map((d) => (
-                <option key={d.name} value={d.name}>
-                  {d.name}
-                </option>
-              ))}
-            </select>
-            <select
-              value={effSrcSchema}
-              onChange={(e) => {
-                setSrcSchema(e.target.value);
-                loadObjects(srcConnId, effSrcDb, e.target.value);
-              }}
-              className="h-7 px-2 rounded border border-zinc-300 dark:border-[#3b3d44] bg-white dark:bg-[#1e1f22]"
-            >
-              {srcSchemas.length > 0 ? (
-                srcSchemas.map((s) => (
-                  <option key={s.name} value={s.name}>
-                    {s.name}
-                  </option>
-                ))
-              ) : (
-                <option value={effSrcSchema}>{effSrcSchema || "default"}</option>
-              )}
-            </select>
+              placeholder="Database..."
+              searchPlaceholder="Search databases..."
+              emptyText="No databases found."
+              disabled={!srcConnId}
+            />
           </div>
-        </div>
+          <div className="space-y-1">
+            <Label>Schema</Label>
+            <Combobox
+              size="sm"
+              options={srcSchemaOptions}
+              value={effSrcSchema}
+              onValueChange={(val) => {
+                setSrcSchema(val);
+                loadObjects(srcConnId, effSrcDb, val);
+              }}
+              placeholder="Schema..."
+              searchPlaceholder="Search schemas..."
+              emptyText="No schemas."
+              disabled={!srcConnId || !effSrcDb}
+            />
+          </div>
+        </SectionPanel>
 
-        <div className="flex flex-col items-center justify-center gap-1 text-zinc-400">
-          <ArrowRight className="w-5 h-5 text-orange-400" />
-          <label className="flex items-center gap-1 text-[0.7rem] cursor-pointer">
-            <input
-              type="checkbox"
+        <div className="flex flex-col items-center justify-center gap-1.5 text-[var(--text-secondary)]">
+          <ArrowRight className="size-5 text-[var(--accent-text)]" />
+          <label className="flex cursor-pointer select-none items-center gap-1.5 text-[11px] text-[var(--text-secondary)]">
+            <Checkbox
               checked={mode === "structure" ? includeDrops : includeDeletes}
-              onChange={(e) =>
+              onCheckedChange={(v) =>
                 mode === "structure"
-                  ? setIncludeDrops(e.target.checked)
-                  : setIncludeDeletes(e.target.checked)
+                  ? setIncludeDrops(v === true)
+                  : setIncludeDeletes(v === true)
               }
             />
             <span>{mode === "structure" ? "Include DROPs" : "Include DELETEs"}</span>
           </label>
         </div>
 
-        <div className="p-2.5 rounded-md border border-zinc-200 dark:border-[#35373c] bg-zinc-50 dark:bg-[#23252a] space-y-2">
-          <div className="font-semibold text-zinc-500 uppercase text-[0.65rem] tracking-wider flex items-center justify-between">
-            <span className="flex items-center gap-1">
-              <Database className="w-3 h-3 text-emerald-400" /> Target (To Update)
-            </span>
-            {tgtConn?.environment === "production" && (
-              <span className="px-1.5 py-0.5 rounded bg-red-600 text-white text-[0.6rem]">
-                PRODUCTION
-              </span>
-            )}
-          </div>
-          <div className="grid grid-cols-3 gap-2">
-            <select
+        <SectionPanel
+          title="Target (To Update)"
+          actions={
+            tgtConn?.environment === "production" ? (
+              <Badge variant="destructive">PRODUCTION</Badge>
+            ) : undefined
+          }
+          bodyClassName="grid grid-cols-1 gap-2 sm:grid-cols-3 p-3"
+        >
+          <div className="space-y-1">
+            <Label>Connection</Label>
+            <Combobox
+              size="sm"
+              options={sqlConnectionOptions}
               value={tgtConnId}
-              onChange={(e) => {
-                setTgtConnId(e.target.value);
-                initConn(e.target.value, false);
+              onValueChange={(val) => {
+                setTgtConnId(val);
+                initConn(val, false);
               }}
-              className="h-7 px-2 rounded border border-zinc-300 dark:border-[#3b3d44] bg-white dark:bg-[#1e1f22]"
-            >
-              <option value="">Select Connection</option>
-              {sqlConns.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name} ({c.engine})
-                </option>
-              ))}
-            </select>
-            <select
+              placeholder="Select connection..."
+              searchPlaceholder="Search connections..."
+              emptyText="No connections found."
+            />
+          </div>
+          <div className="space-y-1">
+            <Label>Database</Label>
+            <Combobox
+              size="sm"
+              options={tgtDatabaseOptions}
               value={effTgtDb}
-              onChange={async (e) => {
-                const nextDb = e.target.value;
+              onValueChange={async (nextDb) => {
                 setTgtDb(nextDb);
                 if (!tgtConnId || !nextDb) return;
                 if (tgtConn?.engine === "postgres" || tgtConn?.engine === "mssql") {
@@ -474,60 +543,65 @@ export const SyncWizard: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
                   await loadObjects(tgtConnId, nextDb, nextDb);
                 }
               }}
-              className="h-7 px-2 rounded border border-zinc-300 dark:border-[#3b3d44] bg-white dark:bg-[#1e1f22]"
-            >
-              {tgtDbs.map((d) => (
-                <option key={d.name} value={d.name}>
-                  {d.name}
-                </option>
-              ))}
-            </select>
-            <select
-              value={effTgtSchema}
-              onChange={(e) => setTgtSchema(e.target.value)}
-              className="h-7 px-2 rounded border border-zinc-300 dark:border-[#3b3d44] bg-white dark:bg-[#1e1f22]"
-            >
-              {tgtSchemas.length > 0 ? (
-                tgtSchemas.map((s) => (
-                  <option key={s.name} value={s.name}>
-                    {s.name}
-                  </option>
-                ))
-              ) : (
-                <option value={effTgtSchema}>{effTgtSchema || "default"}</option>
-              )}
-            </select>
+              placeholder="Database..."
+              searchPlaceholder="Search databases..."
+              emptyText="No databases found."
+              disabled={!tgtConnId}
+            />
           </div>
-        </div>
+          <div className="space-y-1">
+            <Label>Schema</Label>
+            <Combobox
+              size="sm"
+              options={tgtSchemaOptions}
+              value={effTgtSchema}
+              onValueChange={setTgtSchema}
+              placeholder="Schema..."
+              searchPlaceholder="Search schemas..."
+              emptyText="No schemas."
+              disabled={!tgtConnId || !effTgtDb}
+            />
+          </div>
+        </SectionPanel>
       </div>
 
       {/* Banners */}
       {error && (
-        <div className="mx-4 mt-2 p-2.5 rounded bg-red-500/10 border border-red-500/30 text-red-400 flex items-center gap-2 shrink-0">
-          <XCircle className="w-4 h-4 shrink-0" />
-          <span className="truncate">{error}</span>
+        <div className="mx-4 mt-2 flex items-center justify-between gap-2 rounded-[var(--radius-sm)] border border-[var(--status-danger)]/30 bg-[var(--status-danger-subtle)] px-3 py-2 text-[var(--status-danger-text)] shrink-0">
+          <div className="flex min-w-0 items-center gap-2">
+            <XCircle className="size-4 shrink-0" />
+            <span className="truncate font-mono">{error}</span>
+          </div>
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            onClick={() => setError(null)}
+          >
+            Dismiss
+          </Button>
         </div>
       )}
       {execResult && (
         <div
-          className={`mx-4 mt-2 p-2.5 rounded border flex items-center justify-between shrink-0 ${
+          className={`mx-4 mt-2 flex items-center justify-between gap-2 rounded-[var(--radius-sm)] border px-3 py-2 shrink-0 ${
             execResult.ok
-              ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-400"
-              : "bg-red-500/10 border-red-500/30 text-red-400"
+              ? "border-[var(--status-success)]/30 bg-[var(--status-success-subtle)] text-[var(--status-success-text)]"
+              : "border-[var(--status-danger)]/30 bg-[var(--status-danger-subtle)] text-[var(--status-danger-text)]"
           }`}
         >
           <div className="flex items-center gap-2">
             {execResult.ok ? (
-              <CheckCircle2 className="w-4 h-4" />
+              <CheckCircle2 className="size-4 shrink-0" />
             ) : (
-              <XCircle className="w-4 h-4" />
+              <XCircle className="size-4 shrink-0" />
             )}
-            <span>
+            <span className="font-medium">
               {execResult.summary} ({execResult.durationMs} ms)
             </span>
           </div>
           {execResult.errors.length > 0 && (
-            <span className="text-[0.7rem] truncate max-w-md">
+            <span className="max-w-md truncate font-mono text-[11px]">
               {execResult.errors[0]}
             </span>
           )}
@@ -536,16 +610,19 @@ export const SyncWizard: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
 
       {/* Main Content Area */}
       {mode === "structure" ? (
-        <div className="flex-1 grid grid-cols-1 lg:grid-cols-2 min-h-0 overflow-hidden">
+        <div className="grid min-h-0 flex-1 grid-cols-1 overflow-hidden lg:grid-cols-2">
           {/* Left: Visual Schema Diff Tree */}
-          <div className="border-r border-zinc-200 dark:border-[#32343a] flex flex-col min-h-0 overflow-hidden">
-            <div className="px-3 py-2 border-b border-zinc-200 dark:border-[#32343a] bg-zinc-50 dark:bg-[#23252a] flex items-center justify-between">
-              <span className="font-semibold">
+          <div className="flex min-h-0 flex-col overflow-hidden border-r border-[var(--border-subtle)]">
+            <div className="flex items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--surface-panel)] px-3 py-2">
+              <span className="font-semibold text-[var(--text-primary)]">
                 Schema Diff {structPlan ? `— ${structPlan.summary}` : ""}
               </span>
               {structPlan && (
-                <div className="flex items-center gap-2">
-                  <button
+                <div className="flex items-center gap-1">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="xs"
                     onClick={() =>
                       setSelectedStructTables(
                         new Set(
@@ -555,29 +632,28 @@ export const SyncWizard: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
                         )
                       )
                     }
-                    className="text-indigo-400 hover:underline cursor-pointer"
                   >
                     Select Changed
-                  </button>
-                  <button
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="xs"
                     onClick={() => setSelectedStructTables(new Set())}
-                    className="text-zinc-400 hover:underline cursor-pointer"
                   >
                     None
-                  </button>
+                  </Button>
                 </div>
               )}
             </div>
-            <div className="flex-1 overflow-y-auto p-2 space-y-1.5">
+            <div className="flex-1 overflow-y-auto p-2.5 space-y-1.5">
               {!structPlan ? (
-                <div className="h-full flex flex-col items-center justify-center text-zinc-500 gap-2 p-6 text-center">
-                  <GitCompare className="w-8 h-8 opacity-40" />
-                  <p>
-                    Choose Source & Target connections above and click{" "}
-                    <strong>Compare</strong> to inspect table, column, index, and
-                    foreign key differences.
-                  </p>
-                </div>
+                <EmptyState
+                  className="h-full"
+                  icon={<GitCompare />}
+                  title="Ready to compare schemas"
+                  description="Choose Source & Target connections above and click Compare to inspect table, column, index, and foreign key differences."
+                />
               ) : (
                 structPlan.tables.map((t) => {
                   const isOpen = expandedTables.has(t.tableName);
@@ -585,43 +661,43 @@ export const SyncWizard: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
                   return (
                     <div
                       key={t.tableName}
-                      className="rounded border border-zinc-200 dark:border-[#35373c] bg-zinc-50/50 dark:bg-[#23252a]"
+                      className="rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--surface-card)]"
                     >
-                      <div className="px-2.5 py-1.5 flex items-center gap-2">
-                        <input
-                          type="checkbox"
+                      <div className="flex items-center gap-2 px-2.5 py-1.5">
+                        <Checkbox
                           checked={checked}
                           disabled={t.ddlStatements.length === 0}
-                          onChange={(e) => {
+                          onCheckedChange={(v) => {
                             const next = new Set(selectedStructTables);
-                            if (e.target.checked) next.add(t.tableName);
+                            if (v === true) next.add(t.tableName);
                             else next.delete(t.tableName);
                             setSelectedStructTables(next);
                           }}
                         />
                         <button
+                          type="button"
                           onClick={() => {
                             const next = new Set(expandedTables);
                             if (isOpen) next.delete(t.tableName);
                             else next.add(t.tableName);
                             setExpandedTables(next);
                           }}
-                          className="flex items-center gap-1.5 flex-1 text-left cursor-pointer"
+                          className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left"
                         >
                           {isOpen ? (
-                            <ChevronDown className="w-3.5 h-3.5 text-zinc-400" />
+                            <ChevronDown className="size-3.5 shrink-0 text-[var(--text-muted)]" />
                           ) : (
-                            <ChevronRight className="w-3.5 h-3.5 text-zinc-400" />
+                            <ChevronRight className="size-3.5 shrink-0 text-[var(--text-muted)]" />
                           )}
-                          <Table2 className="w-3.5 h-3.5 text-sky-400" />
-                          <span className="font-mono font-medium">{t.tableName}</span>
+                          <Table2 className="size-3.5 shrink-0 text-[var(--accent-text)]" />
+                          <span className="truncate font-mono font-medium text-[var(--text-primary)]">
+                            {t.tableName}
+                          </span>
                         </button>
-                        <span
-                          className={`px-1.5 py-0.5 rounded border text-[0.65rem] uppercase font-semibold ${STATUS_BADGE[t.status]}`}
-                        >
+                        <Badge variant={STATUS_VARIANT[t.status]} className="uppercase">
                           {t.status}
-                        </span>
-                        <span className="text-[0.68rem] text-zinc-500">
+                        </Badge>
+                        <span className="font-mono text-[11px] text-[var(--text-muted)] tabular-nums">
                           {t.ddlStatements.length} DDL
                         </span>
                       </div>
@@ -629,21 +705,21 @@ export const SyncWizard: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
                         (t.columnDiffs.length > 0 ||
                           t.indexDiffs.length > 0 ||
                           t.fkDiffs.length > 0) && (
-                          <div className="px-7 pb-2 pt-1 border-t border-zinc-200 dark:border-[#32343a] space-y-1 text-[0.72rem]">
+                          <div className="space-y-1 border-t border-[var(--border-subtle)] px-7 pb-2 pt-1.5 text-[11px]">
                             {t.columnDiffs.map((c) => (
                               <div
                                 key={`c-${c.name}`}
                                 className="flex items-center justify-between gap-2"
                               >
-                                <span className="font-mono">
+                                <span className="font-mono text-[var(--text-primary)]">
                                   COL <strong>{c.name}</strong>
                                 </span>
-                                <span className="text-zinc-400 truncate">{c.details}</span>
-                                <span
-                                  className={`px-1 rounded border text-[0.6rem] uppercase ${STATUS_BADGE[c.status]}`}
-                                >
-                                  {c.status}
+                                <span className="truncate text-[var(--text-secondary)]">
+                                  {c.details}
                                 </span>
+                                <Badge variant={STATUS_VARIANT[c.status]} className="uppercase">
+                                  {c.status}
+                                </Badge>
                               </div>
                             ))}
                             {t.indexDiffs.map((i) => (
@@ -651,15 +727,15 @@ export const SyncWizard: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
                                 key={`i-${i.name}`}
                                 className="flex items-center justify-between gap-2"
                               >
-                                <span className="font-mono text-purple-400">
+                                <span className="font-mono text-[var(--accent-text)]">
                                   IDX {i.name}
                                 </span>
-                                <span className="text-zinc-400 truncate">{i.details}</span>
-                                <span
-                                  className={`px-1 rounded border text-[0.6rem] uppercase ${STATUS_BADGE[i.status]}`}
-                                >
-                                  {i.status}
+                                <span className="truncate text-[var(--text-secondary)]">
+                                  {i.details}
                                 </span>
+                                <Badge variant={STATUS_VARIANT[i.status]} className="uppercase">
+                                  {i.status}
+                                </Badge>
                               </div>
                             ))}
                             {t.fkDiffs.map((f) => (
@@ -667,17 +743,15 @@ export const SyncWizard: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
                                 key={`f-${f.name}`}
                                 className="flex items-center justify-between gap-2"
                               >
-                                <span className="font-mono text-amber-400">
+                                <span className="font-mono text-[var(--status-warning-text)]">
                                   FK {f.name}
                                 </span>
-                                <span className="text-zinc-400 truncate">
+                                <span className="truncate text-[var(--text-secondary)]">
                                   {f.sourceSummary || f.targetSummary}
                                 </span>
-                                <span
-                                  className={`px-1 rounded border text-[0.6rem] uppercase ${STATUS_BADGE[f.status]}`}
-                                >
+                                <Badge variant={STATUS_VARIANT[f.status]} className="uppercase">
                                   {f.status}
-                                </span>
+                                </Badge>
                               </div>
                             ))}
                           </div>
@@ -690,34 +764,34 @@ export const SyncWizard: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
           </div>
 
           {/* Right: Generated Migration DDL Script */}
-          <div className="flex flex-col min-h-0 overflow-hidden">
-            <div className="px-3 py-2 border-b border-zinc-200 dark:border-[#32343a] bg-zinc-50 dark:bg-[#23252a] flex items-center justify-between">
-              <span className="font-semibold">Migration DDL Preview</span>
-              <button
-                onClick={() =>
-                  navigator.clipboard?.writeText(activeStatements.join("\n"))
-                }
-                disabled={activeStatements.length === 0}
-                className="flex items-center gap-1 text-zinc-400 hover:text-zinc-200 disabled:opacity-40 cursor-pointer"
-              >
-                <Copy className="w-3.5 h-3.5" /> Copy SQL
-              </button>
-            </div>
-            <pre className="flex-1 overflow-auto p-3 font-mono text-[0.75rem] bg-[#1e1f22] text-emerald-300 whitespace-pre-wrap">
-              {activeStatements.length > 0
-                ? activeStatements.join("\n\n")
-                : "-- No migration statements selected."}
-            </pre>
+          <div className="flex min-h-0 flex-col overflow-hidden">
+            <CodePreview
+              title="Migration DDL Preview"
+              language="sql"
+              code={
+                activeStatements.length > 0
+                  ? activeStatements.join("\n\n")
+                  : "-- No migration statements selected."
+              }
+              copyable={activeStatements.length > 0}
+              className="flex h-full flex-col rounded-none border-0"
+              maxHeightClassName="flex-1 min-h-0 max-h-none"
+            />
           </div>
         </div>
       ) : (
         /* Data Sync View */
-        <div className="flex-1 grid grid-cols-1 lg:grid-cols-[280px_1fr] min-h-0 overflow-hidden">
+        <div className="grid min-h-0 flex-1 grid-cols-1 overflow-hidden lg:grid-cols-[280px_1fr]">
           {/* Table selector + custom keys */}
-          <div className="border-r border-zinc-200 dark:border-[#32343a] flex flex-col min-h-0 overflow-hidden">
-            <div className="px-3 py-2 border-b border-zinc-200 dark:border-[#32343a] bg-zinc-50 dark:bg-[#23252a] flex items-center justify-between">
-              <span className="font-semibold">Tables ({srcTables.length})</span>
-              <button
+          <div className="flex min-h-0 flex-col overflow-hidden border-r border-[var(--border-subtle)]">
+            <div className="flex items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--surface-panel)] px-3 py-2">
+              <span className="font-semibold text-[var(--text-primary)]">
+                Tables ({srcTables.length})
+              </span>
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
                 onClick={() =>
                   setSelectedDataTables(
                     selectedDataTables.size === srcTables.length
@@ -725,10 +799,9 @@ export const SyncWizard: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
                       : new Set(srcTables.map((t) => t.name))
                   )
                 }
-                className="text-indigo-400 hover:underline cursor-pointer"
               >
                 {selectedDataTables.size === srcTables.length ? "None" : "All"}
-              </button>
+              </Button>
             </div>
             <div className="flex-1 overflow-y-auto p-2 space-y-1.5">
               {srcTables.map((t) => {
@@ -736,23 +809,26 @@ export const SyncWizard: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
                 return (
                   <div
                     key={t.name}
-                    className="p-2 rounded border border-zinc-200 dark:border-[#35373c] bg-zinc-50/50 dark:bg-[#23252a] space-y-1"
+                    className="space-y-1.5 rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--surface-card)] p-2"
                   >
-                    <label className="flex items-center gap-2 cursor-pointer">
-                      <input
-                        type="checkbox"
+                    <label className="flex cursor-pointer items-center gap-2">
+                      <Checkbox
                         checked={checked}
-                        onChange={(e) => {
+                        onCheckedChange={(v) => {
                           const next = new Set(selectedDataTables);
-                          if (e.target.checked) next.add(t.name);
+                          if (v === true) next.add(t.name);
                           else next.delete(t.name);
                           setSelectedDataTables(next);
                         }}
                       />
-                      <span className="font-mono font-medium truncate">{t.name}</span>
+                      <span className="truncate font-mono font-medium text-[var(--text-primary)]">
+                        {t.name}
+                      </span>
                     </label>
                     {checked && (
-                      <input
+                      <Input
+                        inputSize="xs"
+                        mono
                         value={customKeys[t.name] ?? ""}
                         onChange={(e) =>
                           setCustomKeys((prev) => ({
@@ -761,7 +837,6 @@ export const SyncWizard: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
                           }))
                         }
                         placeholder="Key cols (blank = auto PK)"
-                        className="w-full h-6 px-1.5 rounded border border-zinc-300 dark:border-[#3b3d44] bg-white dark:bg-[#1e1f22] text-[0.7rem]"
                       />
                     )}
                   </div>
@@ -771,100 +846,109 @@ export const SyncWizard: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
           </div>
 
           {/* Data diff results & row inspector */}
-          <div className="flex flex-col min-h-0 overflow-hidden">
+          <div className="flex min-h-0 flex-col overflow-hidden">
             {!dataPlan ? (
-              <div className="flex-1 flex flex-col items-center justify-center text-zinc-500 gap-2 p-6 text-center">
-                <GitCompare className="w-8 h-8 opacity-40" />
-                <p>
-                  Select tables on the left and click <strong>Compare</strong> to
-                  compute streaming row-hash differences (Inserts / Updates / Deletes).
-                </p>
-              </div>
+              <EmptyState
+                className="flex-1"
+                icon={<GitCompare />}
+                title="Ready to compare table data"
+                description="Select tables on the left and click Compare to compute streaming row-hash differences (Inserts / Updates / Deletes)."
+              />
             ) : (
               <>
-                <div className="px-3 py-2 border-b border-zinc-200 dark:border-[#32343a] bg-zinc-50 dark:bg-[#23252a] flex items-center justify-between gap-2 flex-wrap">
-                  <div className="flex items-center gap-2">
-                    <span className="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400 font-semibold">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--surface-panel)] px-3 py-2">
+                  <div className="flex items-center gap-1.5">
+                    <Badge variant="success" className="font-mono tabular-nums">
                       +{dataPlan.totalInserts} Inserts
-                    </span>
-                    <span className="px-2 py-0.5 rounded bg-amber-500/15 text-amber-400 font-semibold">
+                    </Badge>
+                    <Badge variant="warning" className="font-mono tabular-nums">
                       ~{dataPlan.totalUpdates} Updates
-                    </span>
-                    <span className="px-2 py-0.5 rounded bg-red-500/15 text-red-400 font-semibold">
+                    </Badge>
+                    <Badge variant="destructive" className="font-mono tabular-nums">
                       -{dataPlan.totalDeletes} Deletes
-                    </span>
+                    </Badge>
                   </div>
                   <div className="flex items-center gap-1 overflow-x-auto">
                     {dataPlan.tables.map((tb) => (
-                      <button
+                      <Button
                         key={tb.sourceTable}
+                        type="button"
+                        variant={activeDataTable === tb.sourceTable ? "default" : "secondary"}
+                        size="xs"
                         onClick={() => setActiveDataTable(tb.sourceTable)}
-                        className={`px-2 py-0.5 rounded font-mono cursor-pointer ${
-                          activeDataTable === tb.sourceTable
-                            ? "bg-indigo-600 text-white"
-                            : "bg-zinc-200 dark:bg-[#32343a] text-zinc-700 dark:text-zinc-300"
-                        }`}
+                        className="font-mono"
                       >
                         {tb.sourceTable} ({tb.inserts + tb.updates + tb.deletes})
-                      </button>
+                      </Button>
                     ))}
                   </div>
                 </div>
 
                 {currentDataDiff && (
-                  <div className="flex-1 grid grid-cols-1 xl:grid-cols-2 min-h-0 overflow-hidden">
-                    <div className="border-r border-zinc-200 dark:border-[#32343a] overflow-y-auto p-2 space-y-1.5">
+                  <div className="grid min-h-0 flex-1 grid-cols-1 overflow-hidden xl:grid-cols-2">
+                    <div className="overflow-y-auto border-r border-[var(--border-subtle)] p-2.5 space-y-2">
                       {currentDataDiff.error && (
-                        <div className="p-2 rounded bg-red-500/10 text-red-400">
+                        <div className="rounded-[var(--radius-sm)] border border-[var(--status-danger)]/30 bg-[var(--status-danger-subtle)] p-2 font-mono text-[var(--status-danger-text)]">
                           {currentDataDiff.error}
                         </div>
                       )}
                       {currentDataDiff.sampleDiffs.length === 0 ? (
-                        <div className="p-6 text-center text-zinc-500">
-                          Table is in sync ({currentDataDiff.unchanged} unchanged rows).
-                        </div>
+                        <EmptyState
+                          compact
+                          icon={<CheckCircle2 />}
+                          title="Table is in sync"
+                          description={`${currentDataDiff.unchanged} unchanged rows.`}
+                        />
                       ) : (
                         currentDataDiff.sampleDiffs.map((row, i) => (
                           <div
                             key={i}
-                            className="p-2 rounded border border-zinc-200 dark:border-[#35373c] bg-zinc-50 dark:bg-[#23252a] space-y-1"
+                            className="space-y-1.5 rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--surface-card)] p-2.5"
                           >
-                            <div className="flex items-center justify-between">
-                              <span
-                                className={`px-1.5 py-0.5 rounded text-[0.65rem] font-semibold uppercase ${
+                            <div className="flex items-center justify-between gap-2">
+                              <Badge
+                                variant={
                                   row.kind === "insert"
-                                    ? "bg-emerald-500/20 text-emerald-400"
+                                    ? "success"
                                     : row.kind === "update"
-                                    ? "bg-amber-500/20 text-amber-400"
-                                    : "bg-red-500/20 text-red-400"
-                                }`}
+                                    ? "warning"
+                                    : "destructive"
+                                }
+                                className="uppercase"
                               >
                                 {row.kind}
-                              </span>
-                              <span className="font-mono text-zinc-400 text-[0.7rem]">
+                              </Badge>
+                              <span className="truncate font-mono text-[11px] text-[var(--text-secondary)]">
                                 Key: {JSON.stringify(row.keyValues)}
                               </span>
                             </div>
                             {row.changedColumns.length > 0 && (
-                              <div className="text-[0.7rem] text-zinc-400">
+                              <div className="text-[11px] text-[var(--text-secondary)]">
                                 Changed:{" "}
-                                <span className="font-mono text-amber-300">
+                                <span className="font-mono text-[var(--status-warning-text)]">
                                   {row.changedColumns.join(", ")}
                                 </span>
                               </div>
                             )}
-                            <div className="font-mono text-[0.7rem] text-zinc-300 bg-[#1e1f22]/90 p-1.5 rounded overflow-x-auto">
+                            <div className="overflow-x-auto rounded-[var(--radius-xs)] border border-[var(--border-subtle)] bg-[var(--surface-code)] p-2 font-mono text-[11px] text-[var(--text-primary)]">
                               {row.sql}
                             </div>
                           </div>
                         ))
                       )}
                     </div>
-                    <pre className="overflow-auto p-3 font-mono text-[0.72rem] bg-[#1e1f22] text-emerald-300 whitespace-pre-wrap">
-                      {currentDataDiff.statements.length > 0
-                        ? currentDataDiff.statements.join("\n")
-                        : "-- No sync SQL statements for this table."}
-                    </pre>
+                    <CodePreview
+                      title="Sync SQL Statements"
+                      language="sql"
+                      code={
+                        currentDataDiff.statements.length > 0
+                          ? currentDataDiff.statements.join("\n")
+                          : "-- No sync SQL statements for this table."
+                      }
+                      copyable={currentDataDiff.statements.length > 0}
+                      className="flex h-full flex-col rounded-none border-0"
+                      maxHeightClassName="flex-1 min-h-0 max-h-none"
+                    />
                   </div>
                 )}
               </>

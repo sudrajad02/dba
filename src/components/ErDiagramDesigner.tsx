@@ -19,6 +19,29 @@ import {
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
+import {
+  Badge,
+  Button,
+  Checkbox,
+  CodePreview,
+  Combobox,
+  Dialog,
+  DialogBody,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  EmptyState,
+  Input,
+  Label,
+  SegmentedControl,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui";
 import { api, formatApiError } from "../lib/tauri";
 import { exportPngNative, exportSvgNative } from "../lib/nativeExport";
 import { useWorkbenchStore, type WorkbenchTab } from "../store/useWorkbenchStore";
@@ -230,10 +253,10 @@ const ErTableCard = React.memo<ErTableCardProps>(
           contain: "layout style",
         }}
         onPointerDown={handlePointerDown}
-        className={`absolute rounded-md overflow-hidden bg-[#23252a] shadow-lg border ${
+        className={`absolute rounded-[var(--radius-md)] overflow-hidden bg-[var(--surface-card)] shadow-lg border ${
           isSelected
-            ? "border-pink-500 ring-2 ring-pink-500/40 z-20"
-            : "border-[#3a3c44] z-10"
+            ? "border-[var(--accent)] ring-2 ring-[var(--accent)]/35 z-20"
+            : "border-[var(--border-default)] z-10"
         }`}
       >
         <div
@@ -247,7 +270,7 @@ const ErTableCard = React.memo<ErTableCardProps>(
             </span>
           )}
         </div>
-        <div className="py-1 divide-y divide-zinc-800/70">
+        <div className="py-1 divide-y divide-[var(--border-subtle)]">
           {table.columns.map((c, idx) => (
             <div
               key={`${c.name}-${idx}`}
@@ -255,21 +278,23 @@ const ErTableCard = React.memo<ErTableCardProps>(
             >
               <div className="flex items-center gap-1.5 min-w-0">
                 {c.isPrimaryKey ? (
-                  <KeyRound className="w-3 h-3 text-amber-400 shrink-0" />
+                  <KeyRound className="w-3 h-3 text-[var(--status-warning-text)] shrink-0" />
                 ) : fkCols?.has(c.name) ? (
-                  <Link2 className="w-3 h-3 text-indigo-400 shrink-0" />
+                  <Link2 className="w-3 h-3 text-[var(--accent-text)] shrink-0" />
                 ) : (
                   <span className="w-3 inline-block shrink-0" />
                 )}
                 <span
                   className={`font-mono truncate ${
-                    c.isPrimaryKey ? "text-amber-200 font-semibold" : "text-zinc-200"
+                    c.isPrimaryKey
+                      ? "text-[var(--status-warning-text)] font-semibold"
+                      : "text-[var(--text-primary)]"
                   }`}
                 >
                   {c.name}
                 </span>
               </div>
-              <span className="font-mono text-[0.66rem] text-zinc-400 shrink-0">
+              <span className="font-mono text-[0.66rem] text-[var(--text-muted)] shrink-0">
                 {c.dataType}
                 {c.length ? `(${c.length})` : ""}
                 {c.nullable ? "?" : ""}
@@ -330,7 +355,7 @@ const ErRelationshipLayer = React.memo<ErRelationshipLayerProps>(
             height="20"
             patternUnits="userSpaceOnUse"
           >
-            <circle cx="1" cy="1" r="1" fill="rgba(255,255,255,0.08)" />
+            <circle cx="1" cy="1" r="1" fill="var(--border-strong)" fillOpacity="0.45" />
           </pattern>
           <marker
             id={`${patternId}-crow-many`}
@@ -343,7 +368,7 @@ const ErRelationshipLayer = React.memo<ErRelationshipLayerProps>(
           >
             <path
               d="M 0 6 L 12 1 M 0 6 L 12 6 M 0 6 L 12 11"
-              stroke="#818cf8"
+              stroke="var(--accent)"
               strokeWidth="1.5"
               fill="none"
             />
@@ -359,7 +384,7 @@ const ErRelationshipLayer = React.memo<ErRelationshipLayerProps>(
           >
             <path
               d="M 5 1 L 5 11 M 8 1 L 8 11"
-              stroke="#818cf8"
+              stroke="var(--accent)"
               strokeWidth="1.5"
               fill="none"
             />
@@ -418,7 +443,7 @@ const ErRelationshipLayer = React.memo<ErRelationshipLayerProps>(
                 }}
                 d={geom.d}
                 fill="none"
-                stroke={isSel ? "#f472b6" : "#818cf8"}
+                stroke={isSel ? "#ec4899" : "var(--accent)"}
                 strokeWidth={isSel ? 3 : 2}
                 markerStart={startMarker}
                 markerEnd={endMarker}
@@ -433,8 +458,8 @@ const ErRelationshipLayer = React.memo<ErRelationshipLayerProps>(
                 width="44"
                 height="18"
                 rx="4"
-                fill="#1e1f22"
-                stroke={isSel ? "#f472b6" : "#4f46e5"}
+                fill="var(--surface-card)"
+                stroke={isSel ? "#ec4899" : "var(--accent-border)"}
                 strokeWidth="1"
               />
               <text
@@ -445,7 +470,7 @@ const ErRelationshipLayer = React.memo<ErRelationshipLayerProps>(
                 x={geom.textX}
                 y={geom.textY}
                 textAnchor="middle"
-                fill="#e0e7ff"
+                fill="var(--text-primary)"
                 fontSize="10"
                 fontFamily="monospace"
               >
@@ -1210,174 +1235,210 @@ export const ErDiagramDesigner: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
   }, [model.tables]);
 
   return (
-    <div className="h-full flex flex-col bg-white dark:bg-[#1e1f22] text-xs overflow-hidden">
+    <div className="h-full flex flex-col bg-[var(--surface-canvas)] text-[var(--text-primary)] text-xs overflow-hidden">
       {/* Top Toolbar */}
-      <div className="px-3 py-2 border-b border-zinc-200 dark:border-[#32343a] bg-zinc-50 dark:bg-[#25262a] flex items-center justify-between gap-2 flex-wrap shrink-0">
+      <div className="px-3 py-2 border-b border-[var(--border-subtle)] bg-[var(--surface-panel)] flex items-center justify-between gap-2 flex-wrap shrink-0">
         <div className="flex items-center gap-2 flex-wrap">
-          <Network className="w-4 h-4 text-pink-400" />
-          <input
+          <Network className="w-4 h-4 text-[var(--accent-text)] shrink-0" />
+          <Input
+            inputSize="sm"
             value={model.name}
             onChange={(e) => setModel((m) => ({ ...m, name: e.target.value }))}
-            className="h-7 px-2 w-44 rounded border border-zinc-300 dark:border-[#3b3d44] bg-white dark:bg-[#1e1f22] font-semibold"
+            className="w-44 font-semibold"
+            aria-label="ER Model Name"
           />
-          <select
+          <Combobox
+            size="sm"
             value={connId}
-            onChange={(e) => {
-              setConnId(e.target.value);
-              initConn(e.target.value);
+            onValueChange={(v) => {
+              setConnId(v);
+              initConn(v);
             }}
-            className="h-7 px-2 rounded border border-zinc-300 dark:border-[#3b3d44] bg-white dark:bg-[#1e1f22]"
-          >
-            <option value="">Connection...</option>
-            {sqlConns.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
-              </option>
-            ))}
-          </select>
+            options={sqlConns.map((c) => ({
+              value: c.id,
+              label: c.name,
+              badge: c.engine,
+            }))}
+            placeholder="Connection..."
+            searchPlaceholder="Search connections..."
+            emptyText="No SQL connections."
+            className="w-44"
+            ariaLabel="Connection"
+          />
           {dbs.length > 0 && (
-            <select
+            <Combobox
+              size="sm"
               value={effDb}
-              onChange={(e) => setDatabase(e.target.value)}
-              className="h-7 px-2 rounded border border-zinc-300 dark:border-[#3b3d44] bg-white dark:bg-[#1e1f22]"
-            >
-              {dbs.map((d) => (
-                <option key={d.name} value={d.name}>
-                  {d.name}
-                </option>
-              ))}
-            </select>
+              onValueChange={(v) => setDatabase(v)}
+              options={dbs.map((d) => ({ value: d.name, label: d.name }))}
+              placeholder="Database..."
+              searchPlaceholder="Search databases..."
+              emptyText="No databases."
+              className="w-36"
+              ariaLabel="Database"
+            />
           )}
           {schemas.length > 0 && (
-            <select
+            <Combobox
+              size="sm"
               value={effSchema}
-              onChange={(e) => setSchema(e.target.value)}
-              className="h-7 px-2 rounded border border-zinc-300 dark:border-[#3b3d44] bg-white dark:bg-[#1e1f22]"
-            >
-              {schemas.map((s) => (
-                <option key={s.name} value={s.name}>
-                  {s.name}
-                </option>
-              ))}
-            </select>
+              onValueChange={(v) => setSchema(v)}
+              options={schemas.map((s) => ({ value: s.name, label: s.name }))}
+              placeholder="Schema..."
+              searchPlaceholder="Search schemas..."
+              emptyText="No schemas."
+              className="w-32"
+              ariaLabel="Schema"
+            />
           )}
-          <button
+          <Button
+            size="sm"
+            variant="default"
+            loading={loading}
             onClick={handleReverseEngineer}
             disabled={loading || !connId}
-            className="h-7 px-2.5 rounded bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white font-medium flex items-center gap-1 cursor-pointer"
           >
-            <Database className="w-3.5 h-3.5" />
+            {!loading && <Database />}
             <span>{loading ? "Loading..." : "Reverse Engineer"}</span>
-          </button>
+          </Button>
         </div>
 
         <div className="flex items-center gap-1.5 flex-wrap">
-          <button
-            onClick={handleAddTable}
-            className="h-7 px-2 rounded border border-zinc-300 dark:border-[#3b3d44] hover:bg-zinc-200 dark:hover:bg-[#32343a] flex items-center gap-1 cursor-pointer"
-          >
-            <Plus className="w-3.5 h-3.5 text-emerald-400" /> Table
-          </button>
-          <button
-            onClick={handleAddRelationship}
-            className="h-7 px-2 rounded border border-zinc-300 dark:border-[#3b3d44] hover:bg-zinc-200 dark:hover:bg-[#32343a] flex items-center gap-1 cursor-pointer"
-          >
-            <Link2 className="w-3.5 h-3.5 text-sky-400" /> Relation
-          </button>
-          <button
-            onClick={handleAutoLayout}
-            className="h-7 px-2 rounded border border-zinc-300 dark:border-[#3b3d44] hover:bg-zinc-200 dark:hover:bg-[#32343a] flex items-center gap-1 cursor-pointer"
-          >
-            <LayoutGrid className="w-3.5 h-3.5" /> Auto-Layout
-          </button>
-          <button
+          <Button size="sm" variant="outline" onClick={handleAddTable}>
+            <Plus className="text-[var(--status-success-text)]" />
+            <span>Table</span>
+          </Button>
+          <Button size="sm" variant="outline" onClick={handleAddRelationship}>
+            <Link2 className="text-[var(--status-info-text)]" />
+            <span>Relation</span>
+          </Button>
+          <Button size="sm" variant="outline" onClick={handleAutoLayout}>
+            <LayoutGrid />
+            <span>Auto-Layout</span>
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
             onClick={() => handleForwardEngineer(model.engine)}
-            className="h-7 px-2 rounded border border-zinc-300 dark:border-[#3b3d44] hover:bg-zinc-200 dark:hover:bg-[#32343a] flex items-center gap-1 cursor-pointer"
           >
-            <Code2 className="w-3.5 h-3.5 text-amber-400" /> Forward SQL
-          </button>
-          <button
+            <Code2 className="text-[var(--status-warning-text)]" />
+            <span>Forward SQL</span>
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
             onClick={handleSyncToDb}
             disabled={!connId || model.tables.length === 0}
-            className="h-7 px-2 rounded border border-zinc-300 dark:border-[#3b3d44] hover:bg-zinc-200 dark:hover:bg-[#32343a] disabled:opacity-40 flex items-center gap-1 cursor-pointer"
           >
-            <GitCompare className="w-3.5 h-3.5 text-orange-400" /> Sync to DB
-          </button>
-          <button
+            <GitCompare className="text-[var(--status-warning-text)]" />
+            <span>Sync to DB</span>
+          </Button>
+          <Button
+            size="sm"
+            variant="default"
             onClick={handleSaveModel}
-            className="h-7 px-2 rounded bg-emerald-600 hover:bg-emerald-500 text-white flex items-center gap-1 cursor-pointer"
+            className="bg-[var(--status-success)] hover:bg-[var(--status-success)]/90 text-white"
           >
-            <Save className="w-3.5 h-3.5" /> Save
-          </button>
-          <button
+            <Save />
+            <span>Save</span>
+          </Button>
+          <Button
+            size="sm"
+            variant={showModelsDrawer ? "secondary" : "outline"}
             onClick={() => setShowModelsDrawer((v) => !v)}
-            className="h-7 px-2 rounded border border-zinc-300 dark:border-[#3b3d44] hover:bg-zinc-200 dark:hover:bg-[#32343a] flex items-center gap-1 cursor-pointer"
           >
-            <FolderOpen className="w-3.5 h-3.5" /> Models ({savedModels.length})
-          </button>
-          <div className="flex items-center rounded border border-zinc-300 dark:border-[#3b3d44] overflow-hidden">
-            <button
+            <FolderOpen />
+            <span>Models</span>
+            <Badge variant="neutral" className="px-1 py-0 text-[10px]">
+              {savedModels.length}
+            </Badge>
+          </Button>
+          <div className="flex items-center rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--surface-input)] overflow-hidden">
+            <Button
+              size="sm"
+              variant="ghost"
               onClick={handleExportSvg}
               title="Export SVG"
-              className="h-7 px-2 hover:bg-zinc-200 dark:hover:bg-[#32343a] flex items-center gap-1 cursor-pointer"
+              className="rounded-none px-2"
             >
-              <Download className="w-3 h-3" /> SVG
-            </button>
-            <button
+              <Download className="size-3" />
+              <span>SVG</span>
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
               onClick={handleExportPng}
               title="Export PNG"
-              className="h-7 px-2 hover:bg-zinc-200 dark:hover:bg-[#32343a] flex items-center gap-1 border-l border-zinc-300 dark:border-[#3b3d44] cursor-pointer"
+              className="rounded-none px-2 border-l border-[var(--border-subtle)]"
             >
-              <FileImage className="w-3 h-3" /> PNG
-            </button>
-            <button
+              <FileImage className="size-3" />
+              <span>PNG</span>
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
               onClick={handleExportPdf}
               title="Export / Print PDF"
-              className="h-7 px-2 hover:bg-zinc-200 dark:hover:bg-[#32343a] flex items-center gap-1 border-l border-zinc-300 dark:border-[#3b3d44] cursor-pointer"
+              className="rounded-none px-2 border-l border-[var(--border-subtle)]"
             >
-              <Printer className="w-3 h-3" /> PDF
-            </button>
+              <Printer className="size-3" />
+              <span>PDF</span>
+            </Button>
           </div>
-          <div className="flex items-center rounded border border-zinc-300 dark:border-[#3b3d44] overflow-hidden">
-            <button
+          <div className="flex items-center rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--surface-input)] overflow-hidden">
+            <Button
+              size="icon-sm"
+              variant="ghost"
               onClick={() => zoomAtPoint(zoomRef.current - 0.15, undefined, undefined, true)}
               title="Zoom Out (Ctrl+-)"
-              className="h-7 px-1.5 hover:bg-zinc-200 dark:hover:bg-[#32343a] cursor-pointer"
+              className="rounded-none"
             >
-              <ZoomOut className="w-3.5 h-3.5" />
-            </button>
-            <button
+              <ZoomOut />
+            </Button>
+            <Button
               ref={zoomLabelRef}
+              size="sm"
+              variant="ghost"
               onClick={() => zoomAtPoint(1, undefined, undefined, true)}
               title="Reset zoom to 100% (Ctrl+0)"
-              className="h-7 px-1.5 font-mono text-[0.7rem] hover:bg-zinc-200 dark:hover:bg-[#32343a] cursor-pointer"
+              className="rounded-none px-1.5 font-mono text-[11px] tabular-nums"
             >
               {Math.round(zoom * 100)}%
-            </button>
-            <button
+            </Button>
+            <Button
+              size="icon-sm"
+              variant="ghost"
               onClick={() => zoomAtPoint(zoomRef.current + 0.15, undefined, undefined, true)}
               title="Zoom In (Ctrl++)"
-              className="h-7 px-1.5 hover:bg-zinc-200 dark:hover:bg-[#32343a] cursor-pointer"
+              className="rounded-none"
             >
-              <ZoomIn className="w-3.5 h-3.5" />
-            </button>
-            <button
+              <ZoomIn />
+            </Button>
+            <Button
+              size="icon-sm"
+              variant="ghost"
               onClick={handleFitToView}
               title="Fit to View"
-              className="h-7 px-1.5 border-l border-zinc-300 dark:border-[#3b3d44] hover:bg-zinc-200 dark:hover:bg-[#32343a] cursor-pointer"
+              className="rounded-none border-l border-[var(--border-subtle)]"
             >
-              <Maximize2 className="w-3.5 h-3.5" />
-            </button>
+              <Maximize2 />
+            </Button>
           </div>
         </div>
       </div>
 
       {error && (
-        <div className="mx-3 mt-2 p-2 rounded bg-red-500/10 border border-red-500/30 text-red-400 flex items-center justify-between">
+        <div className="mx-3 mt-2 px-3 py-2 rounded-[var(--radius-sm)] bg-[var(--status-danger-subtle)] border border-[var(--status-danger)]/30 text-[var(--status-danger-text)] flex items-center justify-between gap-2">
           <span>{error}</span>
-          <button onClick={() => setError(null)} className="cursor-pointer">
-            <X className="w-3.5 h-3.5" />
-          </button>
+          <Button
+            size="icon-xs"
+            variant="ghost"
+            onClick={() => setError(null)}
+            aria-label="Dismiss error"
+            className="text-[var(--status-danger-text)] hover:bg-[var(--status-danger-subtle)]"
+          >
+            <X />
+          </Button>
         </div>
       )}
 
@@ -1385,22 +1446,33 @@ export const ErDiagramDesigner: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
       <div className="flex-1 flex min-h-0 overflow-hidden relative">
         {/* Saved Models Drawer */}
         {showModelsDrawer && (
-          <div className="w-60 border-r border-zinc-200 dark:border-[#32343a] bg-zinc-50 dark:bg-[#23252a] p-2.5 overflow-y-auto shrink-0 space-y-2">
-            <div className="flex items-center justify-between font-semibold">
+          <div className="w-60 border-r border-[var(--border-subtle)] bg-[var(--surface-panel)] p-2.5 overflow-y-auto shrink-0 space-y-2">
+            <div className="flex items-center justify-between font-semibold text-[var(--text-primary)]">
               <span>Saved ER Models</span>
-              <button onClick={() => setShowModelsDrawer(false)}>
-                <X className="w-3.5 h-3.5" />
-              </button>
+              <Button
+                size="icon-xs"
+                variant="ghost"
+                onClick={() => setShowModelsDrawer(false)}
+                aria-label="Close saved models"
+              >
+                <X />
+              </Button>
             </div>
             {savedModels.length === 0 ? (
-              <div className="text-zinc-500 py-4 text-center">No saved models yet.</div>
+              <EmptyState
+                compact
+                icon={<FolderOpen />}
+                title="No saved models yet"
+                description="Save your ER model to access it here."
+              />
             ) : (
               savedModels.map((m) => (
                 <div
                   key={m.id}
-                  className="p-2 rounded border border-zinc-200 dark:border-[#35373c] bg-white dark:bg-[#1e1f22] flex items-center justify-between gap-1"
+                  className="p-2 rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--surface-card)] hover:border-[var(--border-strong)] flex items-center justify-between gap-1 transition-colors"
                 >
                   <button
+                    type="button"
                     onClick={() => {
                       setModel(m);
                       setSelectedTableId(null);
@@ -1409,20 +1481,25 @@ export const ErDiagramDesigner: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
                     }}
                     className="text-left flex-1 min-w-0 cursor-pointer"
                   >
-                    <div className="font-semibold truncate">{m.name}</div>
-                    <div className="text-[0.68rem] text-zinc-500">
+                    <div className="font-semibold text-[var(--text-primary)] truncate">
+                      {m.name}
+                    </div>
+                    <div className="text-[11px] text-[var(--text-muted)]">
                       {m.tables.length} tables · {m.relationships.length} rels
                     </div>
                   </button>
-                  <button
+                  <Button
+                    size="icon-xs"
+                    variant="ghost"
                     onClick={async () => {
                       await api.deleteErModel(m.id);
                       refreshSavedModels();
                     }}
-                    className="p-1 text-zinc-400 hover:text-red-400 cursor-pointer"
+                    aria-label={`Delete model ${m.name}`}
+                    className="text-[var(--text-muted)] hover:text-[var(--status-danger-text)]"
                   >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
+                    <Trash2 />
+                  </Button>
                 </div>
               ))
             )}
@@ -1432,19 +1509,16 @@ export const ErDiagramDesigner: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
         {/* Interactive 60fps Canvas */}
         <div
           ref={canvasRef}
-          className="flex-1 relative overflow-hidden bg-[#16171a] select-none cursor-grab active:cursor-grabbing touch-none"
+          className="flex-1 relative overflow-hidden bg-[var(--surface-canvas)] select-none cursor-grab active:cursor-grabbing touch-none"
           onPointerDown={handleCanvasPointerDown}
         >
           {model.tables.length === 0 && (
-            <div className="absolute inset-0 flex flex-col items-center justify-center text-zinc-500 gap-2 pointer-events-none z-10">
-              <Network className="w-10 h-10 opacity-30" />
-              <p className="text-sm font-medium text-zinc-400">
-                Visual ER Diagram Canvas
-              </p>
-              <p className="text-xs">
-                Click <strong>Reverse Engineer</strong> to pull a live schema, or{" "}
-                <strong>+ Table</strong> to model from scratch.
-              </p>
+            <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-10">
+              <EmptyState
+                icon={<Network />}
+                title="Visual ER Diagram Canvas"
+                description="Click Reverse Engineer to pull a live schema, or + Table to model from scratch."
+              />
             </div>
           )}
 
@@ -1485,12 +1559,16 @@ export const ErDiagramDesigner: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
 
         {/* Right Property Inspector for Selected Table or Relationship */}
         {(selectedTable || selectedRel) && (
-          <div className="w-80 border-l border-zinc-200 dark:border-[#32343a] bg-zinc-50 dark:bg-[#23252a] p-3 overflow-y-auto shrink-0 space-y-3">
+          <div className="w-80 border-l border-[var(--border-subtle)] bg-[var(--surface-panel)] p-3 overflow-y-auto shrink-0 space-y-3">
             {selectedTable && (
               <>
                 <div className="flex items-center justify-between">
-                  <span className="font-semibold text-sm">Table Inspector</span>
-                  <button
+                  <span className="font-semibold text-sm text-[var(--text-primary)]">
+                    Table Inspector
+                  </span>
+                  <Button
+                    size="xs"
+                    variant="destructive-outline"
                     onClick={() => {
                       setModel((m) => ({
                         ...m,
@@ -1503,43 +1581,48 @@ export const ErDiagramDesigner: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
                       }));
                       setSelectedTableId(null);
                     }}
-                    className="text-red-400 hover:text-red-300 flex items-center gap-1 cursor-pointer"
                   >
-                    <Trash2 className="w-3.5 h-3.5" /> Delete
-                  </button>
+                    <Trash2 />
+                    <span>Delete</span>
+                  </Button>
                 </div>
 
                 <div className="space-y-2">
-                  <label className="block">
-                    <span className="text-zinc-400 text-[0.68rem]">Table Name</span>
-                    <input
+                  <div className="space-y-1">
+                    <Label className="text-[11px]">Table Name</Label>
+                    <Input
+                      inputSize="sm"
+                      mono
                       value={selectedTable.name}
                       onChange={(e) => updateSelectedTable({ name: e.target.value })}
-                      className="mt-0.5 w-full h-7 px-2 rounded border border-zinc-300 dark:border-[#3b3d44] bg-white dark:bg-[#1e1f22] font-mono"
                     />
-                  </label>
+                  </div>
                   <div className="grid grid-cols-2 gap-2">
-                    <label className="block">
-                      <span className="text-zinc-400 text-[0.68rem]">Group</span>
-                      <input
+                    <div className="space-y-1">
+                      <Label className="text-[11px]">Group</Label>
+                      <Input
+                        inputSize="sm"
                         value={selectedTable.group ?? ""}
                         onChange={(e) =>
                           updateSelectedTable({ group: e.target.value || null })
                         }
                         placeholder="e.g. Billing"
-                        className="mt-0.5 w-full h-7 px-2 rounded border border-zinc-300 dark:border-[#3b3d44] bg-white dark:bg-[#1e1f22]"
                       />
-                    </label>
-                    <div>
-                      <span className="text-zinc-400 text-[0.68rem]">Color</span>
-                      <div className="mt-1 flex items-center gap-1">
+                    </div>
+                    <div className="space-y-1">
+                      <Label className="text-[11px]">Color</Label>
+                      <div className="pt-1 flex items-center gap-1.5">
                         {TABLE_COLORS.map((col) => (
                           <button
                             key={col}
+                            type="button"
                             onClick={() => updateSelectedTable({ color: col })}
                             style={{ backgroundColor: col }}
-                            className={`w-4 h-4 rounded-full cursor-pointer ${
-                              selectedTable.color === col ? "ring-2 ring-white" : ""
+                            aria-label={`Set color ${col}`}
+                            className={`w-4 h-4 rounded-full cursor-pointer transition-transform ${
+                              selectedTable.color === col
+                                ? "ring-2 ring-offset-1 ring-offset-[var(--surface-panel)] ring-[var(--text-primary)] scale-110"
+                                : "hover:scale-105"
                             }`}
                           />
                         ))}
@@ -1548,12 +1631,15 @@ export const ErDiagramDesigner: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
                   </div>
                 </div>
 
-                <div className="pt-2 border-t border-zinc-200 dark:border-[#32343a] space-y-2">
+                <div className="pt-2 border-t border-[var(--border-subtle)] space-y-2">
                   <div className="flex items-center justify-between">
-                    <span className="font-semibold">
-                      Columns ({selectedTable.columns.length})
+                    <span className="font-semibold text-[var(--text-primary)] flex items-center gap-1.5">
+                      <span>Columns</span>
+                      <Badge variant="neutral">{selectedTable.columns.length}</Badge>
                     </span>
-                    <button
+                    <Button
+                      size="xs"
+                      variant="ghost"
                       onClick={() =>
                         updateSelectedTable({
                           columns: [
@@ -1569,71 +1655,79 @@ export const ErDiagramDesigner: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
                           ],
                         })
                       }
-                      className="text-indigo-400 hover:underline flex items-center gap-0.5 cursor-pointer"
+                      className="text-[var(--accent-text)]"
                     >
-                      <Plus className="w-3 h-3" /> Add Column
-                    </button>
+                      <Plus />
+                      <span>Add Column</span>
+                    </Button>
                   </div>
                   <div className="space-y-1.5">
                     {selectedTable.columns.map((c, idx) => (
                       <div
                         key={idx}
-                        className="p-2 rounded border border-zinc-200 dark:border-[#35373c] bg-white dark:bg-[#1e1f22] space-y-1.5"
+                        className="p-2 rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--surface-card)] space-y-1.5"
                       >
                         <div className="flex items-center gap-1">
-                          <input
+                          <Input
+                            inputSize="xs"
+                            mono
                             value={c.name}
                             onChange={(e) => {
                               const cols = [...selectedTable.columns];
                               cols[idx] = { ...c, name: e.target.value };
                               updateSelectedTable({ columns: cols });
                             }}
-                            className="flex-1 h-6 px-1.5 rounded border border-zinc-300 dark:border-[#3b3d44] bg-transparent font-mono"
+                            className="flex-1"
                           />
-                          <button
+                          <Button
+                            size="icon-xs"
+                            variant="ghost"
                             onClick={() =>
                               updateSelectedTable({
                                 columns: selectedTable.columns.filter((_, i) => i !== idx),
                               })
                             }
-                            className="text-zinc-400 hover:text-red-400 cursor-pointer"
+                            aria-label={`Remove column ${c.name}`}
+                            className="text-[var(--text-muted)] hover:text-[var(--status-danger-text)]"
                           >
-                            <Trash2 className="w-3 h-3" />
-                          </button>
+                            <Trash2 />
+                          </Button>
                         </div>
-                        <div className="flex items-center gap-1.5">
-                          <input
+                        <div className="flex items-center gap-2">
+                          <Input
+                            inputSize="xs"
+                            mono
                             value={c.dataType}
                             onChange={(e) => {
                               const cols = [...selectedTable.columns];
                               cols[idx] = { ...c, dataType: e.target.value };
                               updateSelectedTable({ columns: cols });
                             }}
-                            className="flex-1 h-6 px-1.5 rounded border border-zinc-300 dark:border-[#3b3d44] bg-transparent font-mono text-[0.7rem]"
+                            className="flex-1"
                           />
-                          <label className="flex items-center gap-1 text-[0.68rem]">
-                            <input
-                              type="checkbox"
+                          <label className="flex items-center gap-1 text-[11px] text-[var(--text-secondary)] cursor-pointer select-none">
+                            <Checkbox
                               checked={c.isPrimaryKey}
-                              onChange={(e) => {
+                              onCheckedChange={(checked) => {
                                 const cols = [...selectedTable.columns];
-                                cols[idx] = { ...c, isPrimaryKey: e.target.checked };
+                                cols[idx] = { ...c, isPrimaryKey: checked === true };
                                 updateSelectedTable({ columns: cols });
                               }}
+                              className="size-3.5"
                             />
-                            PK
+                            <span>PK</span>
                           </label>
-                          <label className="flex items-center gap-1 text-[0.68rem]">
-                            <input
-                              type="checkbox"
+                          <label className="flex items-center gap-1 text-[11px] text-[var(--text-secondary)] cursor-pointer select-none">
+                            <Checkbox
                               checked={c.nullable}
-                              onChange={(e) => {
+                              onCheckedChange={(checked) => {
                                 const cols = [...selectedTable.columns];
-                                cols[idx] = { ...c, nullable: e.target.checked };
+                                cols[idx] = { ...c, nullable: checked === true };
                                 updateSelectedTable({ columns: cols });
                               }}
+                              className="size-3.5"
                             />
-                            Null
+                            <span>Null</span>
                           </label>
                         </div>
                       </div>
@@ -1646,8 +1740,12 @@ export const ErDiagramDesigner: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
             {selectedRel && (
               <>
                 <div className="flex items-center justify-between">
-                  <span className="font-semibold text-sm">Relationship Inspector</span>
-                  <button
+                  <span className="font-semibold text-sm text-[var(--text-primary)]">
+                    Relationship Inspector
+                  </span>
+                  <Button
+                    size="xs"
+                    variant="destructive-outline"
                     onClick={() => {
                       setModel((m) => ({
                         ...m,
@@ -1657,60 +1755,66 @@ export const ErDiagramDesigner: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
                       }));
                       setSelectedRelId(null);
                     }}
-                    className="text-red-400 hover:text-red-300 flex items-center gap-1 cursor-pointer"
                   >
-                    <Trash2 className="w-3.5 h-3.5" /> Delete
-                  </button>
+                    <Trash2 />
+                    <span>Delete</span>
+                  </Button>
                 </div>
 
-                <label className="block">
-                  <span className="text-zinc-400 text-[0.68rem]">Constraint Name</span>
-                  <input
+                <div className="space-y-1">
+                  <Label className="text-[11px]">Constraint Name</Label>
+                  <Input
+                    inputSize="sm"
+                    mono
                     value={selectedRel.name}
                     onChange={(e) => updateSelectedRel({ name: e.target.value })}
-                    className="mt-0.5 w-full h-7 px-2 rounded border border-zinc-300 dark:border-[#3b3d44] bg-white dark:bg-[#1e1f22] font-mono"
                   />
-                </label>
+                </div>
 
-                <label className="block">
-                  <span className="text-zinc-400 text-[0.68rem]">Cardinality</span>
-                  <select
+                <div className="space-y-1">
+                  <Label className="text-[11px]">Cardinality</Label>
+                  <Select
                     value={selectedRel.cardinality}
-                    onChange={(e) =>
+                    onValueChange={(v) =>
                       updateSelectedRel({
-                        cardinality: e.target.value as ErCardinality,
+                        cardinality: v as ErCardinality,
                       })
                     }
-                    className="mt-0.5 w-full h-7 px-2 rounded border border-zinc-300 dark:border-[#3b3d44] bg-white dark:bg-[#1e1f22]"
                   >
-                    <option value="one_to_one">1 : 1 (One to One)</option>
-                    <option value="one_to_many">N : 1 (Many to One / 1:N)</option>
-                    <option value="many_to_many">N : M (Many to Many)</option>
-                  </select>
-                </label>
+                    <SelectTrigger size="sm">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="one_to_one">1 : 1 (One to One)</SelectItem>
+                      <SelectItem value="one_to_many">
+                        N : 1 (Many to One / 1:N)
+                      </SelectItem>
+                      <SelectItem value="many_to_many">N : M (Many to Many)</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
 
                 <div className="grid grid-cols-2 gap-2">
-                  <label className="block">
-                    <span className="text-zinc-400 text-[0.68rem]">Source Table</span>
-                    <select
+                  <div className="space-y-1">
+                    <Label className="text-[11px]">Source Table</Label>
+                    <Combobox
+                      size="sm"
                       value={selectedRel.sourceTableId}
-                      onChange={(e) =>
-                        updateSelectedRel({ sourceTableId: e.target.value })
-                      }
-                      className="mt-0.5 w-full h-7 px-1.5 rounded border border-zinc-300 dark:border-[#3b3d44] bg-white dark:bg-[#1e1f22]"
-                    >
-                      {model.tables.map((t) => (
-                        <option key={t.id} value={t.id}>
-                          {t.name}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <label className="block">
-                    <span className="text-zinc-400 text-[0.68rem]">
-                      Source Column(s)
-                    </span>
-                    <input
+                      onValueChange={(v) => updateSelectedRel({ sourceTableId: v })}
+                      options={model.tables.map((t) => ({
+                        value: t.id,
+                        label: t.name,
+                      }))}
+                      placeholder="Source table..."
+                      searchPlaceholder="Search tables..."
+                      ariaLabel="Source Table"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label className="text-[11px]">Source Column(s)</Label>
+                    <Input
+                      inputSize="sm"
+                      mono
                       value={selectedRel.sourceColumn}
                       onChange={(e) => {
                         const raw = e.target.value;
@@ -1724,33 +1828,31 @@ export const ErDiagramDesigner: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
                         });
                       }}
                       placeholder="col1, col2"
-                      className="mt-0.5 w-full h-7 px-1.5 rounded border border-zinc-300 dark:border-[#3b3d44] bg-white dark:bg-[#1e1f22] font-mono"
                     />
-                  </label>
+                  </div>
                 </div>
 
                 <div className="grid grid-cols-2 gap-2">
-                  <label className="block">
-                    <span className="text-zinc-400 text-[0.68rem]">Target Table</span>
-                    <select
+                  <div className="space-y-1">
+                    <Label className="text-[11px]">Target Table</Label>
+                    <Combobox
+                      size="sm"
                       value={selectedRel.targetTableId}
-                      onChange={(e) =>
-                        updateSelectedRel({ targetTableId: e.target.value })
-                      }
-                      className="mt-0.5 w-full h-7 px-1.5 rounded border border-zinc-300 dark:border-[#3b3d44] bg-white dark:bg-[#1e1f22]"
-                    >
-                      {model.tables.map((t) => (
-                        <option key={t.id} value={t.id}>
-                          {t.name}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <label className="block">
-                    <span className="text-zinc-400 text-[0.68rem]">
-                      Target Column(s)
-                    </span>
-                    <input
+                      onValueChange={(v) => updateSelectedRel({ targetTableId: v })}
+                      options={model.tables.map((t) => ({
+                        value: t.id,
+                        label: t.name,
+                      }))}
+                      placeholder="Target table..."
+                      searchPlaceholder="Search tables..."
+                      ariaLabel="Target Table"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label className="text-[11px]">Target Column(s)</Label>
+                    <Input
+                      inputSize="sm"
+                      mono
                       value={selectedRel.targetColumn}
                       onChange={(e) => {
                         const raw = e.target.value;
@@ -1764,38 +1866,45 @@ export const ErDiagramDesigner: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
                         });
                       }}
                       placeholder="col1, col2"
-                      className="mt-0.5 w-full h-7 px-1.5 rounded border border-zinc-300 dark:border-[#3b3d44] bg-white dark:bg-[#1e1f22] font-mono"
                     />
-                  </label>
+                  </div>
                 </div>
 
                 <div className="grid grid-cols-2 gap-2">
-                  <label className="block">
-                    <span className="text-zinc-400 text-[0.68rem]">ON UPDATE</span>
-                    <select
-                      value={selectedRel.onUpdate}
-                      onChange={(e) => updateSelectedRel({ onUpdate: e.target.value })}
-                      className="mt-0.5 w-full h-7 px-1.5 rounded border border-zinc-300 dark:border-[#3b3d44] bg-white dark:bg-[#1e1f22]"
+                  <div className="space-y-1">
+                    <Label className="text-[11px]">ON UPDATE</Label>
+                    <Select
+                      value={selectedRel.onUpdate || "NO ACTION"}
+                      onValueChange={(v) => updateSelectedRel({ onUpdate: v })}
                     >
-                      <option value="NO ACTION">NO ACTION</option>
-                      <option value="CASCADE">CASCADE</option>
-                      <option value="RESTRICT">RESTRICT</option>
-                      <option value="SET NULL">SET NULL</option>
-                    </select>
-                  </label>
-                  <label className="block">
-                    <span className="text-zinc-400 text-[0.68rem]">ON DELETE</span>
-                    <select
-                      value={selectedRel.onDelete}
-                      onChange={(e) => updateSelectedRel({ onDelete: e.target.value })}
-                      className="mt-0.5 w-full h-7 px-1.5 rounded border border-zinc-300 dark:border-[#3b3d44] bg-white dark:bg-[#1e1f22]"
+                      <SelectTrigger size="sm">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="NO ACTION">NO ACTION</SelectItem>
+                        <SelectItem value="CASCADE">CASCADE</SelectItem>
+                        <SelectItem value="RESTRICT">RESTRICT</SelectItem>
+                        <SelectItem value="SET NULL">SET NULL</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div className="space-y-1">
+                    <Label className="text-[11px]">ON DELETE</Label>
+                    <Select
+                      value={selectedRel.onDelete || "NO ACTION"}
+                      onValueChange={(v) => updateSelectedRel({ onDelete: v })}
                     >
-                      <option value="NO ACTION">NO ACTION</option>
-                      <option value="CASCADE">CASCADE</option>
-                      <option value="RESTRICT">RESTRICT</option>
-                      <option value="SET NULL">SET NULL</option>
-                    </select>
-                  </label>
+                      <SelectTrigger size="sm">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="NO ACTION">NO ACTION</SelectItem>
+                        <SelectItem value="CASCADE">CASCADE</SelectItem>
+                        <SelectItem value="RESTRICT">RESTRICT</SelectItem>
+                        <SelectItem value="SET NULL">SET NULL</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
                 </div>
               </>
             )}
@@ -1804,110 +1913,123 @@ export const ErDiagramDesigner: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
       </div>
 
       {/* Forward Engineering SQL Modal */}
-      {ddlPreview !== null && (
-        <div
-          className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4"
-          onClick={() => setDdlPreview(null)}
-        >
-          <div
-            className="w-full max-w-3xl max-h-[80vh] flex flex-col rounded-md border border-zinc-700 bg-[#1e1f22] overflow-hidden shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="px-4 py-2.5 border-b border-zinc-800 flex items-center justify-between">
-              <span className="font-semibold text-sm">
-                Forward Engineered DDL ({model.engine.toUpperCase()})
-              </span>
-              <div className="flex items-center gap-2">
-                {(["postgres", "mysql", "mssql"] as DbEngine[]).map((eng) => (
-                  <button
-                    key={eng}
-                    onClick={() => {
-                      setModel((m) => ({ ...m, engine: eng }));
-                      handleForwardEngineer(eng);
-                    }}
-                    className={`px-2 py-0.5 rounded uppercase text-[0.68rem] cursor-pointer ${
-                      model.engine === eng
-                        ? "bg-indigo-600 text-white"
-                        : "bg-zinc-800 text-zinc-400"
-                    }`}
-                  >
-                    {eng}
-                  </button>
-                ))}
-                <button
-                  onClick={() => {
-                    openTab({
-                      kind: "query",
-                      title: `${model.name} DDL`,
-                      connectionId: connId || undefined,
-                      database: effDb || undefined,
-                      sql: ddlPreview,
-                    });
-                    setDdlPreview(null);
-                  }}
-                  className="px-2.5 py-1 rounded bg-emerald-600 text-white cursor-pointer"
-                >
-                  Open in Query Editor
-                </button>
-                <button onClick={() => setDdlPreview(null)}>
-                  <X className="w-4 h-4" />
-                </button>
+      <Dialog
+        open={ddlPreview !== null}
+        onOpenChange={(open) => {
+          if (!open) setDdlPreview(null);
+        }}
+      >
+        <DialogContent className="max-w-3xl">
+          <DialogHeader>
+            <div className="flex items-center justify-between gap-3 flex-wrap">
+              <div>
+                <DialogTitle>
+                  Forward Engineered DDL ({model.engine.toUpperCase()})
+                </DialogTitle>
+                <DialogDescription>
+                  Generated DDL statements for the selected SQL dialect.
+                </DialogDescription>
               </div>
+              <SegmentedControl
+                size="xs"
+                value={model.engine}
+                onValueChange={(eng) => {
+                  setModel((m) => ({ ...m, engine: eng }));
+                  handleForwardEngineer(eng);
+                }}
+                options={[
+                  { value: "postgres" as DbEngine, label: "POSTGRES" },
+                  { value: "mysql" as DbEngine, label: "MYSQL" },
+                  { value: "mssql" as DbEngine, label: "MSSQL" },
+                ]}
+              />
             </div>
-            <pre className="flex-1 overflow-auto p-4 font-mono text-xs bg-[#1e1f22] text-emerald-300 whitespace-pre-wrap">
-              {ddlPreview || "-- No tables in model."}
-            </pre>
-          </div>
-        </div>
-      )}
+          </DialogHeader>
+          <DialogBody>
+            <CodePreview
+              code={ddlPreview || "-- No tables in model."}
+              language="sql"
+              title={`${model.name}.sql`}
+              maxHeightClassName="max-h-[55vh]"
+            />
+          </DialogBody>
+          <DialogFooter>
+            <Button variant="secondary" onClick={() => setDdlPreview(null)}>
+              Close
+            </Button>
+            <Button
+              variant="default"
+              className="bg-[var(--status-success)] hover:bg-[var(--status-success)]/90 text-white"
+              onClick={() => {
+                openTab({
+                  kind: "query",
+                  title: `${model.name} DDL`,
+                  connectionId: connId || undefined,
+                  database: effDb || undefined,
+                  sql: ddlPreview ?? "",
+                });
+                setDdlPreview(null);
+              }}
+            >
+              Open in Query Editor
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* Sync Model to Live DB Modal */}
-      {syncPlan && (
-        <div
-          className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4"
-          onClick={() => setSyncPlan(null)}
-        >
-          <div
-            className="w-full max-w-3xl max-h-[80vh] flex flex-col rounded-md border border-zinc-700 bg-[#1e1f22] overflow-hidden shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="px-4 py-2.5 border-b border-zinc-800 flex items-center justify-between">
-              <span className="font-semibold text-sm">
-                Sync ER Model to DB — {syncPlan.summary}
-              </span>
-              <div className="flex items-center gap-2">
-                <button
-                  onClick={() => {
-                    if (conn?.environment === "production") {
-                      openSafetyModal({
-                        title: "Sync ER Model to PRODUCTION",
-                        warnings: [
-                          `Target "${conn.name}" is PRODUCTION.`,
-                          `Applying model diff will modify live database structure.`,
-                        ],
-                        sqlPreview: syncPlan.fullScript,
-                        onConfirm: () => applyModelSync(true),
-                      });
-                    } else {
-                      applyModelSync(false);
-                    }
-                  }}
-                  disabled={!syncPlan.fullScript.trim()}
-                  className="px-3 py-1 rounded bg-emerald-600 disabled:opacity-40 text-white cursor-pointer"
-                >
-                  Apply to DB
-                </button>
-                <button onClick={() => setSyncPlan(null)}>
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-            </div>
-            <pre className="flex-1 overflow-auto p-4 font-mono text-xs bg-[#1e1f22] text-amber-300 whitespace-pre-wrap">
-              {syncPlan.fullScript || "-- Target database already matches this ER model."}
-            </pre>
-          </div>
-        </div>
-      )}
+      <Dialog
+        open={syncPlan !== null}
+        onOpenChange={(open) => {
+          if (!open) setSyncPlan(null);
+        }}
+      >
+        <DialogContent className="max-w-3xl">
+          <DialogHeader>
+            <DialogTitle>Sync ER Model to DB</DialogTitle>
+            {syncPlan && <DialogDescription>{syncPlan.summary}</DialogDescription>}
+          </DialogHeader>
+          <DialogBody>
+            <CodePreview
+              code={
+                syncPlan?.fullScript ||
+                "-- Target database already matches this ER model."
+              }
+              language="sql"
+              title="Migration Script"
+              maxHeightClassName="max-h-[55vh]"
+            />
+          </DialogBody>
+          <DialogFooter>
+            <Button variant="secondary" onClick={() => setSyncPlan(null)}>
+              Cancel
+            </Button>
+            <Button
+              variant="default"
+              className="bg-[var(--status-success)] hover:bg-[var(--status-success)]/90 text-white"
+              disabled={!syncPlan?.fullScript.trim()}
+              onClick={() => {
+                if (!syncPlan) return;
+                if (conn?.environment === "production") {
+                  openSafetyModal({
+                    title: "Sync ER Model to PRODUCTION",
+                    warnings: [
+                      `Target "${conn.name}" is PRODUCTION.`,
+                      `Applying model diff will modify live database structure.`,
+                    ],
+                    sqlPreview: syncPlan.fullScript,
+                    onConfirm: () => applyModelSync(true),
+                  });
+                } else {
+                  applyModelSync(false);
+                }
+              }}
+            >
+              Apply to DB
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 };

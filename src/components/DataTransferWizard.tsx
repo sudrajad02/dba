@@ -5,6 +5,8 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  Database,
+  Layers,
   Play,
   Plus,
   Save,
@@ -14,6 +16,24 @@ import {
 } from "lucide-react";
 import { api, formatApiError } from "../lib/tauri";
 import { useWorkbenchStore, type WorkbenchTab } from "../store/useWorkbenchStore";
+import { EngineIcon } from "./EngineIcon";
+import {
+  Badge,
+  Button,
+  Card,
+  Checkbox,
+  Combobox,
+  EmptyState,
+  Input,
+  Label,
+  SectionPanel,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  type ComboboxOption,
+} from "@/components/ui";
 import type {
   DatabaseObject,
   DataJobProfile,
@@ -138,6 +158,76 @@ export const DataTransferWizard: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => 
       : tgtConn?.engine === "mssql"
       ? "dbo"
       : effTgtDb);
+
+  const connectionOptions: ComboboxOption[] = useMemo(
+    () =>
+      connections.map((c) => ({
+        value: c.id,
+        label: c.name,
+        badge: c.engine.toUpperCase(),
+        icon: (
+          <EngineIcon
+            engine={c.engine}
+            connected={connectedIds.has(c.id)}
+            size="sm"
+          />
+        ),
+        keywords: [c.engine, c.host ?? "", c.database ?? ""],
+      })),
+    [connections, connectedIds]
+  );
+
+  const srcDatabaseOptions: ComboboxOption[] = useMemo(() => {
+    if (srcDbs.length === 0) {
+      return effSrcDb
+        ? [
+            {
+              value: effSrcDb,
+              label: effSrcDb,
+              icon: <Database className="size-3.5 text-[var(--text-muted)]" />,
+            },
+          ]
+        : [];
+    }
+    return srcDbs.map((d) => ({
+      value: d.name,
+      label: d.name,
+      icon: <Database className="size-3.5 text-[var(--text-muted)]" />,
+    }));
+  }, [srcDbs, effSrcDb]);
+
+  const srcSchemaOptions: ComboboxOption[] = useMemo(() => {
+    if (srcSchemas.length === 0) {
+      return effSrcSchema ? [{ value: effSrcSchema, label: effSrcSchema }] : [];
+    }
+    return srcSchemas.map((s) => ({ value: s.name, label: s.name }));
+  }, [srcSchemas, effSrcSchema]);
+
+  const tgtDatabaseOptions: ComboboxOption[] = useMemo(() => {
+    if (tgtDbs.length === 0) {
+      return effTgtDb
+        ? [
+            {
+              value: effTgtDb,
+              label: effTgtDb,
+              icon: <Database className="size-3.5 text-[var(--text-muted)]" />,
+            },
+          ]
+        : [];
+    }
+    return tgtDbs.map((d) => ({
+      value: d.name,
+      label: d.name,
+      icon: <Database className="size-3.5 text-[var(--text-muted)]" />,
+    }));
+  }, [tgtDbs, effTgtDb]);
+
+  const tgtSchemaOptions: ComboboxOption[] = useMemo(() => {
+    if (tgtSchemas.length === 0) {
+      return effTgtSchema ? [{ value: effTgtSchema, label: effTgtSchema }] : [];
+    }
+    return tgtSchemas.map((s) => ({ value: s.name, label: s.name }));
+  }, [tgtSchemas, effTgtSchema]);
 
   const loadProfiles = useCallback(async () => {
     try {
@@ -280,68 +370,89 @@ export const DataTransferWizard: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => 
   const isCrossEngine = srcConn && tgtConn && srcConn.engine !== tgtConn.engine;
 
   return (
-    <div className="h-full flex flex-col bg-white dark:bg-[#1e1f22] text-xs">
+    <div className="flex h-full flex-col bg-[var(--surface-canvas)] text-xs text-[var(--text-primary)]">
       {/* Header */}
-      <div className="px-3 py-2 border-b border-zinc-200 dark:border-[#32343a] bg-zinc-50 dark:bg-[#25262a] flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <ArrowLeftRight className="w-4 h-4 text-teal-400" />
-          <span className="font-semibold">Data Transfer Wizard</span>
+      <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-[var(--border-subtle)] bg-[var(--surface-panel)] px-4 py-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <ArrowLeftRight className="size-4 text-[var(--accent-text)]" />
+          <span className="text-sm font-semibold text-[var(--text-primary)]">
+            Data Transfer Wizard
+          </span>
           {isCrossEngine && (
-            <span className="px-2 py-0.5 rounded bg-teal-500/20 text-teal-400 font-mono text-[0.7rem]">
+            <Badge variant="accent" className="font-mono">
               Cross-Engine: {srcConn.engine.toUpperCase()} → {tgtConn.engine.toUpperCase()}
-            </span>
+            </Badge>
           )}
         </div>
         <div className="flex items-center gap-2">
           {running ? (
-            <button
+            <Button
+              type="button"
+              variant="destructive-outline"
+              size="sm"
               onClick={() => activeJobId && api.cancelDataJob(activeJobId)}
-              className="h-7 px-3 rounded bg-red-600 hover:bg-red-500 text-white font-medium flex items-center gap-1.5"
             >
-              <Square className="w-3 h-3 fill-current" /> Cancel Transfer
-            </button>
+              <Square className="fill-current" />
+              Cancel Transfer
+            </Button>
           ) : (
-            <button
+            <Button
+              type="button"
+              variant="default"
+              size="sm"
               onClick={() => executeTransfer(false)}
-              className="h-7 px-3.5 rounded bg-teal-600 hover:bg-teal-500 text-white font-medium flex items-center gap-1.5"
             >
-              <Play className="w-3.5 h-3.5 fill-current" /> Start Transfer
-            </button>
+              <Play className="fill-current" />
+              Start Transfer
+            </Button>
           )}
         </div>
       </div>
 
       {error && (
-        <div className="px-3 py-2 bg-red-500/10 border-b border-red-500/30 text-red-400 font-mono">
-          {error}
+        <div className="flex items-center justify-between gap-2 border-b border-[var(--status-danger)]/30 bg-[var(--status-danger-subtle)] px-4 py-2 font-mono text-xs text-[var(--status-danger-text)] shrink-0">
+          <span className="break-words">{error}</span>
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            onClick={() => setError(null)}
+          >
+            Dismiss
+          </Button>
         </div>
       )}
 
       <div className="flex-1 overflow-auto p-4 space-y-4">
         {/* Source -> Target Pickers */}
-        <div className="grid grid-cols-1 lg:grid-cols-11 gap-3 items-stretch">
-          <div className="lg:col-span-5 p-3.5 rounded-lg border border-zinc-200 dark:border-[#35373c] bg-zinc-50 dark:bg-[#25262a] space-y-2">
-            <div className="font-semibold text-sky-400">Source Database</div>
-            <div className="grid grid-cols-3 gap-2">
-              <select
+        <div className="grid grid-cols-1 items-stretch gap-3 lg:grid-cols-11">
+          <SectionPanel
+            title="Source Database"
+            className="lg:col-span-5"
+            bodyClassName="grid grid-cols-1 gap-2.5 sm:grid-cols-3"
+          >
+            <div className="space-y-1.5">
+              <Label>Connection</Label>
+              <Combobox
+                size="sm"
+                options={connectionOptions}
                 value={srcConnId}
-                onChange={(e) => {
-                  setSrcConnId(e.target.value);
-                  initConnection(e.target.value, true);
+                onValueChange={(val) => {
+                  setSrcConnId(val);
+                  initConnection(val, true);
                 }}
-                className="h-7 px-2 rounded bg-white dark:bg-[#1e1f22] border border-[var(--border-strong)]"
-              >
-                <option value="">Connection...</option>
-                {connections.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name} ({c.engine})
-                  </option>
-                ))}
-              </select>
-              <select
+                placeholder="Select connection..."
+                searchPlaceholder="Search connections..."
+                emptyText="No connections found."
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label>Database</Label>
+              <Combobox
+                size="sm"
+                options={srcDatabaseOptions}
                 value={effSrcDb}
-                onChange={async (e) => {
-                  const nextDb = e.target.value;
+                onValueChange={async (nextDb) => {
                   setSrcDb(nextDb);
                   setSelectedTables(new Set());
                   setSelectedObjects(new Set());
@@ -360,59 +471,66 @@ export const DataTransferWizard: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => 
                     await loadObjects(srcConnId, nextDb, nextDb);
                   }
                 }}
-                className="h-7 px-2 rounded bg-white dark:bg-[#1e1f22] border border-[var(--border-strong)] font-mono"
-              >
-                {srcDbs.length === 0 && <option value={effSrcDb}>{effSrcDb || "db"}</option>}
-                {srcDbs.map((d) => (
-                  <option key={d.name} value={d.name}>
-                    {d.name}
-                  </option>
-                ))}
-              </select>
-              <select
-                value={effSrcSchema}
-                onChange={(e) => {
-                  setSrcSchema(e.target.value);
-                  loadObjects(srcConnId, effSrcDb, e.target.value);
-                }}
-                className="h-7 px-2 rounded bg-white dark:bg-[#1e1f22] border border-[var(--border-strong)] font-mono"
-              >
-                {srcSchemas.length === 0 && <option value={effSrcSchema}>{effSrcSchema || "—"}</option>}
-                {srcSchemas.map((s) => (
-                  <option key={s.name} value={s.name}>
-                    {s.name}
-                  </option>
-                ))}
-              </select>
+                placeholder="Database..."
+                searchPlaceholder="Search databases..."
+                emptyText="No databases found."
+                disabled={!srcConnId}
+              />
             </div>
-          </div>
-
-          <div className="lg:col-span-1 flex items-center justify-center text-teal-400">
-            <ArrowRight className="w-6 h-6" />
-          </div>
-
-          <div className="lg:col-span-5 p-3.5 rounded-lg border border-zinc-200 dark:border-[#35373c] bg-zinc-50 dark:bg-[#25262a] space-y-2">
-            <div className="font-semibold text-emerald-400">Target Database</div>
-            <div className="grid grid-cols-3 gap-2">
-              <select
-                value={tgtConnId}
-                onChange={(e) => {
-                  setTgtConnId(e.target.value);
-                  initConnection(e.target.value, false);
+            <div className="space-y-1.5">
+              <Label>Schema</Label>
+              <Combobox
+                size="sm"
+                options={srcSchemaOptions}
+                value={effSrcSchema}
+                onValueChange={(val) => {
+                  setSrcSchema(val);
+                  loadObjects(srcConnId, effSrcDb, val);
                 }}
-                className="h-7 px-2 rounded bg-white dark:bg-[#1e1f22] border border-[var(--border-strong)]"
-              >
-                <option value="">Connection...</option>
-                {connections.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name} ({c.engine})
-                  </option>
-                ))}
-              </select>
-              <select
+                placeholder="Schema..."
+                searchPlaceholder="Search schemas..."
+                emptyText="No schemas."
+                disabled={!srcConnId || !effSrcDb}
+              />
+            </div>
+          </SectionPanel>
+
+          <div className="flex items-center justify-center text-[var(--accent-text)] lg:col-span-1">
+            <ArrowRight className="size-5" />
+          </div>
+
+          <SectionPanel
+            title="Target Database"
+            actions={
+              tgtConn?.environment === "production" ? (
+                <Badge variant="destructive">PRODUCTION</Badge>
+              ) : undefined
+            }
+            className="lg:col-span-5"
+            bodyClassName="grid grid-cols-1 gap-2.5 sm:grid-cols-3"
+          >
+            <div className="space-y-1.5">
+              <Label>Connection</Label>
+              <Combobox
+                size="sm"
+                options={connectionOptions}
+                value={tgtConnId}
+                onValueChange={(val) => {
+                  setTgtConnId(val);
+                  initConnection(val, false);
+                }}
+                placeholder="Select connection..."
+                searchPlaceholder="Search connections..."
+                emptyText="No connections found."
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label>Database</Label>
+              <Combobox
+                size="sm"
+                options={tgtDatabaseOptions}
                 value={effTgtDb}
-                onChange={async (e) => {
-                  const nextDb = e.target.value;
+                onValueChange={async (nextDb) => {
                   setTgtDb(nextDb);
                   if (!tgtConnId || !nextDb) return;
                   if (tgtConn?.engine === "postgres" || tgtConn?.engine === "mssql") {
@@ -426,41 +544,39 @@ export const DataTransferWizard: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => 
                     setTgtSchema(nextDb);
                   }
                 }}
-                className="h-7 px-2 rounded bg-white dark:bg-[#1e1f22] border border-[var(--border-strong)] font-mono"
-              >
-                {tgtDbs.length === 0 && <option value={effTgtDb}>{effTgtDb || "db"}</option>}
-                {tgtDbs.map((d) => (
-                  <option key={d.name} value={d.name}>
-                    {d.name}
-                  </option>
-                ))}
-              </select>
-              <select
-                value={effTgtSchema}
-                onChange={(e) => setTgtSchema(e.target.value)}
-                className="h-7 px-2 rounded bg-white dark:bg-[#1e1f22] border border-[var(--border-strong)] font-mono"
-              >
-                {tgtSchemas.length === 0 && <option value={effTgtSchema}>{effTgtSchema || "—"}</option>}
-                {tgtSchemas.map((s) => (
-                  <option key={s.name} value={s.name}>
-                    {s.name}
-                  </option>
-                ))}
-              </select>
+                placeholder="Database..."
+                searchPlaceholder="Search databases..."
+                emptyText="No databases found."
+                disabled={!tgtConnId}
+              />
             </div>
-          </div>
+            <div className="space-y-1.5">
+              <Label>Schema</Label>
+              <Combobox
+                size="sm"
+                options={tgtSchemaOptions}
+                value={effTgtSchema}
+                onValueChange={setTgtSchema}
+                placeholder="Schema..."
+                searchPlaceholder="Search schemas..."
+                emptyText="No schemas."
+                disabled={!tgtConnId || !effTgtDb}
+              />
+            </div>
+          </SectionPanel>
         </div>
 
         {/* Options + Table Picker + Type Mapping Matrix */}
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
           {/* Database Objects Selection (Navicat-style) */}
-          <div className="p-3.5 rounded-lg border border-zinc-200 dark:border-[#35373c] bg-zinc-50 dark:bg-[#25262a] space-y-2.5">
-            <div className="flex items-center justify-between">
-              <span className="font-semibold">
-                Database Objects ({totalSelectedCount}/{totalAvailableCount})
-              </span>
-              <div className="flex gap-2">
-                <button
+          <SectionPanel
+            title={`Database Objects (${totalSelectedCount}/${totalAvailableCount})`}
+            actions={
+              <div className="flex items-center gap-1">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="xs"
                   onClick={() => {
                     setSelectedTables(new Set(srcTableObjects.map((o) => o.name)));
                     if (!isCrossEngine) {
@@ -469,26 +585,32 @@ export const DataTransferWizard: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => 
                       );
                     }
                   }}
-                  className="text-sky-400 hover:underline cursor-pointer"
                 >
                   All
-                </button>
-                <button
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="xs"
                   onClick={() => {
                     setSelectedTables(new Set());
                     setSelectedObjects(new Set());
                   }}
-                  className="text-zinc-500 hover:underline cursor-pointer"
                 >
                   None
-                </button>
+                </Button>
               </div>
-            </div>
-            <div className="max-h-64 overflow-auto space-y-1.5 p-2 rounded bg-white dark:bg-[#1e1f22] border border-[var(--border-subtle)]">
+            }
+            bodyClassName="space-y-3"
+          >
+            <div className="max-h-64 overflow-auto space-y-1.5 rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-[var(--surface-canvas)] p-2">
               {totalAvailableCount === 0 ? (
-                <div className="py-8 text-center text-zinc-500">
-                  Select a connected source database to list objects.
-                </div>
+                <EmptyState
+                  compact
+                  icon={<Layers />}
+                  title="No database objects"
+                  description="Select a connected source database to list objects."
+                />
               ) : (
                 OBJECT_CATEGORIES.map((cat) => {
                   const items = objectsByCategory[cat.id] ?? [];
@@ -499,12 +621,17 @@ export const DataTransferWizard: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => 
                     ? items.filter((o) => selectedTables.has(o.name)).length
                     : items.filter((o) => selectedObjects.has(objKey(o.kind, o.name))).length;
                   const allInCatSelected = selectedInCat === items.length && items.length > 0;
+                  const catChecked: boolean | "indeterminate" = allInCatSelected
+                    ? true
+                    : selectedInCat > 0
+                    ? "indeterminate"
+                    : false;
                   const expanded = expandedCategories.has(cat.id);
 
                   return (
                     <div key={cat.id} className="space-y-0.5">
-                      <div className="flex items-center justify-between px-1.5 py-1 rounded bg-zinc-100/80 dark:bg-[#25262a]">
-                        <div className="flex items-center gap-1.5 min-w-0">
+                      <div className="flex items-center justify-between rounded-[var(--radius-xs)] bg-[var(--surface-panel)] px-1.5 py-1">
+                        <div className="flex min-w-0 items-center gap-1.5">
                           <button
                             type="button"
                             onClick={() =>
@@ -515,20 +642,19 @@ export const DataTransferWizard: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => 
                                 return next;
                               })
                             }
-                            className="text-zinc-500 hover:text-zinc-200 cursor-pointer"
+                            className="text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
                           >
                             {expanded ? (
-                              <ChevronDown className="w-3.5 h-3.5" />
+                              <ChevronDown className="size-3.5" />
                             ) : (
-                              <ChevronRight className="w-3.5 h-3.5" />
+                              <ChevronRight className="size-3.5" />
                             )}
                           </button>
-                          <input
-                            type="checkbox"
+                          <Checkbox
                             disabled={disabled}
-                            checked={allInCatSelected}
-                            onChange={(e) => {
-                              const checked = e.target.checked;
+                            checked={catChecked}
+                            onCheckedChange={(v) => {
+                              const checked = v === true;
                               if (isTableCat) {
                                 setSelectedTables((prev) => {
                                   const next = new Set(prev);
@@ -551,17 +677,21 @@ export const DataTransferWizard: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => 
                               }
                             }}
                           />
-                          <span className={`font-semibold truncate ${disabled ? "text-zinc-500" : ""}`}>
+                          <span
+                            className={`truncate font-semibold ${
+                              disabled ? "text-[var(--text-muted)]" : "text-[var(--text-primary)]"
+                            }`}
+                          >
                             {cat.label}
                           </span>
                         </div>
-                        <span className="text-[0.68rem] font-mono text-zinc-500 shrink-0">
+                        <span className="shrink-0 font-mono text-[10px] text-[var(--text-muted)]">
                           {disabled ? "same-engine only" : `${selectedInCat}/${items.length}`}
                         </span>
                       </div>
 
                       {expanded && (
-                        <div className="pl-5 space-y-0.5">
+                        <div className="space-y-0.5 pl-5">
                           {items.map((o) => {
                             const key = objKey(o.kind, o.name);
                             const isChecked = isTableCat
@@ -570,17 +700,16 @@ export const DataTransferWizard: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => 
                             return (
                               <label
                                 key={key}
-                                className={`flex items-center justify-between px-2 py-0.5 rounded hover:bg-[var(--surface-hover)] font-mono ${
-                                  disabled ? "opacity-50 cursor-not-allowed" : "cursor-pointer"
+                                className={`flex items-center justify-between rounded-[var(--radius-xs)] px-2 py-1 font-mono hover:bg-[var(--surface-hover)] ${
+                                  disabled ? "cursor-not-allowed opacity-50" : "cursor-pointer"
                                 }`}
                               >
-                                <span className="flex items-center gap-1.5 truncate">
-                                  <input
-                                    type="checkbox"
+                                <span className="flex min-w-0 items-center gap-2">
+                                  <Checkbox
                                     disabled={disabled}
                                     checked={isChecked}
-                                    onChange={(e) => {
-                                      const checked = e.target.checked;
+                                    onCheckedChange={(v) => {
+                                      const checked = v === true;
                                       if (isTableCat) {
                                         setSelectedTables((prev) => {
                                           const next = new Set(prev);
@@ -598,9 +727,11 @@ export const DataTransferWizard: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => 
                                       }
                                     }}
                                   />
-                                  <span className="truncate">{o.name}</span>
+                                  <span className="truncate text-[var(--text-primary)]">
+                                    {o.name}
+                                  </span>
                                 </span>
-                                <span className="text-[0.66rem] text-zinc-500 shrink-0 ml-2">
+                                <span className="ml-2 shrink-0 text-[10px] text-[var(--text-muted)]">
                                   {o.kind}
                                 </span>
                               </label>
@@ -614,128 +745,178 @@ export const DataTransferWizard: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => 
               )}
             </div>
 
-            <div className="space-y-2 pt-1">
-              <label className="flex items-center gap-2 cursor-pointer select-none">
-                <input
-                  type="checkbox"
+            <div className="space-y-2.5 pt-1">
+              <label className="flex cursor-pointer select-none items-center gap-2 text-xs text-[var(--text-primary)]">
+                <Checkbox
                   checked={includeData}
-                  onChange={(e) => setIncludeData(e.target.checked)}
+                  onCheckedChange={(v) => setIncludeData(v === true)}
                 />
                 <span>Include Table Data (uncheck for structure-only copy)</span>
               </label>
-              <div>
-                <label className="block text-zinc-500 mb-1">Transfer Mode</label>
-                <select
+
+              <div className="space-y-1.5">
+                <Label>Transfer Mode</Label>
+                <Select
                   value={mode}
-                  onChange={(e) => setMode(e.target.value as TransferTableMode)}
-                  className="w-full h-7 px-2 rounded bg-white dark:bg-[#1e1f22] border border-[var(--border-strong)]"
+                  onValueChange={(val) => setMode(val as TransferTableMode)}
                 >
-                  <option value="create_if_not_exists">Create if Missing & Insert</option>
-                  <option value="drop_and_recreate">Drop & Recreate Target</option>
-                  <option value="append">Append to Existing Table</option>
-                  <option value="upsert">Upsert (Match Primary Key)</option>
-                </select>
+                  <SelectTrigger size="sm">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="create_if_not_exists">
+                      Create if Missing &amp; Insert
+                    </SelectItem>
+                    <SelectItem value="drop_and_recreate">
+                      Drop &amp; Recreate Target
+                    </SelectItem>
+                    <SelectItem value="append">
+                      Append to Existing Table
+                    </SelectItem>
+                    <SelectItem value="upsert">
+                      Upsert (Match Primary Key)
+                    </SelectItem>
+                  </SelectContent>
+                </Select>
               </div>
-              <div className="grid grid-cols-2 gap-2">
-                <div>
-                  <label className="block text-zinc-500 mb-1">Batch Size</label>
-                  <input
+
+              <div className="grid grid-cols-2 gap-2.5">
+                <div className="space-y-1.5">
+                  <Label htmlFor="dt-batch-size">Batch Size</Label>
+                  <Input
+                    id="dt-batch-size"
                     type="number"
+                    inputSize="sm"
+                    mono
                     value={batchSize}
                     onChange={(e) => setBatchSize(Number(e.target.value) || 250)}
-                    className="w-full h-7 px-2 rounded bg-white dark:bg-[#1e1f22] border border-[var(--border-strong)] font-mono"
                   />
                 </div>
-                <div>
-                  <label className="block text-zinc-500 mb-1">On Error</label>
-                  <select
+                <div className="space-y-1.5">
+                  <Label>On Error</Label>
+                  <Select
                     value={errorPolicy}
-                    onChange={(e) => setErrorPolicy(e.target.value as ImportErrorPolicy)}
-                    className="w-full h-7 px-2 rounded bg-white dark:bg-[#1e1f22] border border-[var(--border-strong)]"
+                    onValueChange={(val) => setErrorPolicy(val as ImportErrorPolicy)}
                   >
-                    <option value="stop_on_error">Stop</option>
-                    <option value="skip_and_log">Skip Object</option>
-                  </select>
+                    <SelectTrigger size="sm">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="stop_on_error">Stop</SelectItem>
+                      <SelectItem value="skip_and_log">Skip Object</SelectItem>
+                    </SelectContent>
+                  </Select>
                 </div>
               </div>
             </div>
-          </div>
+          </SectionPanel>
 
           {/* Customizable Type Mapping Matrix */}
-          <div className="p-3.5 rounded-lg border border-zinc-200 dark:border-[#35373c] bg-zinc-50 dark:bg-[#25262a] space-y-2.5">
-            <div className="flex items-center justify-between">
-              <span className="font-semibold">Type Mapping Matrix</span>
-              <button
+          <SectionPanel
+            title="Type Mapping Matrix"
+            actions={
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
                 onClick={() =>
                   setTypeMappings((prev) => [...prev, { sourceType: "", targetType: "" }])
                 }
-                className="h-6 px-2 rounded border border-[var(--border-strong)] flex items-center gap-1"
               >
-                <Plus className="w-3 h-3" /> Add Rule
-              </button>
-            </div>
-            <div className="max-h-72 overflow-auto space-y-1">
-              {typeMappings.map((rule, idx) => (
-                <div key={idx} className="flex items-center gap-1.5">
-                  <input
-                    value={rule.sourceType}
-                    onChange={(e) =>
-                      setTypeMappings((prev) =>
-                        prev.map((x, i) => (i === idx ? { ...x, sourceType: e.target.value } : x))
-                      )
-                    }
-                    placeholder="source type"
-                    className="flex-1 h-6 px-1.5 rounded bg-white dark:bg-[#1e1f22] border border-[var(--border-strong)] font-mono"
-                  />
-                  <span className="text-zinc-500">→</span>
-                  <input
-                    value={rule.targetType}
-                    onChange={(e) =>
-                      setTypeMappings((prev) =>
-                        prev.map((x, i) => (i === idx ? { ...x, targetType: e.target.value } : x))
-                      )
-                    }
-                    placeholder="target type"
-                    className="flex-1 h-6 px-1.5 rounded bg-white dark:bg-[#1e1f22] border border-[var(--border-strong)] font-mono text-teal-400"
-                  />
-                  <button
-                    onClick={() => setTypeMappings((prev) => prev.filter((_, i) => i !== idx))}
-                    className="text-zinc-500 hover:text-red-400 p-0.5"
-                  >
-                    <Trash2 className="w-3 h-3" />
-                  </button>
+                <Plus />
+                Add Rule
+              </Button>
+            }
+            bodyClassName="space-y-2"
+          >
+            <div className="max-h-72 overflow-auto space-y-1.5">
+              {typeMappings.length === 0 ? (
+                <div className="py-8 text-center text-xs text-[var(--text-muted)]">
+                  No custom type mapping rules configured.
                 </div>
-              ))}
+              ) : (
+                typeMappings.map((rule, idx) => (
+                  <div key={idx} className="flex items-center gap-1.5">
+                    <Input
+                      inputSize="xs"
+                      mono
+                      value={rule.sourceType}
+                      onChange={(e) =>
+                        setTypeMappings((prev) =>
+                          prev.map((x, i) =>
+                            i === idx ? { ...x, sourceType: e.target.value } : x
+                          )
+                        )
+                      }
+                      placeholder="source type"
+                      className="flex-1"
+                    />
+                    <span className="text-[var(--text-muted)]">→</span>
+                    <Input
+                      inputSize="xs"
+                      mono
+                      value={rule.targetType}
+                      onChange={(e) =>
+                        setTypeMappings((prev) =>
+                          prev.map((x, i) =>
+                            i === idx ? { ...x, targetType: e.target.value } : x
+                          )
+                        )
+                      }
+                      placeholder="target type"
+                      className="flex-1 text-[var(--accent-text)]"
+                    />
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-xs"
+                      onClick={() =>
+                        setTypeMappings((prev) => prev.filter((_, i) => i !== idx))
+                      }
+                      aria-label="Remove mapping rule"
+                    >
+                      <Trash2 className="text-[var(--text-muted)] hover:text-[var(--status-danger-text)]" />
+                    </Button>
+                  </div>
+                ))
+              )}
             </div>
-          </div>
+          </SectionPanel>
 
           {/* Saved Transfer Profiles */}
-          <div className="p-3.5 rounded-lg border border-zinc-200 dark:border-[#35373c] bg-zinc-50 dark:bg-[#25262a] space-y-2.5">
-            <div className="font-semibold">Transfer Profiles</div>
+          <SectionPanel title="Transfer Profiles" bodyClassName="space-y-3">
             <div className="flex gap-1.5">
-              <input
+              <Input
+                inputSize="sm"
                 value={profileName}
                 onChange={(e) => setProfileName(e.target.value)}
                 placeholder="Profile name..."
-                className="flex-1 h-7 px-2 rounded bg-white dark:bg-[#1e1f22] border border-[var(--border-strong)]"
+                className="flex-1"
               />
-              <button
+              <Button
+                type="button"
+                variant="default"
+                size="sm"
+                disabled={!profileName.trim()}
                 onClick={handleSaveProfile}
-                className="h-7 px-2.5 rounded bg-teal-600 hover:bg-teal-500 text-white flex items-center gap-1"
               >
-                <Save className="w-3.5 h-3.5" /> Save
-              </button>
+                <Save />
+                Save
+              </Button>
             </div>
-            <div className="space-y-1.5 max-h-64 overflow-auto">
+            <div className="max-h-64 overflow-auto space-y-1.5">
               {profiles.length === 0 ? (
-                <div className="text-zinc-500 py-6 text-center">No saved transfer profiles.</div>
+                <div className="py-6 text-center text-xs text-[var(--text-muted)]">
+                  No saved transfer profiles.
+                </div>
               ) : (
                 profiles.map((p) => (
                   <div
                     key={p.id}
-                    className="p-2 rounded border border-[var(--border-subtle)] bg-white dark:bg-[#1e1f22] flex items-center justify-between gap-2"
+                    className="flex items-center justify-between gap-2 rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-[var(--surface-canvas)] p-2 transition-colors hover:border-[var(--border-strong)]"
                   >
                     <button
+                      type="button"
                       onClick={() => {
                         const cfg = p.config as Record<string, unknown>;
                         if (typeof cfg.srcConnId === "string") setSrcConnId(cfg.srcConnId);
@@ -755,91 +936,110 @@ export const DataTransferWizard: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => 
                           setTypeMappings(cfg.typeMappings as TypeMappingRule[]);
                         addLog("info", `Loaded transfer profile "${p.name}"`);
                       }}
-                      className="text-left flex-1 min-w-0 hover:text-teal-400"
+                      className="min-w-0 flex-1 text-left cursor-pointer"
                     >
-                      <div className="font-medium truncate">{p.name}</div>
-                      <div className="text-[0.68rem] text-zinc-500 font-mono">
+                      <div className="truncate font-medium text-[var(--text-primary)] hover:text-[var(--accent-text)]">
+                        {p.name}
+                      </div>
+                      <div className="mt-0.5 font-mono text-[10px] text-[var(--text-muted)] tabular-nums">
                         {new Date(p.updatedAt).toLocaleString()}
                       </div>
                     </button>
-                    <button
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-xs"
                       onClick={async () => {
                         await api.deleteJobProfile(p.id);
                         loadProfiles();
                       }}
-                      className="text-zinc-500 hover:text-red-400 p-1"
+                      aria-label={`Delete profile ${p.name}`}
                     >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
+                      <Trash2 className="text-[var(--text-muted)] hover:text-[var(--status-danger-text)]" />
+                    </Button>
                   </div>
                 ))
               )}
             </div>
-          </div>
+          </SectionPanel>
         </div>
 
         {/* Transfer Result Report */}
         {result && (
-          <div
-            className={`p-3.5 rounded-lg border space-y-2.5 ${
-              result.ok
-                ? "border-emerald-500/40 bg-emerald-500/10"
-                : "border-amber-500/40 bg-amber-500/10"
-            }`}
-          >
-            <div className="flex items-center gap-2 font-semibold">
+          <Card className="p-3.5 space-y-3">
+            <div className="flex items-center gap-2 text-xs font-semibold">
               {result.ok ? (
-                <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+                <CheckCircle2 className="size-4 shrink-0 text-[var(--status-success-text)]" />
               ) : (
-                <XCircle className="w-4 h-4 text-amber-400" />
+                <XCircle className="size-4 shrink-0 text-[var(--status-warning-text)]" />
               )}
-              <span>{result.summary}</span>
-              <span className="ml-auto font-mono text-zinc-400">{result.durationMs}ms</span>
+              <span className="text-[var(--text-primary)]">{result.summary}</span>
+              <Badge variant="neutral" className="ml-auto font-mono tabular-nums">
+                {result.durationMs}ms
+              </Badge>
             </div>
-            <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="border-b border-zinc-700/40 text-zinc-400">
-                  <th className="py-1 px-2">Type</th>
-                  <th className="py-1 px-2">Source</th>
-                  <th className="py-1 px-2">Target</th>
-                  <th className="py-1 px-2 text-right">Rows</th>
-                  <th className="py-1 px-2">Status</th>
-                </tr>
-              </thead>
-              <tbody>
-                {result.tables.map((tr) => (
-                  <tr key={`tbl-${tr.sourceTable}`} className="border-b border-zinc-800/40 font-mono">
-                    <td className="py-1 px-2 text-sky-400">table</td>
-                    <td className="py-1 px-2">{tr.sourceTable}</td>
-                    <td className="py-1 px-2">{tr.targetTable}</td>
-                    <td className="py-1 px-2 text-right">{tr.rowsTransferred.toLocaleString()}</td>
-                    <td className="py-1 px-2">
-                      {tr.ok ? (
-                        <span className="text-emerald-400">OK</span>
-                      ) : (
-                        <span className="text-red-400">{tr.error}</span>
-                      )}
-                    </td>
+            <div className="overflow-x-auto rounded-[var(--radius-sm)] border border-[var(--border-subtle)]">
+              <table className="w-full border-collapse text-left text-xs">
+                <thead>
+                  <tr className="border-b border-[var(--border-subtle)] bg-[var(--surface-elevated)] text-[11px] font-semibold text-[var(--text-secondary)]">
+                    <th className="px-2.5 py-1.5">Type</th>
+                    <th className="px-2.5 py-1.5">Source</th>
+                    <th className="px-2.5 py-1.5">Target</th>
+                    <th className="px-2.5 py-1.5 text-right">Rows</th>
+                    <th className="px-2.5 py-1.5">Status</th>
                   </tr>
-                ))}
-                {(result.objects ?? []).map((or) => (
-                  <tr key={`obj-${or.kind}-${or.name}`} className="border-b border-zinc-800/40 font-mono">
-                    <td className="py-1 px-2 text-purple-400">{or.kind}</td>
-                    <td className="py-1 px-2">{or.name}</td>
-                    <td className="py-1 px-2">{or.name}</td>
-                    <td className="py-1 px-2 text-right">—</td>
-                    <td className="py-1 px-2">
-                      {or.ok ? (
-                        <span className="text-emerald-400">OK</span>
-                      ) : (
-                        <span className="text-red-400">{or.error}</span>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody>
+                  {result.tables.map((tr) => (
+                    <tr
+                      key={`tbl-${tr.sourceTable}`}
+                      className="border-b border-[var(--border-subtle)] font-mono last:border-b-0 hover:bg-[var(--surface-hover)]/40"
+                    >
+                      <td className="px-2.5 py-1.5">
+                        <Badge variant="info">table</Badge>
+                      </td>
+                      <td className="px-2.5 py-1.5 text-[var(--text-primary)]">
+                        {tr.sourceTable}
+                      </td>
+                      <td className="px-2.5 py-1.5 text-[var(--text-primary)]">
+                        {tr.targetTable}
+                      </td>
+                      <td className="px-2.5 py-1.5 text-right tabular-nums text-[var(--text-secondary)]">
+                        {tr.rowsTransferred.toLocaleString()}
+                      </td>
+                      <td className="px-2.5 py-1.5">
+                        {tr.ok ? (
+                          <Badge variant="success">OK</Badge>
+                        ) : (
+                          <span className="text-[var(--status-danger-text)]">{tr.error}</span>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                  {(result.objects ?? []).map((or) => (
+                    <tr
+                      key={`obj-${or.kind}-${or.name}`}
+                      className="border-b border-[var(--border-subtle)] font-mono last:border-b-0 hover:bg-[var(--surface-hover)]/40"
+                    >
+                      <td className="px-2.5 py-1.5">
+                        <Badge variant="accent">{or.kind}</Badge>
+                      </td>
+                      <td className="px-2.5 py-1.5 text-[var(--text-primary)]">{or.name}</td>
+                      <td className="px-2.5 py-1.5 text-[var(--text-primary)]">{or.name}</td>
+                      <td className="px-2.5 py-1.5 text-right text-[var(--text-muted)]">—</td>
+                      <td className="px-2.5 py-1.5">
+                        {or.ok ? (
+                          <Badge variant="success">OK</Badge>
+                        ) : (
+                          <span className="text-[var(--status-danger-text)]">{or.error}</span>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </Card>
         )}
       </div>
     </div>

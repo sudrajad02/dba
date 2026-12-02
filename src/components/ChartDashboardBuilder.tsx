@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   BarChart3,
   Download,
@@ -15,6 +15,24 @@ import {
 import { api, formatApiError } from "../lib/tauri";
 import { exportPngNative, exportSvgNative } from "../lib/nativeExport";
 import { useWorkbenchStore, type WorkbenchTab } from "../store/useWorkbenchStore";
+import { EngineIcon } from "./EngineIcon";
+import {
+  Badge,
+  Button,
+  Card,
+  Checkbox,
+  Combobox,
+  EmptyState,
+  Input,
+  Label,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  Textarea,
+  type ComboboxOption,
+} from "@/components/ui";
 import type {
   ChartCardConfig,
   ChartDashboard,
@@ -403,6 +421,47 @@ export const ChartDashboardBuilder: React.FC<{ tab: WorkbenchTab }> = ({ tab }) 
   const editingChart =
     dashboard.charts.find((c) => c.id === editingChartId) ?? null;
 
+  const connectionOptions: ComboboxOption[] = useMemo(
+    () =>
+      connections.map((c) => ({
+        value: c.id,
+        label: c.name,
+        badge: c.engine.toUpperCase(),
+        icon: (
+          <EngineIcon
+            engine={c.engine}
+            connected={connectedIds.has(c.id)}
+            size="sm"
+          />
+        ),
+        keywords: [c.engine, c.host ?? "", c.database ?? ""],
+      })),
+    [connections, connectedIds]
+  );
+
+  const savedQueryOptions: ComboboxOption[] = useMemo(
+    () => [
+      { value: "", label: "-- Custom SQL --" },
+      ...savedQueries.map((q) => ({
+        value: q.path,
+        label: q.folder ? `${q.folder}/${q.name}` : q.name,
+        keywords: [q.name, q.folder ?? "", q.path],
+      })),
+    ],
+    [savedQueries]
+  );
+
+  const editingResult = editingChart ? resultsByChart[editingChart.id] : undefined;
+  const xColumnOptions: ComboboxOption[] = useMemo(
+    () =>
+      (editingResult?.columns ?? []).map((c) => ({
+        value: c.name,
+        label: c.name,
+        badge: c.dataType || undefined,
+      })),
+    [editingResult]
+  );
+
   const updateChart = (id: string, patch: Partial<ChartCardConfig>) => {
     setDashboard((d) => ({
       ...d,
@@ -411,44 +470,53 @@ export const ChartDashboardBuilder: React.FC<{ tab: WorkbenchTab }> = ({ tab }) 
   };
 
   return (
-    <div className="h-full flex flex-col bg-white dark:bg-[#1e1f22] text-xs overflow-hidden">
+    <div className="h-full flex flex-col bg-[var(--surface-canvas)] text-xs text-[var(--text-primary)] overflow-hidden">
       {/* Top Bar */}
-      <div className="px-4 py-2 border-b border-zinc-200 dark:border-[#32343a] bg-zinc-50 dark:bg-[#25262a] flex items-center justify-between gap-2 flex-wrap shrink-0">
+      <div className="px-4 py-2 border-b border-[var(--border-subtle)] bg-[var(--surface-panel)] flex items-center justify-between gap-2 flex-wrap shrink-0">
         <div className="flex items-center gap-2">
-          <BarChart3 className="w-4 h-4 text-cyan-400" />
-          <input
+          <BarChart3 className="size-4 text-[var(--accent-text)]" />
+          <Input
+            inputSize="sm"
             value={dashboard.name}
             onChange={(e) => setDashboard((d) => ({ ...d, name: e.target.value }))}
-            className="h-7 px-2 w-52 rounded border border-zinc-300 dark:border-[#3b3d44] bg-white dark:bg-[#1e1f22] font-semibold text-sm"
+            className="w-56 font-semibold"
           />
         </div>
 
         <div className="flex items-center gap-2">
-          <button
+          <Button
+            type="button"
+            variant="default"
+            size="sm"
             onClick={handleAddChart}
-            className="h-7 px-2.5 rounded bg-indigo-600 hover:bg-indigo-500 text-white font-medium flex items-center gap-1 cursor-pointer"
           >
-            <Plus className="w-3.5 h-3.5" /> Add Chart
-          </button>
-          <button
+            <Plus /> Add Chart
+          </Button>
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
             onClick={handleRefreshAll}
             disabled={dashboard.charts.length === 0}
-            className="h-7 px-2.5 rounded bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white font-medium flex items-center gap-1 cursor-pointer"
           >
-            <RefreshCw className="w-3.5 h-3.5" /> Refresh All
-          </button>
-          <button
+            <RefreshCw /> Refresh All
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
             onClick={handleSaveDashboard}
-            className="h-7 px-2.5 rounded border border-zinc-300 dark:border-[#3b3d44] hover:bg-zinc-200 dark:hover:bg-[#32343a] flex items-center gap-1 cursor-pointer"
           >
-            <Save className="w-3.5 h-3.5 text-sky-400" /> Save
-          </button>
-          <button
+            <Save /> Save
+          </Button>
+          <Button
+            type="button"
+            variant={showDrawer ? "secondary" : "outline"}
+            size="sm"
             onClick={() => setShowDrawer((v) => !v)}
-            className="h-7 px-2.5 rounded border border-zinc-300 dark:border-[#3b3d44] hover:bg-zinc-200 dark:hover:bg-[#32343a] flex items-center gap-1 cursor-pointer"
           >
-            <FolderOpen className="w-3.5 h-3.5" /> Dashboards ({dashboards.length})
-          </button>
+            <FolderOpen /> Dashboards ({dashboards.length})
+          </Button>
         </div>
       </div>
 
@@ -456,22 +524,33 @@ export const ChartDashboardBuilder: React.FC<{ tab: WorkbenchTab }> = ({ tab }) 
       <div className="flex-1 flex min-h-0 overflow-hidden">
         {/* Saved Dashboards Drawer */}
         {showDrawer && (
-          <div className="w-60 border-r border-zinc-200 dark:border-[#32343a] bg-zinc-50 dark:bg-[#23252a] p-2.5 overflow-y-auto shrink-0 space-y-2">
-            <div className="flex items-center justify-between font-semibold">
+          <div className="w-60 border-r border-[var(--border-subtle)] bg-[var(--surface-panel)] p-2.5 overflow-y-auto shrink-0 space-y-2">
+            <div className="flex items-center justify-between font-semibold text-[var(--text-primary)]">
               <span>Saved Dashboards</span>
-              <button onClick={() => setShowDrawer(false)}>
-                <X className="w-3.5 h-3.5" />
-              </button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                aria-label="Close dashboards drawer"
+                onClick={() => setShowDrawer(false)}
+              >
+                <X />
+              </Button>
             </div>
             {dashboards.length === 0 ? (
-              <div className="text-zinc-500 text-center py-4">No saved dashboards.</div>
+              <EmptyState
+                compact
+                title="No saved dashboards"
+                description="Save your current dashboard to reuse it later."
+              />
             ) : (
               dashboards.map((d) => (
-                <div
+                <Card
                   key={d.id}
-                  className="p-2 rounded border border-zinc-200 dark:border-[#35373c] bg-white dark:bg-[#1e1f22] flex items-center justify-between gap-1"
+                  className="p-2 flex items-center justify-between gap-1 hover:bg-[var(--surface-hover)] transition-colors"
                 >
                   <button
+                    type="button"
                     onClick={() => {
                       setDashboard(d);
                       setShowDrawer(false);
@@ -479,39 +558,51 @@ export const ChartDashboardBuilder: React.FC<{ tab: WorkbenchTab }> = ({ tab }) 
                     }}
                     className="text-left flex-1 min-w-0 cursor-pointer"
                   >
-                    <div className="font-semibold truncate">{d.name}</div>
-                    <div className="text-[0.68rem] text-zinc-500">
+                    <div className="font-semibold truncate text-[var(--text-primary)]">
+                      {d.name}
+                    </div>
+                    <div className="text-[11px] text-[var(--text-muted)]">
                       {d.charts.length} chart(s)
                     </div>
                   </button>
-                  <button
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-xs"
+                    aria-label="Delete dashboard"
                     onClick={async () => {
                       await api.deleteDashboard(d.id);
                       refreshDashboards();
                     }}
-                    className="p-1 text-zinc-400 hover:text-red-400 cursor-pointer"
+                    className="text-[var(--text-muted)] hover:text-[var(--status-danger-text)]"
                   >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                </div>
+                    <Trash2 />
+                  </Button>
+                </Card>
               ))
             )}
           </div>
         )}
 
         {/* Chart Grid */}
-        <div className="flex-1 overflow-y-auto p-4 bg-zinc-100/50 dark:bg-[#16171a]">
+        <div className="flex-1 overflow-y-auto p-4 bg-[var(--surface-canvas)]">
           {dashboard.charts.length === 0 ? (
-            <div className="h-full flex flex-col items-center justify-center text-zinc-500 gap-2">
-              <BarChart3 className="w-10 h-10 opacity-30" />
-              <p className="text-sm font-medium text-zinc-400">
-                Multi-Chart Analytics Dashboard
-              </p>
-              <p>
-                Click <strong>+ Add Chart</strong> to bind a SQL query to Bar, Line, Area,
-                Pie/Donut, Scatter, or KPI visualizations.
-              </p>
-            </div>
+            <EmptyState
+              icon={<BarChart3 />}
+              title="Multi-Chart Analytics Dashboard"
+              description="Bind SQL queries to Bar, Line, Area, Pie/Donut, Scatter, or KPI visualizations."
+              action={
+                <Button
+                  type="button"
+                  variant="default"
+                  size="sm"
+                  onClick={handleAddChart}
+                >
+                  <Plus /> Add Chart
+                </Button>
+              }
+              className="h-full"
+            />
           ) : (
             <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
               {dashboard.charts.map((chart) => {
@@ -520,58 +611,73 @@ export const ChartDashboardBuilder: React.FC<{ tab: WorkbenchTab }> = ({ tab }) 
                 const isBusy = loadingIds.has(chart.id);
                 const svgHtml = rs ? buildChartSvgString(chart, rs) : null;
                 return (
-                  <div
+                  <Card
                     key={chart.id}
-                    className={`rounded-lg border overflow-hidden bg-white dark:bg-[#1e1f22] flex flex-col ${
+                    className={`overflow-hidden flex flex-col ${
                       editingChartId === chart.id
-                        ? "border-indigo-500 ring-1 ring-indigo-500/40"
-                        : "border-zinc-200 dark:border-[#35373c]"
+                        ? "border-[var(--accent-border)] ring-1 ring-[var(--accent)]/40"
+                        : ""
                     } ${chart.colSpan === 2 ? "xl:col-span-2" : ""}`}
                   >
-                    <div className="px-3 py-2 border-b border-zinc-200 dark:border-[#32343a] bg-zinc-50 dark:bg-[#25262a] flex items-center justify-between gap-2">
+                    <div className="px-3 py-2 border-b border-[var(--border-subtle)] bg-[var(--surface-panel)]/70 flex items-center justify-between gap-2">
                       <div className="flex items-center gap-2 min-w-0">
-                        <span className="font-semibold truncate">{chart.title}</span>
-                        <span className="px-1.5 py-0.5 rounded bg-cyan-500/15 text-cyan-400 uppercase text-[0.62rem] font-semibold">
-                          {chart.chartType.replace("_", " ")}
+                        <span className="font-semibold truncate text-[var(--text-primary)]">
+                          {chart.title}
                         </span>
+                        <Badge variant="info" className="uppercase text-[10px]">
+                          {chart.chartType.replace("_", " ")}
+                        </Badge>
                       </div>
                       <div className="flex items-center gap-1">
-                        <button
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon-xs"
                           onClick={() => runChart(chart)}
                           disabled={isBusy}
                           title="Run Query & Refresh Chart"
-                          className="p-1 rounded hover:bg-zinc-200 dark:hover:bg-[#32343a] text-emerald-400 cursor-pointer"
+                          className="text-[var(--status-success-text)]"
                         >
-                          <Play className="w-3.5 h-3.5" />
-                        </button>
-                        <button
+                          <Play />
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon-xs"
                           onClick={() => exportChartSvg(chart)}
                           disabled={!rs}
                           title="Export SVG"
-                          className="p-1 rounded hover:bg-zinc-200 dark:hover:bg-[#32343a] disabled:opacity-30 cursor-pointer"
                         >
-                          <Download className="w-3.5 h-3.5" />
-                        </button>
-                        <button
+                          <Download />
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon-xs"
                           onClick={() => exportChartPng(chart)}
                           disabled={!rs}
                           title="Export PNG"
-                          className="p-1 rounded hover:bg-zinc-200 dark:hover:bg-[#32343a] disabled:opacity-30 cursor-pointer"
                         >
-                          <FileImage className="w-3.5 h-3.5" />
-                        </button>
-                        <button
+                          <FileImage />
+                        </Button>
+                        <Button
+                          type="button"
+                          variant={editingChartId === chart.id ? "secondary" : "ghost"}
+                          size="icon-xs"
                           onClick={() =>
                             setEditingChartId(
                               editingChartId === chart.id ? null : chart.id
                             )
                           }
                           title="Configure Chart"
-                          className="p-1 rounded hover:bg-zinc-200 dark:hover:bg-[#32343a] text-sky-400 cursor-pointer"
+                          className="text-[var(--status-info-text)]"
                         >
-                          <Settings2 className="w-3.5 h-3.5" />
-                        </button>
-                        <button
+                          <Settings2 />
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon-xs"
                           onClick={() => {
                             setDashboard((d) => ({
                               ...d,
@@ -580,19 +686,21 @@ export const ChartDashboardBuilder: React.FC<{ tab: WorkbenchTab }> = ({ tab }) 
                             if (editingChartId === chart.id) setEditingChartId(null);
                           }}
                           title="Remove Chart"
-                          className="p-1 rounded hover:bg-zinc-200 dark:hover:bg-[#32343a] text-zinc-400 hover:text-red-400 cursor-pointer"
+                          className="text-[var(--text-muted)] hover:text-[var(--status-danger-text)]"
                         >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                          <Trash2 />
+                        </Button>
                       </div>
                     </div>
 
-                    <div className="p-2 min-h-[260px] flex items-center justify-center bg-[#18191c]">
+                    <div className="p-2 min-h-[260px] flex items-center justify-center bg-[var(--surface-code)]">
                       {err ? (
-                        <div className="p-3 text-red-400 text-center max-w-md">{err}</div>
+                        <div className="p-3 text-[var(--status-danger-text)] text-center max-w-md">
+                          {err}
+                        </div>
                       ) : isBusy ? (
-                        <div className="text-zinc-400 flex items-center gap-2">
-                          <RefreshCw className="w-4 h-4 animate-spin" /> Running query...
+                        <div className="text-[var(--text-secondary)] flex items-center gap-2">
+                          <RefreshCw className="size-4 animate-spin" /> Running query...
                         </div>
                       ) : svgHtml ? (
                         <div
@@ -600,15 +708,17 @@ export const ChartDashboardBuilder: React.FC<{ tab: WorkbenchTab }> = ({ tab }) 
                           dangerouslySetInnerHTML={{ __html: svgHtml }}
                         />
                       ) : (
-                        <button
+                        <Button
+                          type="button"
+                          variant="default"
+                          size="sm"
                           onClick={() => runChart(chart)}
-                          className="px-3 py-1.5 rounded bg-indigo-600 hover:bg-indigo-500 text-white flex items-center gap-1.5 cursor-pointer"
                         >
-                          <Play className="w-3.5 h-3.5" /> Run Query to Render Chart
-                        </button>
+                          <Play className="fill-current" /> Run Query to Render Chart
+                        </Button>
                       )}
                     </div>
-                  </div>
+                  </Card>
                 );
               })}
             </div>
@@ -617,84 +727,102 @@ export const ChartDashboardBuilder: React.FC<{ tab: WorkbenchTab }> = ({ tab }) 
 
         {/* Right Chart Config Inspector */}
         {editingChart && (
-          <div className="w-80 border-l border-zinc-200 dark:border-[#32343a] bg-zinc-50 dark:bg-[#23252a] p-3 overflow-y-auto shrink-0 space-y-3">
-            <div className="flex items-center justify-between font-semibold text-sm">
+          <div className="w-80 border-l border-[var(--border-subtle)] bg-[var(--surface-panel)] p-3.5 overflow-y-auto shrink-0 space-y-3">
+            <div className="flex items-center justify-between font-semibold text-sm text-[var(--text-primary)]">
               <span>Chart Settings</span>
-              <button onClick={() => setEditingChartId(null)} className="cursor-pointer">
-                <X className="w-4 h-4" />
-              </button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                aria-label="Close chart settings"
+                onClick={() => setEditingChartId(null)}
+              >
+                <X />
+              </Button>
             </div>
 
-            <div className="space-y-1">
-              <label className="text-zinc-400 block">Title</label>
-              <input
+            <div className="space-y-1.5">
+              <Label htmlFor="chart-title">Title</Label>
+              <Input
+                id="chart-title"
+                inputSize="sm"
                 value={editingChart.title}
                 onChange={(e) => updateChart(editingChart.id, { title: e.target.value })}
-                className="w-full h-7 px-2 rounded border border-zinc-300 dark:border-[#3b3d44] bg-white dark:bg-[#1e1f22]"
               />
             </div>
 
             <div className="grid grid-cols-2 gap-2">
-              <div className="space-y-1">
-                <label className="text-zinc-400 block">Chart Type</label>
-                <select
+              <div className="space-y-1.5">
+                <Label>Chart Type</Label>
+                <Select
                   value={editingChart.chartType}
-                  onChange={(e) =>
+                  onValueChange={(val) =>
                     updateChart(editingChart.id, {
-                      chartType: e.target.value as ChartType,
+                      chartType: val as ChartType,
                     })
                   }
-                  className="w-full h-7 px-2 rounded border border-zinc-300 dark:border-[#3b3d44] bg-white dark:bg-[#1e1f22]"
                 >
-                  <option value="bar">Bar</option>
-                  <option value="stacked_bar">Stacked Bar</option>
-                  <option value="line">Line</option>
-                  <option value="area">Area</option>
-                  <option value="pie">Pie</option>
-                  <option value="donut">Donut</option>
-                  <option value="scatter">Scatter</option>
-                  <option value="kpi">KPI Card</option>
-                </select>
+                  <SelectTrigger size="sm">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="bar">Bar</SelectItem>
+                    <SelectItem value="stacked_bar">Stacked Bar</SelectItem>
+                    <SelectItem value="line">Line</SelectItem>
+                    <SelectItem value="area">Area</SelectItem>
+                    <SelectItem value="pie">Pie</SelectItem>
+                    <SelectItem value="donut">Donut</SelectItem>
+                    <SelectItem value="scatter">Scatter</SelectItem>
+                    <SelectItem value="kpi">KPI Card</SelectItem>
+                  </SelectContent>
+                </Select>
               </div>
-              <div className="space-y-1">
-                <label className="text-zinc-400 block">Card Width</label>
-                <select
-                  value={editingChart.colSpan}
-                  onChange={(e) =>
-                    updateChart(editingChart.id, { colSpan: Number(e.target.value) })
+              <div className="space-y-1.5">
+                <Label>Card Width</Label>
+                <Select
+                  value={String(editingChart.colSpan)}
+                  onValueChange={(val) =>
+                    updateChart(editingChart.id, { colSpan: Number(val) })
                   }
-                  className="w-full h-7 px-2 rounded border border-zinc-300 dark:border-[#3b3d44] bg-white dark:bg-[#1e1f22]"
                 >
-                  <option value={1}>Half Width (1 col)</option>
-                  <option value={2}>Full Width (2 cols)</option>
-                </select>
+                  <SelectTrigger size="sm">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="1">Half Width (1 col)</SelectItem>
+                    <SelectItem value="2">Full Width (2 cols)</SelectItem>
+                  </SelectContent>
+                </Select>
               </div>
             </div>
 
-            <div className="space-y-1">
-              <label className="text-zinc-400 block">Connection</label>
-              <select
+            <div className="space-y-1.5">
+              <Label>Connection</Label>
+              <Combobox
+                size="sm"
+                options={connectionOptions}
                 value={editingChart.connectionId}
-                onChange={(e) =>
-                  updateChart(editingChart.id, { connectionId: e.target.value })
+                onValueChange={(val) =>
+                  updateChart(editingChart.id, { connectionId: val })
                 }
-                className="w-full h-7 px-2 rounded border border-zinc-300 dark:border-[#3b3d44] bg-white dark:bg-[#1e1f22]"
-              >
-                <option value="">Select Connection...</option>
-                {connections.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name} ({c.engine})
-                  </option>
-                ))}
-              </select>
+                placeholder="Select connection..."
+                searchPlaceholder="Search connections..."
+                emptyText="No connections found."
+              />
             </div>
 
-            <div className="space-y-1">
-              <label className="text-zinc-400 block">Bind Saved Query (Optional)</label>
-              <select
+            <div className="space-y-1.5">
+              <Label>Bind Saved Query (Optional)</Label>
+              <Combobox
+                size="sm"
+                options={savedQueryOptions}
                 value={editingChart.savedQueryPath ?? ""}
-                onChange={(e) => {
-                  const sq = savedQueries.find((q) => q.path === e.target.value);
+                onValueChange={(val) => {
+                  if (!val) {
+                    updateChart(editingChart.id, { savedQueryPath: null });
+                    return;
+                  }
+                  const sq = savedQueries.find((q) => q.path === val);
                   if (sq) {
                     updateChart(editingChart.id, {
                       savedQueryPath: sq.path,
@@ -703,75 +831,73 @@ export const ChartDashboardBuilder: React.FC<{ tab: WorkbenchTab }> = ({ tab }) 
                     });
                   }
                 }}
-                className="w-full h-7 px-2 rounded border border-zinc-300 dark:border-[#3b3d44] bg-white dark:bg-[#1e1f22]"
-              >
-                <option value="">-- Custom SQL --</option>
-                {savedQueries.map((q) => (
-                  <option key={q.path} value={q.path}>
-                    {q.folder ? `${q.folder}/${q.name}` : q.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="space-y-1">
-              <label className="text-zinc-400 block">SQL Query</label>
-              <textarea
-                rows={5}
-                value={editingChart.sql}
-                onChange={(e) => updateChart(editingChart.id, { sql: e.target.value })}
-                className="w-full p-2 rounded border border-zinc-300 dark:border-[#3b3d44] bg-[#1e1f22] text-emerald-300 font-mono text-[0.72rem]"
+                placeholder="-- Custom SQL --"
+                searchPlaceholder="Search saved queries..."
+                emptyText="No saved queries."
               />
             </div>
 
-            <button
+            <div className="space-y-1.5">
+              <Label htmlFor="chart-sql">SQL Query</Label>
+              <Textarea
+                id="chart-sql"
+                rows={5}
+                mono
+                value={editingChart.sql}
+                onChange={(e) => updateChart(editingChart.id, { sql: e.target.value })}
+                className="bg-[var(--surface-code)] text-xs"
+              />
+            </div>
+
+            <Button
+              type="button"
+              variant="default"
+              size="sm"
               onClick={() => runChart(editingChart)}
-              className="w-full h-7 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-medium flex items-center justify-center gap-1.5 cursor-pointer"
+              className="w-full"
             >
-              <Play className="w-3.5 h-3.5" /> Execute & Preview
-            </button>
+              <Play className="fill-current" /> Execute &amp; Preview
+            </Button>
 
             {/* Axis mapping */}
-            {resultsByChart[editingChart.id] && (
-              <div className="space-y-2 pt-2 border-t border-zinc-200 dark:border-[#32343a]">
-                <div className="space-y-1">
-                  <label className="text-zinc-400 block">X-Axis / Category Column</label>
-                  <select
+            {editingResult && (
+              <div className="space-y-2.5 pt-2.5 border-t border-[var(--border-subtle)]">
+                <div className="space-y-1.5">
+                  <Label>X-Axis / Category Column</Label>
+                  <Combobox
+                    size="sm"
+                    options={xColumnOptions}
                     value={editingChart.xColumn}
-                    onChange={(e) =>
-                      updateChart(editingChart.id, { xColumn: e.target.value })
+                    onValueChange={(val) =>
+                      updateChart(editingChart.id, { xColumn: val })
                     }
-                    className="w-full h-7 px-2 rounded border border-zinc-300 dark:border-[#3b3d44] bg-white dark:bg-[#1e1f22] font-mono"
-                  >
-                    {resultsByChart[editingChart.id].columns.map((c) => (
-                      <option key={c.name} value={c.name}>
-                        {c.name}
-                      </option>
-                    ))}
-                  </select>
+                    placeholder="Select X column..."
+                    searchPlaceholder="Search columns..."
+                    emptyText="No columns."
+                  />
                 </div>
 
-                <div className="space-y-1">
-                  <label className="text-zinc-400 block">Y-Axis / Value Series</label>
-                  <div className="space-y-1 max-h-32 overflow-y-auto p-1.5 rounded border border-zinc-200 dark:border-[#35373c] bg-white dark:bg-[#1e1f22]">
-                    {resultsByChart[editingChart.id].columns.map((c) => {
+                <div className="space-y-1.5">
+                  <Label>Y-Axis / Value Series</Label>
+                  <div className="space-y-1.5 max-h-36 overflow-y-auto p-2 rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--surface-card)]">
+                    {editingResult.columns.map((c) => {
                       const checked = editingChart.yColumns.includes(c.name);
                       return (
                         <label
                           key={c.name}
-                          className="flex items-center gap-2 cursor-pointer font-mono"
+                          className="flex items-center gap-2 cursor-pointer font-mono text-xs text-[var(--text-primary)] select-none"
                         >
-                          <input
-                            type="checkbox"
+                          <Checkbox
                             checked={checked}
-                            onChange={(e) => {
-                              const next = e.target.checked
-                                ? [...editingChart.yColumns, c.name]
-                                : editingChart.yColumns.filter((y) => y !== c.name);
+                            onCheckedChange={(v) => {
+                              const next =
+                                v === true
+                                  ? [...editingChart.yColumns, c.name]
+                                  : editingChart.yColumns.filter((y) => y !== c.name);
                               updateChart(editingChart.id, { yColumns: next });
                             }}
                           />
-                          <span>{c.name}</span>
+                          <span className="truncate">{c.name}</span>
                         </label>
                       );
                     })}

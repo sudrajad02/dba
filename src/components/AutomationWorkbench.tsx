@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Bell,
   CalendarClock,
@@ -14,6 +14,28 @@ import {
 } from "lucide-react";
 import { api, formatApiError } from "../lib/tauri";
 import { useWorkbenchStore, type WorkbenchTab } from "../store/useWorkbenchStore";
+import { EngineIcon } from "./EngineIcon";
+import {
+  Badge,
+  Button,
+  Card,
+  Checkbox,
+  CodePreview,
+  Combobox,
+  EmptyState,
+  Input,
+  Label,
+  SectionPanel,
+  SegmentedControl,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  StatusPill,
+  Textarea,
+  type ComboboxOption,
+} from "@/components/ui";
 import type {
   BatchJob,
   BatchStep,
@@ -66,7 +88,36 @@ function createEmptyJob(): BatchJob {
 }
 
 export const AutomationWorkbench: React.FC<{ tab: WorkbenchTab }> = () => {
-  const { connections, savedQueries, openSafetyModal, addLog } = useWorkbenchStore();
+  const { connections, connectedIds, savedQueries, openSafetyModal, addLog } =
+    useWorkbenchStore();
+
+  const connectionOptions: ComboboxOption[] = useMemo(
+    () =>
+      connections.map((c) => ({
+        value: c.id,
+        label: c.name,
+        badge: c.engine.toUpperCase(),
+        icon: (
+          <EngineIcon
+            engine={c.engine}
+            connected={connectedIds.has(c.id)}
+            size="sm"
+          />
+        ),
+        keywords: [c.engine, c.host ?? "", c.database ?? ""],
+      })),
+    [connections, connectedIds]
+  );
+
+  const savedQueryOptions: ComboboxOption[] = useMemo(
+    () =>
+      savedQueries.map((q) => ({
+        value: q.path,
+        label: q.folder ? `${q.folder}/${q.name}` : q.name,
+        keywords: [q.name, q.folder ?? "", q.path],
+      })),
+    [savedQueries]
+  );
 
   const [jobs, setJobs] = useState<BatchJob[]>([]);
   const [activeJob, setActiveJob] = useState<BatchJob>(createEmptyJob());
@@ -380,28 +431,27 @@ export const AutomationWorkbench: React.FC<{ tab: WorkbenchTab }> = () => {
   };
 
   return (
-    <div className="h-full flex bg-white dark:bg-[#1e1f22] text-xs overflow-hidden">
+    <div className="h-full flex bg-[var(--surface-canvas)] text-xs text-[var(--text-primary)] overflow-hidden">
       {/* Left Sidebar: Saved Batch Jobs */}
-      <div className="w-64 border-r border-zinc-200 dark:border-[#32343a] bg-zinc-50 dark:bg-[#23252a] flex flex-col shrink-0">
-        <div className="px-3 py-2.5 border-b border-zinc-200 dark:border-[#32343a] flex items-center justify-between">
-          <span className="font-semibold flex items-center gap-1.5">
-            <Clock className="w-4 h-4 text-lime-400" />
+      <div className="w-64 border-r border-[var(--border-subtle)] bg-[var(--surface-panel)] flex flex-col shrink-0">
+        <div className="px-3 py-2.5 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2">
+          <span className="font-semibold flex items-center gap-1.5 text-[var(--text-primary)]">
+            <Clock className="size-4 text-[var(--accent-text)]" />
             Batch Jobs ({jobs.length})
           </span>
-          <button
-            onClick={handleNewJob}
-            className="h-6 px-2 rounded bg-indigo-600 hover:bg-indigo-500 text-white flex items-center gap-1 cursor-pointer"
-          >
-            <Plus className="w-3 h-3" /> New
-          </button>
+          <Button type="button" size="xs" onClick={handleNewJob}>
+            <Plus /> New
+          </Button>
         </div>
 
         <div className="flex-1 overflow-y-auto p-2 space-y-1.5">
           {jobs.length === 0 ? (
-            <div className="text-zinc-500 text-center py-6 px-2">
-              No batch jobs yet. Create one to automate backups, queries, syncs, or transfers via Linux{" "}
-              <code className="font-mono">systemd --user</code> timers.
-            </div>
+            <EmptyState
+              compact
+              icon={<Clock />}
+              title="No batch jobs yet"
+              description="Create one to automate backups, queries, syncs, or transfers via Linux systemd --user timers."
+            />
           ) : (
             jobs.map((j) => {
               const isSel = j.id === activeJob.id;
@@ -409,32 +459,38 @@ export const AutomationWorkbench: React.FC<{ tab: WorkbenchTab }> = () => {
                 <div
                   key={j.id}
                   onClick={() => selectJob(j)}
-                  className={`p-2 rounded border cursor-pointer flex items-center justify-between gap-1 ${
+                  className={`p-2 rounded-[var(--radius-sm)] border cursor-pointer flex items-center justify-between gap-1.5 transition-colors ${
                     isSel
-                      ? "border-indigo-500 bg-indigo-500/10"
-                      : "border-zinc-200 dark:border-[#35373c] bg-white dark:bg-[#1e1f22] hover:bg-zinc-100 dark:hover:bg-[#2a2c32]"
+                      ? "border-[var(--accent-border)] bg-[var(--accent-subtle)]"
+                      : "border-[var(--border-default)] bg-[var(--surface-card)] hover:bg-[var(--surface-hover)]"
                   }`}
                 >
                   <div className="min-w-0">
-                    <div className="font-semibold truncate">{j.name}</div>
-                    <div className="text-[0.68rem] text-zinc-500 flex items-center gap-1.5">
+                    <div className="font-semibold truncate text-[var(--text-primary)]">
+                      {j.name}
+                    </div>
+                    <div className="mt-0.5 text-[11px] text-[var(--text-muted)] flex items-center gap-1.5">
                       <span>{j.steps.length} step(s)</span>
                       {j.schedule.enabled && (
-                        <span className="px-1 rounded bg-lime-500/20 text-lime-400 font-semibold">
+                        <Badge variant="success" className="text-[10px]">
                           {j.schedule.preset}
-                        </span>
+                        </Badge>
                       )}
                     </div>
                   </div>
-                  <button
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-xs"
+                    aria-label="Delete job"
                     onClick={(e) => {
                       e.stopPropagation();
                       handleDeleteJob(j.id);
                     }}
-                    className="p-1 text-zinc-400 hover:text-red-400 cursor-pointer"
+                    className="text-[var(--text-muted)] hover:text-[var(--status-danger-text)]"
                   >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
+                    <Trash2 />
+                  </Button>
                 </div>
               );
             })
@@ -445,20 +501,20 @@ export const AutomationWorkbench: React.FC<{ tab: WorkbenchTab }> = () => {
       {/* Right Main Area */}
       <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
         {/* Top Action Bar */}
-        <div className="px-4 py-2.5 border-b border-zinc-200 dark:border-[#32343a] bg-zinc-50 dark:bg-[#25262a] flex items-center justify-between gap-3 flex-wrap shrink-0">
-          <div className="flex items-center gap-2 flex-1 min-w-[220px]">
-            <input
+        <div className="px-4 py-2.5 border-b border-[var(--border-subtle)] bg-[var(--surface-panel)] flex items-center justify-between gap-3 flex-wrap shrink-0">
+          <div className="flex items-center gap-3 flex-1 min-w-[220px]">
+            <Input
+              inputSize="sm"
               value={activeJob.name}
               onChange={(e) => setActiveJob((j) => ({ ...j, name: e.target.value }))}
               placeholder="Batch Job Name"
-              className="h-7 px-2.5 w-60 rounded border border-zinc-300 dark:border-[#3b3d44] bg-white dark:bg-[#1e1f22] font-semibold text-sm"
+              className="w-60 font-semibold"
             />
-            <label className="flex items-center gap-1.5 text-zinc-400 cursor-pointer">
-              <input
-                type="checkbox"
+            <label className="flex items-center gap-2 text-xs text-[var(--text-secondary)] cursor-pointer select-none">
+              <Checkbox
                 checked={activeJob.stopOnError}
-                onChange={(e) =>
-                  setActiveJob((j) => ({ ...j, stopOnError: e.target.checked }))
+                onCheckedChange={(v) =>
+                  setActiveJob((j) => ({ ...j, stopOnError: v === true }))
                 }
               />
               <span>Stop on error</span>
@@ -466,58 +522,85 @@ export const AutomationWorkbench: React.FC<{ tab: WorkbenchTab }> = () => {
           </div>
 
           <div className="flex items-center gap-2">
-            <button
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
               onClick={handleSaveJob}
-              disabled={saving}
-              className="h-7 px-3 rounded border border-zinc-300 dark:border-[#3b3d44] hover:bg-zinc-200 dark:hover:bg-[#32343a] flex items-center gap-1.5 cursor-pointer"
+              loading={saving}
             >
-              <Save className="w-3.5 h-3.5 text-sky-400" />
+              <Save />
               <span>{saving ? "Saving..." : "Save Job"}</span>
-            </button>
-            <button
+            </Button>
+            <Button
+              type="button"
+              variant="default"
+              size="sm"
               onClick={handleRunNow}
               disabled={running || activeJob.steps.length === 0}
-              className="h-7 px-3 rounded bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white font-medium flex items-center gap-1.5 cursor-pointer"
+              loading={running}
             >
-              <Play className="w-3.5 h-3.5" />
+              <Play className="fill-current" />
               <span>{running ? "Running..." : "Run Now"}</span>
-            </button>
+            </Button>
           </div>
         </div>
 
         {/* Sub-Navigation Tabs */}
-        <div className="px-4 py-1.5 border-b border-zinc-200 dark:border-[#32343a] flex items-center gap-2 shrink-0">
-          {(
-            [
-              ["steps", `Pipeline Steps (${activeJob.steps.length})`],
-              ["schedule", "systemd Schedule & Notifications"],
-              ["logs", `Execution Logs (${logs.length})`],
-            ] as const
-          ).map(([id, label]) => (
-            <button
-              key={id}
-              onClick={() => setSubTab(id)}
-              className={`px-3 py-1 rounded font-medium cursor-pointer ${
-                subTab === id
-                  ? "bg-indigo-600 text-white"
-                  : "text-zinc-500 hover:bg-zinc-200 dark:hover:bg-[#32343a]"
-              }`}
-            >
-              {label}
-            </button>
-          ))}
+        <div className="px-4 py-2 border-b border-[var(--border-subtle)] bg-[var(--surface-panel)]/50 flex items-center gap-2 shrink-0">
+          <SegmentedControl
+            size="sm"
+            value={subTab}
+            onValueChange={setSubTab}
+            options={[
+              {
+                value: "steps",
+                label: "Pipeline Steps",
+                badge: activeJob.steps.length,
+              },
+              {
+                value: "schedule",
+                label: "systemd Schedule & Notifications",
+              },
+              {
+                value: "logs",
+                label: "Execution Logs",
+                badge: logs.length,
+              },
+            ]}
+          />
         </div>
 
         {error && (
-          <div className="mx-4 mt-2 p-2 rounded bg-red-500/10 border border-red-500/30 text-red-400 flex items-center gap-2">
-            <XCircle className="w-4 h-4 shrink-0" />
-            <span>{error}</span>
+          <div className="mx-4 mt-2.5 px-3 py-2 rounded-[var(--radius-sm)] bg-[var(--status-danger-subtle)] border border-[var(--status-danger)]/30 text-[var(--status-danger-text)] flex items-center justify-between gap-2 shrink-0">
+            <div className="flex items-center gap-2 min-w-0">
+              <XCircle className="size-4 shrink-0" />
+              <span className="break-words">{error}</span>
+            </div>
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              onClick={() => setError(null)}
+            >
+              Dismiss
+            </Button>
           </div>
         )}
         {statusMsg && (
-          <div className="mx-4 mt-2 p-2 rounded bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 shrink-0" />
-            <span>{statusMsg}</span>
+          <div className="mx-4 mt-2.5 px-3 py-2 rounded-[var(--radius-sm)] bg-[var(--status-success-subtle)] border border-[var(--status-success)]/30 text-[var(--status-success-text)] flex items-center justify-between gap-2 shrink-0">
+            <div className="flex items-center gap-2 min-w-0">
+              <CheckCircle2 className="size-4 shrink-0" />
+              <span className="break-words">{statusMsg}</span>
+            </div>
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              onClick={() => setStatusMsg(null)}
+            >
+              Dismiss
+            </Button>
           </div>
         )}
 
@@ -526,151 +609,156 @@ export const AutomationWorkbench: React.FC<{ tab: WorkbenchTab }> = () => {
           {subTab === "steps" && (
             <div className="space-y-4 max-w-4xl">
               <div className="flex items-center gap-2 flex-wrap">
-                <span className="text-zinc-500 font-semibold">Add Step:</span>
+                <span className="text-[var(--text-secondary)] font-semibold">
+                  Add Step:
+                </span>
                 {(Object.keys(STEP_KIND_LABELS) as BatchStepKind[]).map((k) => (
-                  <button
+                  <Button
                     key={k}
+                    type="button"
+                    variant="outline"
+                    size="sm"
                     onClick={() => addStep(k)}
-                    className="h-7 px-2.5 rounded border border-zinc-300 dark:border-[#3b3d44] hover:bg-zinc-200 dark:hover:bg-[#32343a] flex items-center gap-1 cursor-pointer"
                   >
-                    <Plus className="w-3 h-3 text-emerald-400" />
+                    <Plus className="text-[var(--status-success-text)]" />
                     <span>{STEP_KIND_LABELS[k]}</span>
-                  </button>
+                  </Button>
                 ))}
               </div>
 
               {activeJob.steps.length === 0 ? (
-                <div className="p-8 rounded-lg border border-dashed border-zinc-300 dark:border-[#3b3d44] text-center text-zinc-500">
-                  Add one or more steps above to build your automated batch pipeline.
-                </div>
+                <Card className="border-dashed">
+                  <EmptyState
+                    compact
+                    icon={<Plus />}
+                    title="No pipeline steps yet"
+                    description="Add one or more steps above to build your automated batch pipeline."
+                  />
+                </Card>
               ) : (
                 <div className="space-y-3">
                   {activeJob.steps.map((step, idx) => (
-                    <div
-                      key={step.id}
-                      className="p-3 rounded-lg border border-zinc-200 dark:border-[#35373c] bg-zinc-50 dark:bg-[#23252a] space-y-2.5"
-                    >
+                    <Card key={step.id} className="p-3.5 space-y-3">
                       <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-2 flex-1">
-                          <span className="px-1.5 py-0.5 rounded bg-indigo-500/20 text-indigo-400 font-mono font-semibold">
+                        <div className="flex items-center gap-2 flex-1 min-w-0">
+                          <Badge variant="accent" className="font-mono font-semibold">
                             #{idx + 1}
-                          </span>
-                          <input
-                            type="checkbox"
+                          </Badge>
+                          <Checkbox
                             checked={step.enabled}
-                            onChange={(e) =>
-                              updateStep(step.id, { enabled: e.target.checked })
+                            onCheckedChange={(v) =>
+                              updateStep(step.id, { enabled: v === true })
                             }
                           />
-                          <input
+                          <Input
+                            inputSize="sm"
                             value={step.name}
                             onChange={(e) =>
                               updateStep(step.id, { name: e.target.value })
                             }
-                            className="h-7 px-2 flex-1 max-w-xs rounded border border-zinc-300 dark:border-[#3b3d44] bg-white dark:bg-[#1e1f22] font-medium"
+                            className="flex-1 max-w-xs font-medium"
                           />
-                          <span className="px-2 py-0.5 rounded bg-zinc-200 dark:bg-[#32343a] text-[0.68rem]">
+                          <Badge variant="neutral">
                             {STEP_KIND_LABELS[step.kind]}
-                          </span>
+                          </Badge>
                         </div>
-                        <button
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon-xs"
+                          aria-label="Remove step"
                           onClick={() => removeStep(step.id)}
-                          className="p-1 text-zinc-400 hover:text-red-400 cursor-pointer"
+                          className="text-[var(--text-muted)] hover:text-[var(--status-danger-text)]"
                         >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                          <Trash2 />
+                        </Button>
                       </div>
 
                       {/* Friendly step config editor */}
                       {step.kind === "run_query" ? (
-                        <div className="space-y-2">
-                          <div className="grid grid-cols-3 gap-2">
-                            <select
+                        <div className="space-y-2.5">
+                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                            <Combobox
+                              size="sm"
+                              options={connectionOptions}
                               value={String(step.config.connectionId ?? "")}
-                              onChange={(e) =>
-                                updateStepConfig(step.id, "connectionId", e.target.value)
+                              onValueChange={(val) =>
+                                updateStepConfig(step.id, "connectionId", val)
                               }
-                              className="h-7 px-2 rounded border border-zinc-300 dark:border-[#3b3d44] bg-white dark:bg-[#1e1f22]"
-                            >
-                              <option value="">Select Connection...</option>
-                              {connections.map((c) => (
-                                <option key={c.id} value={c.id}>
-                                  {c.name} ({c.engine})
-                                </option>
-                              ))}
-                            </select>
-                            <input
+                              placeholder="Select connection..."
+                              searchPlaceholder="Search connections..."
+                              emptyText="No connections found."
+                            />
+                            <Input
+                              inputSize="sm"
                               value={String(step.config.database ?? "")}
                               onChange={(e) =>
                                 updateStepConfig(step.id, "database", e.target.value)
                               }
                               placeholder="Database (optional)"
-                              className="h-7 px-2 rounded border border-zinc-300 dark:border-[#3b3d44] bg-white dark:bg-[#1e1f22]"
                             />
-                            <select
+                            <Combobox
+                              size="sm"
+                              options={savedQueryOptions}
                               value=""
-                              onChange={(e) => {
-                                const q = savedQueries.find((x) => x.path === e.target.value);
+                              onValueChange={(val) => {
+                                const q = savedQueries.find((x) => x.path === val);
                                 if (q) updateStepConfig(step.id, "sql", q.sql);
                               }}
-                              className="h-7 px-2 rounded border border-zinc-300 dark:border-[#3b3d44] bg-white dark:bg-[#1e1f22]"
-                            >
-                              <option value="">Load Saved Query...</option>
-                              {savedQueries.map((q) => (
-                                <option key={q.path} value={q.path}>
-                                  {q.folder ? `${q.folder}/${q.name}` : q.name}
-                                </option>
-                              ))}
-                            </select>
+                              placeholder="Load saved query..."
+                              searchPlaceholder="Search saved queries..."
+                              emptyText="No saved queries."
+                            />
                           </div>
-                          <textarea
+                          <Textarea
                             rows={3}
+                            mono
                             value={String(step.config.sql ?? "")}
                             onChange={(e) => updateStepConfig(step.id, "sql", e.target.value)}
-                            className="w-full p-2 rounded border border-zinc-300 dark:border-[#3b3d44] bg-[#1e1f22] text-emerald-300 font-mono text-[0.72rem]"
+                            className="bg-[var(--surface-code)] text-xs"
                           />
                         </div>
                       ) : step.kind === "sql_dump" ? (
-                        <div className="grid grid-cols-2 gap-2">
-                          <select
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                          <Combobox
+                            size="sm"
+                            options={connectionOptions}
                             value={String(step.config.connectionId ?? "")}
-                            onChange={(e) =>
-                              updateStepConfig(step.id, "connectionId", e.target.value)
+                            onValueChange={(val) =>
+                              updateStepConfig(step.id, "connectionId", val)
                             }
-                            className="h-7 px-2 rounded border border-zinc-300 dark:border-[#3b3d44] bg-white dark:bg-[#1e1f22]"
-                          >
-                            <option value="">Select Connection...</option>
-                            {connections.map((c) => (
-                              <option key={c.id} value={c.id}>
-                                {c.name} ({c.engine})
-                              </option>
-                            ))}
-                          </select>
-                          <input
+                            placeholder="Select connection..."
+                            searchPlaceholder="Search connections..."
+                            emptyText="No connections found."
+                          />
+                          <Input
+                            inputSize="sm"
                             value={String(step.config.database ?? "")}
                             onChange={(e) =>
                               updateStepConfig(step.id, "database", e.target.value)
                             }
                             placeholder="Database"
-                            className="h-7 px-2 rounded border border-zinc-300 dark:border-[#3b3d44] bg-white dark:bg-[#1e1f22]"
                           />
-                          <input
+                          <Input
+                            inputSize="sm"
                             value={String(step.config.schema ?? "")}
                             onChange={(e) =>
                               updateStepConfig(step.id, "schema", e.target.value)
                             }
                             placeholder="Schema (e.g. public)"
-                            className="h-7 px-2 rounded border border-zinc-300 dark:border-[#3b3d44] bg-white dark:bg-[#1e1f22]"
                           />
-                          <input
+                          <Input
+                            inputSize="sm"
+                            mono
                             value={String(step.config.outputPath ?? "")}
                             onChange={(e) =>
                               updateStepConfig(step.id, "outputPath", e.target.value)
                             }
                             placeholder="/path/to/backup.sql"
-                            className="h-7 px-2 rounded border border-zinc-300 dark:border-[#3b3d44] bg-white dark:bg-[#1e1f22] font-mono"
                           />
-                          <input
+                          <Input
+                            inputSize="sm"
+                            mono
                             value={
                               Array.isArray(step.config.tables)
                                 ? (step.config.tables as string[]).join(", ")
@@ -684,31 +772,32 @@ export const AutomationWorkbench: React.FC<{ tab: WorkbenchTab }> = () => {
                               updateStepConfig(step.id, "tables", list);
                             }}
                             placeholder="Tables (comma-separated, e.g. users, orders)"
-                            className="col-span-2 h-7 px-2 rounded border border-zinc-300 dark:border-[#3b3d44] bg-white dark:bg-[#1e1f22] font-mono"
+                            className="sm:col-span-2"
                           />
-                          <label className="col-span-2 flex items-center gap-2 text-zinc-400 cursor-pointer">
-                            <input
-                              type="checkbox"
+                          <label className="sm:col-span-2 flex items-center gap-2 text-xs text-[var(--text-secondary)] cursor-pointer select-none">
+                            <Checkbox
                               checked={Boolean(step.config.dropExisting)}
-                              onChange={(e) =>
-                                updateStepConfig(step.id, "dropExisting", e.target.checked)
+                              onCheckedChange={(v) =>
+                                updateStepConfig(step.id, "dropExisting", v === true)
                               }
                             />
                             <span>Include DROP TABLE IF EXISTS (dropExisting)</span>
                           </label>
                         </div>
                       ) : (
-                        <div className="space-y-1">
-                          <div className="flex items-center justify-between text-[0.68rem] text-zinc-400">
-                            <span>Step Configuration JSON:</span>
+                        <div className="space-y-1.5">
+                          <div className="flex items-center justify-between text-[11px] text-[var(--text-secondary)]">
+                            <Label>Step Configuration JSON</Label>
                             {rawConfigErrors[step.id] && (
-                              <span className="text-red-400 font-mono">
+                              <span className="text-[var(--status-danger-text)] font-mono">
                                 {rawConfigErrors[step.id]}
                               </span>
                             )}
                           </div>
-                          <textarea
+                          <Textarea
                             rows={5}
+                            mono
+                            invalid={Boolean(rawConfigErrors[step.id])}
                             value={
                               rawConfigDrafts[step.id] ??
                               JSON.stringify(step.config, null, 2)
@@ -738,11 +827,11 @@ export const AutomationWorkbench: React.FC<{ tab: WorkbenchTab }> = () => {
                                 }));
                               }
                             }}
-                            className="w-full p-2 rounded border border-zinc-300 dark:border-[#3b3d44] bg-[#1e1f22] text-sky-300 font-mono text-[0.7rem]"
+                            className="bg-[var(--surface-code)] text-xs"
                           />
                         </div>
                       )}
-                    </div>
+                    </Card>
                   ))}
                 </div>
               )}
@@ -751,41 +840,39 @@ export const AutomationWorkbench: React.FC<{ tab: WorkbenchTab }> = () => {
 
           {subTab === "schedule" && (
             <div className="max-w-3xl space-y-4">
-              <div className="p-4 rounded-lg border border-zinc-200 dark:border-[#35373c] bg-zinc-50 dark:bg-[#23252a] space-y-3">
-                <div className="flex items-center justify-between">
-                  <div className="font-semibold text-sm flex items-center gap-2">
-                    <CalendarClock className="w-4 h-4 text-lime-400" />
-                    <span>Linux systemd --user Timer Schedule</span>
-                  </div>
-                  <label className="flex items-center gap-2 cursor-pointer font-medium">
-                    <input
-                      type="checkbox"
+              <SectionPanel
+                title="Linux systemd --user Timer Schedule"
+                actions={
+                  <label className="flex items-center gap-2 cursor-pointer text-xs font-medium text-[var(--text-primary)] select-none">
+                    <Checkbox
                       checked={activeJob.schedule.enabled}
-                      onChange={(e) =>
+                      onCheckedChange={(v) => {
+                        const checked = v === true;
                         setActiveJob((j) => ({
                           ...j,
                           schedule: {
                             ...j.schedule,
-                            enabled: e.target.checked,
+                            enabled: checked,
                             preset:
-                              e.target.checked && j.schedule.preset === "manual"
+                              checked && j.schedule.preset === "manual"
                                 ? "daily"
                                 : j.schedule.preset,
                           },
-                        }))
-                      }
+                        }));
+                      }}
                     />
                     <span>Enable Background Schedule</span>
                   </label>
-                </div>
-
-                <div className="grid grid-cols-2 gap-3">
-                  <div className="space-y-1">
-                    <label className="text-zinc-400 block">Schedule Preset</label>
-                    <select
+                }
+                bodyClassName="space-y-4"
+              >
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="space-y-1.5">
+                    <Label>Schedule Preset</Label>
+                    <Select
                       value={activeJob.schedule.preset}
-                      onChange={(e) => {
-                        const preset = e.target.value as SchedulePreset;
+                      onValueChange={(val) => {
+                        const preset = val as SchedulePreset;
                         setActiveJob((j) => ({
                           ...j,
                           schedule: {
@@ -799,21 +886,32 @@ export const AutomationWorkbench: React.FC<{ tab: WorkbenchTab }> = () => {
                           },
                         }));
                       }}
-                      className="w-full h-8 px-2 rounded border border-zinc-300 dark:border-[#3b3d44] bg-white dark:bg-[#1e1f22]"
                     >
-                      <option value="manual">Manual Only</option>
-                      <option value="hourly">Hourly (hourly)</option>
-                      <option value="daily">Daily at 02:00 (*-*-* 02:00:00)</option>
-                      <option value="weekly">Weekly Monday 03:00 (Mon *-*-* 03:00:00)</option>
-                      <option value="custom">Custom systemd OnCalendar</option>
-                    </select>
+                      <SelectTrigger size="md">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="manual">Manual Only</SelectItem>
+                        <SelectItem value="hourly">Hourly (hourly)</SelectItem>
+                        <SelectItem value="daily">
+                          Daily at 02:00 (*-*-* 02:00:00)
+                        </SelectItem>
+                        <SelectItem value="weekly">
+                          Weekly Monday 03:00 (Mon *-*-* 03:00:00)
+                        </SelectItem>
+                        <SelectItem value="custom">
+                          Custom systemd OnCalendar
+                        </SelectItem>
+                      </SelectContent>
+                    </Select>
                   </div>
 
-                  <div className="space-y-1">
-                    <label className="text-zinc-400 block">
-                      OnCalendar Expression
-                    </label>
-                    <input
+                  <div className="space-y-1.5">
+                    <Label htmlFor="auto-oncalendar">OnCalendar Expression</Label>
+                    <Input
+                      id="auto-oncalendar"
+                      inputSize="md"
+                      mono
                       value={activeJob.schedule.onCalendar}
                       onChange={(e) =>
                         setActiveJob((j) => ({
@@ -826,155 +924,171 @@ export const AutomationWorkbench: React.FC<{ tab: WorkbenchTab }> = () => {
                         }))
                       }
                       placeholder="e.g. *-*-* 02:00:00 or *:0/15"
-                      className="w-full h-8 px-2 rounded border border-zinc-300 dark:border-[#3b3d44] bg-white dark:bg-[#1e1f22] font-mono"
                     />
                   </div>
                 </div>
 
-                <div className="flex items-center gap-4 pt-1">
-                  <label className="flex items-center gap-1.5 cursor-pointer">
-                    <input
-                      type="checkbox"
+                <div className="flex flex-wrap items-center gap-4 pt-1">
+                  <label className="flex items-center gap-2 cursor-pointer text-xs text-[var(--text-primary)] select-none">
+                    <Checkbox
                       checked={activeJob.schedule.notifyOnSuccess}
-                      onChange={(e) =>
+                      onCheckedChange={(v) =>
                         setActiveJob((j) => ({
                           ...j,
                           schedule: {
                             ...j.schedule,
-                            notifyOnSuccess: e.target.checked,
+                            notifyOnSuccess: v === true,
                           },
                         }))
                       }
                     />
-                    <Bell className="w-3.5 h-3.5 text-emerald-400" />
+                    <Bell className="size-3.5 text-[var(--status-success-text)]" />
                     <span>Desktop notification on success</span>
                   </label>
-                  <label className="flex items-center gap-1.5 cursor-pointer">
-                    <input
-                      type="checkbox"
+                  <label className="flex items-center gap-2 cursor-pointer text-xs text-[var(--text-primary)] select-none">
+                    <Checkbox
                       checked={activeJob.schedule.notifyOnFailure}
-                      onChange={(e) =>
+                      onCheckedChange={(v) =>
                         setActiveJob((j) => ({
                           ...j,
                           schedule: {
                             ...j.schedule,
-                            notifyOnFailure: e.target.checked,
+                            notifyOnFailure: v === true,
                           },
                         }))
                       }
                     />
-                    <Bell className="w-3.5 h-3.5 text-red-400" />
+                    <Bell className="size-3.5 text-[var(--status-danger-text)]" />
                     <span>Desktop notification on failure</span>
                   </label>
                 </div>
 
-                <div className="flex items-center gap-2 pt-2">
-                  <button
+                <div className="flex flex-wrap items-center gap-2 pt-2">
+                  <Button
+                    type="button"
+                    variant="default"
+                    size="md"
                     onClick={handleSyncTimer}
-                    className="h-8 px-3 rounded bg-lime-600 hover:bg-lime-500 text-white font-medium flex items-center gap-1.5 cursor-pointer"
                   >
-                    <CalendarClock className="w-3.5 h-3.5" />
+                    <CalendarClock />
                     <span>Install / Sync systemd Timer</span>
-                  </button>
-                  <button
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="destructive-outline"
+                    size="md"
                     onClick={handleRemoveTimer}
-                    className="h-8 px-3 rounded border border-red-500/40 text-red-400 hover:bg-red-500/10 flex items-center gap-1.5 cursor-pointer"
                   >
-                    <Trash2 className="w-3.5 h-3.5" />
+                    <Trash2 />
                     <span>Remove Timer</span>
-                  </button>
+                  </Button>
                 </div>
-              </div>
+              </SectionPanel>
 
               {timerStatus && (
-                <div className="p-4 rounded-lg border border-zinc-200 dark:border-[#35373c] bg-zinc-50 dark:bg-[#23252a] space-y-2">
-                  <div className="font-semibold flex items-center justify-between">
-                    <span className="flex items-center gap-1.5">
-                      <Terminal className="w-4 h-4 text-sky-400" />
-                      Unit Status: <code className="font-mono">{timerStatus.unitName}</code>
-                    </span>
-                    <span
-                      className={`px-2 py-0.5 rounded text-[0.68rem] font-semibold ${
+                <SectionPanel
+                  title="Unit Status"
+                  actions={
+                    <StatusPill
+                      variant={
                         timerStatus.active
-                          ? "bg-emerald-500/20 text-emerald-400"
+                          ? "success"
                           : timerStatus.installed
-                          ? "bg-amber-500/20 text-amber-400"
-                          : "bg-zinc-500/20 text-zinc-400"
-                      }`}
+                            ? "warning"
+                            : "neutral"
+                      }
+                      pulse={timerStatus.active}
                     >
                       {timerStatus.active
                         ? "ACTIVE"
                         : timerStatus.installed
-                        ? "INSTALLED"
-                        : "NOT INSTALLED"}
-                    </span>
+                          ? "INSTALLED"
+                          : "NOT INSTALLED"}
+                    </StatusPill>
+                  }
+                  bodyClassName="space-y-2"
+                >
+                  <div className="font-semibold flex items-center gap-1.5 text-[var(--text-primary)]">
+                    <Terminal className="size-4 text-[var(--status-info-text)]" />
+                    <code className="font-mono">{timerStatus.unitName}</code>
                   </div>
-                  <div className="text-zinc-400">{timerStatus.message}</div>
+                  <div className="text-[var(--text-secondary)]">
+                    {timerStatus.message}
+                  </div>
                   {timerStatus.nextTrigger && (
-                    <div className="text-zinc-300 font-mono text-[0.72rem]">
+                    <div className="text-[var(--text-primary)] font-mono text-xs">
                       Next Trigger: {timerStatus.nextTrigger}
                     </div>
                   )}
-                  <div className="text-[0.68rem] text-zinc-500 font-mono space-y-0.5">
+                  <div className="text-[11px] text-[var(--text-muted)] font-mono space-y-0.5">
                     <div>Service: {timerStatus.servicePath}</div>
                     <div>Timer: {timerStatus.timerPath}</div>
                   </div>
-                </div>
+                </SectionPanel>
               )}
             </div>
           )}
 
           {subTab === "logs" && (
             <div className="grid grid-cols-1 lg:grid-cols-[300px_1fr] gap-4 h-full min-h-[340px]">
-              <div className="border border-zinc-200 dark:border-[#35373c] rounded-lg flex flex-col overflow-hidden">
-                <div className="px-3 py-2 border-b border-zinc-200 dark:border-[#32343a] bg-zinc-50 dark:bg-[#23252a] flex items-center justify-between">
-                  <span className="font-semibold">Recent Runs</span>
-                  <div className="flex items-center gap-2">
-                    <button
+              <Card className="flex flex-col overflow-hidden">
+                <div className="px-3 py-2 border-b border-[var(--border-subtle)] bg-[var(--surface-panel)]/70 flex items-center justify-between gap-2">
+                  <span className="font-semibold text-[var(--text-primary)]">
+                    Recent Runs
+                  </span>
+                  <div className="flex items-center gap-1">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="xs"
                       onClick={() => refreshLogs(activeJob.id)}
-                      className="text-sky-400 hover:underline cursor-pointer flex items-center gap-1"
                     >
-                      <RefreshCw className="w-3 h-3" /> Refresh
-                    </button>
-                    <button
+                      <RefreshCw /> Refresh
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="xs"
                       onClick={async () => {
                         await api.clearJobLogs(activeJob.id);
                         setLogs([]);
                         setSelectedLog(null);
                       }}
-                      className="text-zinc-400 hover:text-red-400 cursor-pointer"
+                      className="text-[var(--text-muted)] hover:text-[var(--status-danger-text)]"
                     >
                       Clear
-                    </button>
+                    </Button>
                   </div>
                 </div>
-                <div className="flex-1 overflow-y-auto p-1.5 space-y-1">
+                <div className="flex-1 overflow-y-auto p-2 space-y-1.5">
                   {logs.length === 0 ? (
-                    <div className="text-zinc-500 text-center py-6">
-                      No execution logs recorded yet.
-                    </div>
+                    <EmptyState
+                      compact
+                      title="No execution logs"
+                      description="Run this job to record execution output."
+                    />
                   ) : (
                     logs.map((l) => (
                       <button
                         key={l.id}
+                        type="button"
                         onClick={() => setSelectedLog(l)}
-                        className={`w-full text-left p-2 rounded border cursor-pointer ${
+                        className={`w-full text-left p-2 rounded-[var(--radius-sm)] border cursor-pointer transition-colors ${
                           selectedLog?.id === l.id
-                            ? "border-indigo-500 bg-indigo-500/10"
-                            : "border-zinc-200 dark:border-[#32343a] hover:bg-zinc-100 dark:hover:bg-[#2a2c32]"
+                            ? "border-[var(--accent-border)] bg-[var(--accent-subtle)]"
+                            : "border-[var(--border-subtle)] bg-[var(--surface-card)] hover:bg-[var(--surface-hover)]"
                         }`}
                       >
-                        <div className="flex items-center justify-between">
-                          <span
-                            className={`font-semibold uppercase text-[0.65rem] ${
-                              l.status === "success"
-                                ? "text-emerald-400"
-                                : "text-red-400"
-                            }`}
+                        <div className="flex items-center justify-between gap-2">
+                          <Badge
+                            variant={
+                              l.status === "success" ? "success" : "destructive"
+                            }
+                            className="uppercase text-[10px]"
                           >
                             {l.status}
-                          </span>
-                          <span className="text-[0.65rem] text-zinc-500 font-mono">
+                          </Badge>
+                          <span className="text-[11px] text-[var(--text-muted)] font-mono">
                             {new Date(l.startedAt).toLocaleString()}
                           </span>
                         </div>
@@ -982,18 +1096,19 @@ export const AutomationWorkbench: React.FC<{ tab: WorkbenchTab }> = () => {
                     ))
                   )}
                 </div>
-              </div>
+              </Card>
 
-              <div className="border border-zinc-200 dark:border-[#35373c] rounded-lg flex flex-col overflow-hidden">
-                <div className="px-3 py-2 border-b border-zinc-200 dark:border-[#32343a] bg-zinc-50 dark:bg-[#23252a] font-semibold">
-                  Execution Output
-                </div>
-                <pre className="flex-1 p-3 bg-[#1e1f22] text-emerald-300 font-mono text-[0.72rem] overflow-auto whitespace-pre-wrap">
-                  {selectedLog
+              <CodePreview
+                title="Execution Output"
+                language="log"
+                code={
+                  selectedLog
                     ? selectedLog.output
-                    : "-- Select a run on the left to inspect logs."}
-                </pre>
-              </div>
+                    : "-- Select a run on the left to inspect logs."
+                }
+                maxHeightClassName="flex-1 max-h-none"
+                className="flex flex-col h-full"
+              />
             </div>
           )}
         </div>

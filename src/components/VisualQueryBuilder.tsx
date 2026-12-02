@@ -10,6 +10,24 @@ import {
   Wand2,
   X,
 } from "lucide-react";
+import {
+  Badge,
+  Button,
+  Checkbox,
+  CodePreview,
+  Combobox,
+  EmptyState,
+  Input,
+  Label,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  Tabs,
+  TabsList,
+  TabsTrigger,
+} from "@/components/ui";
 import { api, formatApiError } from "../lib/tauri";
 import { useWorkbenchStore, type WorkbenchTab } from "../store/useWorkbenchStore";
 import type {
@@ -296,40 +314,51 @@ export const VisualQueryBuilder: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => 
 
   const tableMap = new Map(tables.map((t) => [t.id, t]));
 
+  const tableOptions = tables.map((t) => ({
+    value: t.id,
+    label: `${t.table} (${t.alias})`,
+  }));
+
   return (
-    <div className="h-full flex flex-col bg-white dark:bg-[#1e1f22] text-xs overflow-hidden">
+    <div className="h-full flex flex-col bg-[var(--surface-canvas)] text-[var(--text-primary)] text-xs overflow-hidden">
       {/* Top Toolbar */}
-      <div className="px-3 py-2 border-b border-zinc-200 dark:border-[#32343a] bg-zinc-50 dark:bg-[#25262a] flex items-center justify-between gap-2 flex-wrap shrink-0">
-        <div className="flex items-center gap-2">
-          <Wand2 className="w-4 h-4 text-violet-400" />
-          <span className="font-semibold text-sm">Visual Query Builder</span>
-          <select
+      <div className="px-3 py-2 border-b border-[var(--border-subtle)] bg-[var(--surface-panel)] flex items-center justify-between gap-2 flex-wrap shrink-0">
+        <div className="flex items-center gap-2 flex-wrap">
+          <Wand2 className="w-4 h-4 text-[var(--accent-text)] shrink-0" />
+          <span className="font-semibold text-sm text-[var(--text-primary)]">
+            Visual Query Builder
+          </span>
+          <Combobox
+            size="sm"
             value={connId}
-            onChange={(e) => {
-              setConnId(e.target.value);
-              initConn(e.target.value);
+            onValueChange={(v) => {
+              setConnId(v);
+              initConn(v);
             }}
-            className="h-7 px-2 rounded border border-zinc-300 dark:border-[#3b3d44] bg-white dark:bg-[#1e1f22]"
-          >
-            <option value="">Connection...</option>
-            {sqlConns.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
-              </option>
-            ))}
-          </select>
+            options={sqlConns.map((c) => ({
+              value: c.id,
+              label: c.name,
+              badge: c.engine,
+            }))}
+            placeholder="Connection..."
+            searchPlaceholder="Search connections..."
+            emptyText="No SQL connections."
+            className="w-44"
+            ariaLabel="Connection"
+          />
           {dbs.length > 0 && (
-            <select
+            <Combobox
+              size="sm"
               value={effDb}
-              onChange={async (e) => {
-                const nextDb = e.target.value;
+              onValueChange={async (nextDb) => {
                 setDatabase(nextDb);
                 if (!connId || !nextDb) return;
                 const c = sqlConns.find((x) => x.id === connId);
                 if (c?.engine === "postgres" || c?.engine === "mssql") {
                   const sc = await loadSchemas(connId, nextDb);
                   const pref = c.engine === "mssql" ? "dbo" : "public";
-                  const chosen = sc.find((s) => s.name === pref)?.name ?? sc[0]?.name ?? pref;
+                  const chosen =
+                    sc.find((s) => s.name === pref)?.name ?? sc[0]?.name ?? pref;
                   setSchema(chosen);
                   await loadObjects(connId, nextDb, chosen);
                 } else {
@@ -337,59 +366,65 @@ export const VisualQueryBuilder: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => 
                   await loadObjects(connId, nextDb, nextDb);
                 }
               }}
-              className="h-7 px-2 rounded border border-zinc-300 dark:border-[#3b3d44] bg-white dark:bg-[#1e1f22]"
-            >
-              {dbs.map((d) => (
-                <option key={d.name} value={d.name}>
-                  {d.name}
-                </option>
-              ))}
-            </select>
+              options={dbs.map((d) => ({ value: d.name, label: d.name }))}
+              placeholder="Database..."
+              searchPlaceholder="Search databases..."
+              emptyText="No databases."
+              className="w-36"
+              ariaLabel="Database"
+            />
           )}
           {schemas.length > 0 && (
-            <select
+            <Combobox
+              size="sm"
               value={effSchema}
-              onChange={(e) => {
-                setSchema(e.target.value);
-                loadObjects(connId, effDb, e.target.value);
+              onValueChange={(nextSchema) => {
+                setSchema(nextSchema);
+                loadObjects(connId, effDb, nextSchema);
               }}
-              className="h-7 px-2 rounded border border-zinc-300 dark:border-[#3b3d44] bg-white dark:bg-[#1e1f22]"
-            >
-              {schemas.map((s) => (
-                <option key={s.name} value={s.name}>
-                  {s.name}
-                </option>
-              ))}
-            </select>
+              options={schemas.map((s) => ({ value: s.name, label: s.name }))}
+              placeholder="Schema..."
+              searchPlaceholder="Search schemas..."
+              emptyText="No schemas."
+              className="w-32"
+              ariaLabel="Schema"
+            />
           )}
         </div>
 
-        <div className="flex items-center gap-2">
-          <label className="flex items-center gap-1 cursor-pointer">
-            <input
-              type="checkbox"
+        <div className="flex items-center gap-2.5 flex-wrap">
+          <label className="flex items-center gap-1.5 cursor-pointer select-none text-[var(--text-secondary)]">
+            <Checkbox
               checked={distinct}
-              onChange={(e) => setDistinct(e.target.checked)}
+              onCheckedChange={(v) => setDistinct(v === true)}
             />
-            <span>DISTINCT</span>
+            <span className="font-medium">DISTINCT</span>
           </label>
-          <div className="flex items-center gap-1">
-            <span className="text-zinc-400">LIMIT</span>
-            <input
+          <div className="flex items-center gap-1.5">
+            <Label className="text-[11px] uppercase">LIMIT</Label>
+            <Input
+              inputSize="sm"
+              mono
               value={limit}
               onChange={(e) => setLimit(e.target.value)}
-              className="h-7 w-16 px-1.5 rounded border border-zinc-300 dark:border-[#3b3d44] bg-white dark:bg-[#1e1f22] font-mono"
+              className="w-16"
+              aria-label="Limit"
             />
           </div>
-          <button
+          <Button
+            size="sm"
+            variant="default"
+            loading={running}
             onClick={handleRunQuery}
             disabled={running || tables.length === 0}
-            className="h-7 px-3 rounded bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white font-medium flex items-center gap-1 cursor-pointer"
+            className="bg-[var(--status-success)] hover:bg-[var(--status-success)]/90 text-white"
           >
-            <Play className="w-3.5 h-3.5" />
+            {!running && <Play />}
             <span>{running ? "Running..." : "Run Query"}</span>
-          </button>
-          <button
+          </Button>
+          <Button
+            size="sm"
+            variant="default"
             onClick={() =>
               openTab({
                 kind: "query",
@@ -400,42 +435,51 @@ export const VisualQueryBuilder: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => 
               })
             }
             disabled={tables.length === 0}
-            className="h-7 px-3 rounded bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-white font-medium flex items-center gap-1 cursor-pointer"
           >
-            <FileCode2 className="w-3.5 h-3.5" />
+            <FileCode2 />
             <span>Open in SQL Editor</span>
-          </button>
+          </Button>
         </div>
       </div>
 
       {error && (
-        <div className="mx-3 mt-2 p-2 rounded bg-red-500/10 border border-red-500/30 text-red-400 flex items-center justify-between">
+        <div className="mx-3 mt-2 px-3 py-2 rounded-[var(--radius-sm)] bg-[var(--status-danger-subtle)] border border-[var(--status-danger)]/30 text-[var(--status-danger-text)] flex items-center justify-between gap-2">
           <span>{error}</span>
-          <button onClick={() => setError(null)}>
-            <X className="w-3.5 h-3.5" />
-          </button>
+          <Button
+            size="icon-xs"
+            variant="ghost"
+            onClick={() => setError(null)}
+            aria-label="Dismiss error"
+            className="text-[var(--status-danger-text)] hover:bg-[var(--status-danger-subtle)]"
+          >
+            <X />
+          </Button>
         </div>
       )}
 
       {/* Main Split: Left Table Palette + Right Canvas & Clause Tabs */}
       <div className="flex-1 flex min-h-0 overflow-hidden">
         {/* Left Table Palette */}
-        <div className="w-56 border-r border-zinc-200 dark:border-[#32343a] bg-zinc-50 dark:bg-[#23252a] flex flex-col min-h-0 shrink-0">
-          <div className="px-3 py-2 border-b border-zinc-200 dark:border-[#32343a] font-semibold text-zinc-400 uppercase text-[0.65rem] tracking-wider">
-            Tables & Views ({availTables.length})
+        <div className="w-56 border-r border-[var(--border-subtle)] bg-[var(--surface-panel)] flex flex-col min-h-0 shrink-0">
+          <div className="px-3 py-2 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2">
+            <span className="font-semibold text-[var(--text-muted)] uppercase text-[10px] tracking-wider">
+              Tables & Views
+            </span>
+            <Badge variant="neutral">{availTables.length}</Badge>
           </div>
           <div className="flex-1 overflow-y-auto p-1.5 space-y-1">
             {availTables.map((obj) => (
               <button
                 key={obj.name}
+                type="button"
                 onClick={() => handleAddTableToCanvas(obj.name)}
-                className="w-full px-2 py-1.5 rounded hover:bg-zinc-200 dark:hover:bg-[#32343a] flex items-center justify-between gap-1.5 text-left cursor-pointer"
+                className="w-full px-2 py-1.5 rounded-[var(--radius-sm)] hover:bg-[var(--surface-hover)] text-[var(--text-primary)] flex items-center justify-between gap-1.5 text-left cursor-pointer transition-colors"
               >
                 <span className="flex items-center gap-1.5 min-w-0">
-                  <Table2 className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                  <Table2 className="w-3.5 h-3.5 text-[var(--status-info-text)] shrink-0" />
                   <span className="font-mono truncate">{obj.name}</span>
                 </span>
-                <Plus className="w-3 h-3 text-zinc-400 shrink-0" />
+                <Plus className="w-3 h-3 text-[var(--text-muted)] shrink-0" />
               </button>
             ))}
           </div>
@@ -445,10 +489,10 @@ export const VisualQueryBuilder: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => 
         <div className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden">
           {/* Interactive Table & Join Canvas */}
           <div
-            className="flex-1 relative overflow-auto bg-[#16171a] select-none"
+            className="flex-1 relative overflow-auto bg-[var(--surface-canvas)] select-none"
             style={{
               backgroundImage:
-                "radial-gradient(rgba(255,255,255,0.06) 1px, transparent 1px)",
+                "radial-gradient(var(--border-default) 1px, transparent 1px)",
               backgroundSize: "18px 18px",
             }}
             onMouseMove={(e) => {
@@ -476,12 +520,12 @@ export const VisualQueryBuilder: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => 
             }}
           >
             {tables.length === 0 && (
-              <div className="absolute inset-0 flex flex-col items-center justify-center text-zinc-500 gap-1.5 pointer-events-none">
-                <Wand2 className="w-8 h-8 opacity-30" />
-                <p>Click tables on the left to add them to the query canvas.</p>
-                <p className="text-[0.7rem]">
-                  Foreign key JOINs are detected automatically.
-                </p>
+              <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+                <EmptyState
+                  icon={<Wand2 />}
+                  title="Visual Query Canvas"
+                  description="Click tables on the left to add them to the query canvas. Foreign key JOINs are detected automatically."
+                />
               </div>
             )}
 
@@ -505,7 +549,7 @@ export const VisualQueryBuilder: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => 
                     <path
                       d={`M ${x1} ${y1} C ${cx} ${y1}, ${cx} ${y2}, ${x2} ${y2}`}
                       fill="none"
-                      stroke="#a78bfa"
+                      stroke="var(--accent)"
                       strokeWidth="2"
                     />
                     <rect
@@ -514,15 +558,15 @@ export const VisualQueryBuilder: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => 
                       width="52"
                       height="18"
                       rx="4"
-                      fill="#1e1f22"
-                      stroke="#7c3aed"
+                      fill="var(--surface-card)"
+                      stroke="var(--accent-border)"
                       strokeWidth="1"
                     />
                     <text
                       x={cx}
                       y={(y1 + y2) / 2 + 3}
                       textAnchor="middle"
-                      fill="#ddd6fe"
+                      fill="var(--text-primary)"
                       fontSize="9"
                       fontFamily="monospace"
                     >
@@ -540,7 +584,7 @@ export const VisualQueryBuilder: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => 
                 <div
                   key={t.id}
                   style={{ left: t.x, top: t.y, width: CARD_W }}
-                  className="absolute rounded-md overflow-hidden bg-[#23252a] border border-[#3a3c44] shadow-lg z-10"
+                  className="absolute rounded-[var(--radius-md)] overflow-hidden bg-[var(--surface-card)] border border-[var(--border-default)] shadow-lg z-10"
                 >
                   <div
                     onMouseDown={(e) => {
@@ -552,23 +596,25 @@ export const VisualQueryBuilder: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => 
                         origY: t.y,
                       };
                     }}
-                    className="h-[30px] px-2 bg-violet-600 text-white flex items-center justify-between gap-1 cursor-move"
+                    className="h-[30px] px-2 bg-[var(--accent)] text-[var(--text-on-accent)] flex items-center justify-between gap-1 cursor-move"
                   >
                     <span className="font-mono font-semibold truncate">
                       {t.table}{" "}
                       <span className="opacity-75 font-normal">({t.alias})</span>
                     </span>
                     <button
+                      type="button"
                       onClick={(e) => {
                         e.stopPropagation();
                         removeTable(t.id);
                       }}
+                      aria-label={`Remove table ${t.table}`}
                       className="hover:bg-black/20 p-0.5 rounded cursor-pointer"
                     >
                       <X className="w-3 h-3" />
                     </button>
                   </div>
-                  <div className="max-h-56 overflow-y-auto divide-y divide-zinc-800/70">
+                  <div className="max-h-56 overflow-y-auto divide-y divide-[var(--border-subtle)]">
                     {(meta?.columns ?? []).map((c) => {
                       const isSel = columns.some(
                         (sc) => sc.tableId === t.id && sc.column === c.name
@@ -576,22 +622,22 @@ export const VisualQueryBuilder: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => 
                       return (
                         <label
                           key={c.name}
-                          className="h-[22px] px-2 flex items-center justify-between gap-1.5 hover:bg-zinc-800/60 cursor-pointer text-[0.7rem]"
+                          className="h-[24px] px-2 flex items-center justify-between gap-1.5 hover:bg-[var(--surface-hover)] cursor-pointer text-[0.7rem]"
                         >
                           <span className="flex items-center gap-1.5 min-w-0">
-                            <input
-                              type="checkbox"
+                            <Checkbox
                               checked={isSel}
-                              onChange={() => toggleColumn(t.id, c.name)}
+                              onCheckedChange={() => toggleColumn(t.id, c.name)}
+                              className="size-3.5"
                             />
                             {c.isPrimaryKey && (
-                              <KeyRound className="w-3 h-3 text-amber-400 shrink-0" />
+                              <KeyRound className="w-3 h-3 text-[var(--status-warning-text)] shrink-0" />
                             )}
-                            <span className="font-mono truncate text-zinc-200">
+                            <span className="font-mono truncate text-[var(--text-primary)]">
                               {c.name}
                             </span>
                           </span>
-                          <span className="text-[0.62rem] text-zinc-400 font-mono shrink-0">
+                          <span className="text-[0.62rem] text-[var(--text-muted)] font-mono shrink-0">
                             {c.dataType}
                           </span>
                         </label>
@@ -604,45 +650,49 @@ export const VisualQueryBuilder: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => 
           </div>
 
           {/* Bottom Clause Builder & Live SQL / Results */}
-          <div className="h-64 border-t border-zinc-200 dark:border-[#32343a] flex flex-col shrink-0">
-            <div className="px-2 py-1 border-b border-zinc-200 dark:border-[#32343a] bg-zinc-50 dark:bg-[#25262a] flex items-center gap-1">
-              {(
-                [
-                  ["sql", "Live SQL"],
-                  ["columns", `Columns (${columns.length})`],
-                  ["joins", `JOINs (${joins.length})`],
-                  ["where", `WHERE (${whereConds.length})`],
-                  ["order", `GROUP / ORDER`],
-                  ["results", `Results${resultSet ? ` (${resultSet.rows.length})` : ""}`],
-                ] as const
-              ).map(([key, label]) => (
-                <button
-                  key={key}
-                  onClick={() => setClauseTab(key)}
-                  className={`px-2.5 py-1 rounded text-[0.72rem] font-medium cursor-pointer ${
-                    clauseTab === key
-                      ? "bg-indigo-600 text-white"
-                      : "text-zinc-400 hover:bg-zinc-200 dark:hover:bg-[#32343a]"
-                  }`}
-                >
-                  {label}
-                </button>
-              ))}
+          <div className="h-64 border-t border-[var(--border-subtle)] bg-[var(--surface-canvas)] flex flex-col shrink-0">
+            <div className="px-2.5 py-1.5 border-b border-[var(--border-subtle)] bg-[var(--surface-panel)] flex items-center">
+              <Tabs
+                value={clauseTab}
+                onValueChange={(v) =>
+                  setClauseTab(v as typeof clauseTab)
+                }
+              >
+                <TabsList>
+                  <TabsTrigger value="sql">Live SQL</TabsTrigger>
+                  <TabsTrigger value="columns">
+                    Columns ({columns.length})
+                  </TabsTrigger>
+                  <TabsTrigger value="joins">JOINs ({joins.length})</TabsTrigger>
+                  <TabsTrigger value="where">
+                    WHERE ({whereConds.length})
+                  </TabsTrigger>
+                  <TabsTrigger value="order">GROUP / ORDER</TabsTrigger>
+                  <TabsTrigger value="results">
+                    Results{resultSet ? ` (${resultSet.rows.length})` : ""}
+                  </TabsTrigger>
+                </TabsList>
+              </Tabs>
             </div>
 
             <div className="flex-1 overflow-auto p-2.5">
               {clauseTab === "sql" && (
-                <pre className="h-full p-2.5 rounded bg-[#1e1f22] text-emerald-300 font-mono text-[0.75rem] whitespace-pre-wrap overflow-auto">
-                  {generatedSql}
-                </pre>
+                <CodePreview
+                  code={generatedSql}
+                  language="sql"
+                  title="Generated Query"
+                  maxHeightClassName="max-h-40"
+                />
               )}
 
               {clauseTab === "columns" && (
                 <div className="space-y-1.5">
                   {columns.length === 0 ? (
-                    <div className="text-zinc-500">
-                      Check columns on table cards above (empty = SELECT *).
-                    </div>
+                    <EmptyState
+                      compact
+                      title="No columns selected"
+                      description="Check columns on table cards above (empty = SELECT *)."
+                    />
                   ) : (
                     columns.map((c, idx) => {
                       const t = tableMap.get(c.tableId);
@@ -651,29 +701,35 @@ export const VisualQueryBuilder: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => 
                           key={`${c.tableId}-${c.column}-${idx}`}
                           className="grid grid-cols-[1fr_110px_140px_auto] gap-2 items-center"
                         >
-                          <span className="font-mono">
+                          <span className="font-mono text-[var(--text-primary)] truncate">
                             {t?.alias || t?.table}.{c.column}
                           </span>
-                          <select
-                            value={c.aggregate ?? ""}
-                            onChange={(e) => {
+                          <Select
+                            value={c.aggregate ?? "__none__"}
+                            onValueChange={(val) => {
                               const next = [...columns];
                               next[idx] = {
                                 ...c,
-                                aggregate: e.target.value || null,
+                                aggregate: val === "__none__" ? null : val,
                               };
                               setColumns(next);
                             }}
-                            className="h-6 px-1.5 rounded border border-zinc-300 dark:border-[#3b3d44] bg-white dark:bg-[#1e1f22]"
                           >
-                            <option value="">No Agg</option>
-                            <option value="COUNT">COUNT</option>
-                            <option value="SUM">SUM</option>
-                            <option value="AVG">AVG</option>
-                            <option value="MIN">MIN</option>
-                            <option value="MAX">MAX</option>
-                          </select>
-                          <input
+                            <SelectTrigger size="xs">
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="__none__">No Agg</SelectItem>
+                              <SelectItem value="COUNT">COUNT</SelectItem>
+                              <SelectItem value="SUM">SUM</SelectItem>
+                              <SelectItem value="AVG">AVG</SelectItem>
+                              <SelectItem value="MIN">MIN</SelectItem>
+                              <SelectItem value="MAX">MAX</SelectItem>
+                            </SelectContent>
+                          </Select>
+                          <Input
+                            inputSize="xs"
+                            mono
                             value={c.alias ?? ""}
                             onChange={(e) => {
                               const next = [...columns];
@@ -681,16 +737,18 @@ export const VisualQueryBuilder: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => 
                               setColumns(next);
                             }}
                             placeholder="Alias..."
-                            className="h-6 px-1.5 rounded border border-zinc-300 dark:border-[#3b3d44] bg-white dark:bg-[#1e1f22] font-mono"
                           />
-                          <button
+                          <Button
+                            size="icon-xs"
+                            variant="ghost"
                             onClick={() =>
                               setColumns((prev) => prev.filter((_, i) => i !== idx))
                             }
-                            className="text-zinc-400 hover:text-red-400 cursor-pointer"
+                            aria-label={`Remove column ${c.column}`}
+                            className="text-[var(--text-muted)] hover:text-[var(--status-danger-text)]"
                           >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
+                            <Trash2 />
+                          </Button>
                         </div>
                       );
                     })
@@ -700,7 +758,9 @@ export const VisualQueryBuilder: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => 
 
               {clauseTab === "joins" && (
                 <div className="space-y-2">
-                  <button
+                  <Button
+                    size="xs"
+                    variant="default"
                     onClick={() => {
                       if (tables.length < 2) return;
                       setJoins((prev) => [
@@ -718,89 +778,100 @@ export const VisualQueryBuilder: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => 
                       ]);
                     }}
                     disabled={tables.length < 2}
-                    className="h-6 px-2 rounded bg-indigo-600 disabled:opacity-40 text-white flex items-center gap-1 cursor-pointer"
                   >
-                    <Link2 className="w-3 h-3" /> Add JOIN
-                  </button>
+                    <Link2 />
+                    <span>Add JOIN</span>
+                  </Button>
                   {joins.map((j, idx) => (
                     <div
                       key={j.id}
                       className="flex items-center gap-1.5 flex-wrap"
                     >
-                      <select
+                      <Select
                         value={j.joinType}
-                        onChange={(e) => {
+                        onValueChange={(val) => {
                           const next = [...joins];
                           next[idx] = {
                             ...j,
-                            joinType: e.target.value as QbJoinType,
+                            joinType: val as QbJoinType,
                           };
                           setJoins(next);
                         }}
-                        className="h-6 px-1.5 rounded border border-zinc-300 dark:border-[#3b3d44] bg-white dark:bg-[#1e1f22]"
                       >
-                        <option value="inner">INNER JOIN</option>
-                        <option value="left">LEFT JOIN</option>
-                        <option value="right">RIGHT JOIN</option>
-                        <option value="full">FULL OUTER JOIN</option>
-                      </select>
-                      <select
+                        <SelectTrigger size="xs" className="w-32">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="inner">INNER JOIN</SelectItem>
+                          <SelectItem value="left">LEFT JOIN</SelectItem>
+                          <SelectItem value="right">RIGHT JOIN</SelectItem>
+                          <SelectItem value="full">FULL OUTER JOIN</SelectItem>
+                        </SelectContent>
+                      </Select>
+                      <Combobox
+                        size="xs"
                         value={j.leftTableId}
-                        onChange={(e) => {
+                        onValueChange={(val) => {
                           const next = [...joins];
-                          next[idx] = { ...j, leftTableId: e.target.value };
+                          next[idx] = { ...j, leftTableId: val };
                           setJoins(next);
                         }}
-                        className="h-6 px-1.5 rounded border border-zinc-300 dark:border-[#3b3d44] bg-white dark:bg-[#1e1f22]"
-                      >
-                        {tables.map((t) => (
-                          <option key={t.id} value={t.id}>
-                            {t.table} ({t.alias})
-                          </option>
-                        ))}
-                      </select>
-                      <input
+                        options={tableOptions}
+                        placeholder="Left table..."
+                        searchPlaceholder="Search tables..."
+                        className="w-40"
+                        ariaLabel="Left Table"
+                      />
+                      <Input
+                        inputSize="xs"
+                        mono
                         value={j.leftColumn}
                         onChange={(e) => {
                           const next = [...joins];
                           next[idx] = { ...j, leftColumn: e.target.value };
                           setJoins(next);
                         }}
-                        className="h-6 w-28 px-1.5 rounded border border-zinc-300 dark:border-[#3b3d44] bg-white dark:bg-[#1e1f22] font-mono"
+                        className="w-28"
+                        aria-label="Left Column"
                       />
-                      <span>=</span>
-                      <select
+                      <span className="text-[var(--text-muted)] font-mono">=</span>
+                      <Combobox
+                        size="xs"
                         value={j.rightTableId}
-                        onChange={(e) => {
+                        onValueChange={(val) => {
                           const next = [...joins];
-                          next[idx] = { ...j, rightTableId: e.target.value };
+                          next[idx] = { ...j, rightTableId: val };
                           setJoins(next);
                         }}
-                        className="h-6 px-1.5 rounded border border-zinc-300 dark:border-[#3b3d44] bg-white dark:bg-[#1e1f22]"
-                      >
-                        {tables.map((t) => (
-                          <option key={t.id} value={t.id}>
-                            {t.table} ({t.alias})
-                          </option>
-                        ))}
-                      </select>
-                      <input
+                        options={tableOptions}
+                        placeholder="Right table..."
+                        searchPlaceholder="Search tables..."
+                        className="w-40"
+                        ariaLabel="Right Table"
+                      />
+                      <Input
+                        inputSize="xs"
+                        mono
                         value={j.rightColumn}
                         onChange={(e) => {
                           const next = [...joins];
                           next[idx] = { ...j, rightColumn: e.target.value };
                           setJoins(next);
                         }}
-                        className="h-6 w-28 px-1.5 rounded border border-zinc-300 dark:border-[#3b3d44] bg-white dark:bg-[#1e1f22] font-mono"
+                        className="w-28"
+                        aria-label="Right Column"
                       />
-                      <button
+                      <Button
+                        size="icon-xs"
+                        variant="ghost"
                         onClick={() =>
                           setJoins((prev) => prev.filter((x) => x.id !== j.id))
                         }
-                        className="text-zinc-400 hover:text-red-400 cursor-pointer"
+                        aria-label="Remove join"
+                        className="text-[var(--text-muted)] hover:text-[var(--status-danger-text)]"
                       >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
+                        <Trash2 />
+                      </Button>
                     </div>
                   ))}
                 </div>
@@ -808,7 +879,9 @@ export const VisualQueryBuilder: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => 
 
               {clauseTab === "where" && (
                 <div className="space-y-2">
-                  <button
+                  <Button
+                    size="xs"
+                    variant="default"
                     onClick={() => {
                       if (tables.length === 0) return;
                       setWhereConds((prev) => [
@@ -825,72 +898,93 @@ export const VisualQueryBuilder: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => 
                       ]);
                     }}
                     disabled={tables.length === 0}
-                    className="h-6 px-2 rounded bg-indigo-600 disabled:opacity-40 text-white flex items-center gap-1 cursor-pointer"
                   >
-                    <Plus className="w-3 h-3" /> Add Condition
-                  </button>
+                    <Plus />
+                    <span>Add Condition</span>
+                  </Button>
                   {whereConds.map((w, idx) => (
                     <div key={w.id} className="flex items-center gap-1.5 flex-wrap">
                       {idx > 0 && (
-                        <select
+                        <Select
                           value={w.conjunction}
-                          onChange={(e) => {
+                          onValueChange={(val) => {
                             const next = [...whereConds];
                             next[idx] = {
                               ...w,
-                              conjunction: e.target.value as "AND" | "OR",
+                              conjunction: val as "AND" | "OR",
                             };
                             setWhereConds(next);
                           }}
-                          className="h-6 px-1.5 rounded border border-zinc-300 dark:border-[#3b3d44] bg-white dark:bg-[#1e1f22]"
                         >
-                          <option value="AND">AND</option>
-                          <option value="OR">OR</option>
-                        </select>
+                          <SelectTrigger size="xs" className="w-18">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="AND">AND</SelectItem>
+                            <SelectItem value="OR">OR</SelectItem>
+                          </SelectContent>
+                        </Select>
                       )}
-                      <select
+                      <Combobox
+                        size="xs"
                         value={w.tableId}
-                        onChange={(e) => {
+                        onValueChange={(val) => {
                           const next = [...whereConds];
-                          next[idx] = { ...w, tableId: e.target.value };
+                          next[idx] = { ...w, tableId: val };
                           setWhereConds(next);
                         }}
-                        className="h-6 px-1.5 rounded border border-zinc-300 dark:border-[#3b3d44] bg-white dark:bg-[#1e1f22]"
-                      >
-                        {tables.map((t) => (
-                          <option key={t.id} value={t.id}>
-                            {t.table} ({t.alias})
-                          </option>
-                        ))}
-                      </select>
-                      <input
+                        options={tableOptions}
+                        placeholder="Table..."
+                        searchPlaceholder="Search tables..."
+                        className="w-40"
+                        ariaLabel="Condition Table"
+                      />
+                      <Input
+                        inputSize="xs"
+                        mono
                         value={w.column}
                         onChange={(e) => {
                           const next = [...whereConds];
                           next[idx] = { ...w, column: e.target.value };
                           setWhereConds(next);
                         }}
-                        className="h-6 w-28 px-1.5 rounded border border-zinc-300 dark:border-[#3b3d44] bg-white dark:bg-[#1e1f22] font-mono"
+                        className="w-28"
+                        aria-label="Condition Column"
                       />
-                      <select
+                      <Select
                         value={w.operator}
-                        onChange={(e) => {
+                        onValueChange={(val) => {
                           const next = [...whereConds];
-                          next[idx] = { ...w, operator: e.target.value };
+                          next[idx] = { ...w, operator: val };
                           setWhereConds(next);
                         }}
-                        className="h-6 px-1.5 rounded border border-zinc-300 dark:border-[#3b3d44] bg-white dark:bg-[#1e1f22]"
                       >
-                        {["=", "!=", ">", "<", ">=", "<=", "LIKE", "IN", "IS NULL", "IS NOT NULL"].map(
-                          (op) => (
-                            <option key={op} value={op}>
+                        <SelectTrigger size="xs" className="w-28">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {[
+                            "=",
+                            "!=",
+                            ">",
+                            "<",
+                            ">=",
+                            "<=",
+                            "LIKE",
+                            "IN",
+                            "IS NULL",
+                            "IS NOT NULL",
+                          ].map((op) => (
+                            <SelectItem key={op} value={op}>
                               {op}
-                            </option>
-                          )
-                        )}
-                      </select>
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
                       {w.operator !== "IS NULL" && w.operator !== "IS NOT NULL" && (
-                        <input
+                        <Input
+                          inputSize="xs"
+                          mono
                           value={w.value ?? ""}
                           onChange={(e) => {
                             const next = [...whereConds];
@@ -898,17 +992,20 @@ export const VisualQueryBuilder: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => 
                             setWhereConds(next);
                           }}
                           placeholder="Value"
-                          className="h-6 w-36 px-1.5 rounded border border-zinc-300 dark:border-[#3b3d44] bg-white dark:bg-[#1e1f22] font-mono"
+                          className="w-36"
                         />
                       )}
-                      <button
+                      <Button
+                        size="icon-xs"
+                        variant="ghost"
                         onClick={() =>
                           setWhereConds((prev) => prev.filter((x) => x.id !== w.id))
                         }
-                        className="text-zinc-400 hover:text-red-400 cursor-pointer"
+                        aria-label="Remove condition"
+                        className="text-[var(--text-muted)] hover:text-[var(--status-danger-text)]"
                       >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
+                        <Trash2 />
+                      </Button>
                     </div>
                   ))}
                 </div>
@@ -917,8 +1014,12 @@ export const VisualQueryBuilder: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => 
               {clauseTab === "order" && (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                   <div className="space-y-1.5">
-                    <div className="font-semibold">GROUP BY & HAVING</div>
-                    <input
+                    <Label className="font-semibold text-[var(--text-primary)]">
+                      GROUP BY & HAVING
+                    </Label>
+                    <Input
+                      inputSize="sm"
+                      mono
                       value={groupBy.join(", ")}
                       onChange={(e) =>
                         setGroupBy(
@@ -928,20 +1029,24 @@ export const VisualQueryBuilder: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => 
                             .filter(Boolean)
                         )
                       }
-                      placeholder='e.g. u.email, o.status'
-                      className="w-full h-7 px-2 rounded border border-zinc-300 dark:border-[#3b3d44] bg-white dark:bg-[#1e1f22] font-mono"
+                      placeholder="e.g. u.email, o.status"
                     />
-                    <input
+                    <Input
+                      inputSize="sm"
+                      mono
                       value={having}
                       onChange={(e) => setHaving(e.target.value)}
                       placeholder="HAVING clause (e.g. COUNT(o.id) > 1)"
-                      className="w-full h-7 px-2 rounded border border-zinc-300 dark:border-[#3b3d44] bg-white dark:bg-[#1e1f22] font-mono"
                     />
                   </div>
                   <div className="space-y-1.5">
                     <div className="flex items-center justify-between">
-                      <span className="font-semibold">ORDER BY</span>
-                      <button
+                      <Label className="font-semibold text-[var(--text-primary)]">
+                        ORDER BY
+                      </Label>
+                      <Button
+                        size="xs"
+                        variant="ghost"
                         onClick={() => {
                           if (tables.length === 0) return;
                           setOrderBy((prev) => [
@@ -954,60 +1059,71 @@ export const VisualQueryBuilder: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => 
                             },
                           ]);
                         }}
-                        className="text-indigo-400 hover:underline cursor-pointer"
+                        disabled={tables.length === 0}
+                        className="text-[var(--accent-text)]"
                       >
-                        + Add Sort
-                      </button>
+                        <Plus />
+                        <span>Add Sort</span>
+                      </Button>
                     </div>
                     {orderBy.map((o, idx) => (
                       <div key={idx} className="flex items-center gap-1.5">
-                        <select
+                        <Combobox
+                          size="xs"
                           value={o.tableId}
-                          onChange={(e) => {
+                          onValueChange={(val) => {
                             const next = [...orderBy];
-                            next[idx] = { ...o, tableId: e.target.value };
+                            next[idx] = { ...o, tableId: val };
                             setOrderBy(next);
                           }}
-                          className="h-6 px-1.5 rounded border border-zinc-300 dark:border-[#3b3d44] bg-white dark:bg-[#1e1f22]"
-                        >
-                          {tables.map((t) => (
-                            <option key={t.id} value={t.id}>
-                              {t.alias}
-                            </option>
-                          ))}
-                        </select>
-                        <input
+                          options={tableOptions}
+                          placeholder="Table..."
+                          searchPlaceholder="Search tables..."
+                          className="w-36"
+                          ariaLabel="Order Table"
+                        />
+                        <Input
+                          inputSize="xs"
+                          mono
                           value={o.column}
                           onChange={(e) => {
                             const next = [...orderBy];
                             next[idx] = { ...o, column: e.target.value };
                             setOrderBy(next);
                           }}
-                          className="h-6 flex-1 px-1.5 rounded border border-zinc-300 dark:border-[#3b3d44] bg-white dark:bg-[#1e1f22] font-mono"
+                          className="flex-1"
+                          aria-label="Order Column"
                         />
-                        <select
+                        <Select
                           value={o.direction}
-                          onChange={(e) => {
+                          onValueChange={(val) => {
                             const next = [...orderBy];
                             next[idx] = {
                               ...o,
-                              direction: e.target.value as "ASC" | "DESC",
+                              direction: val as "ASC" | "DESC",
                             };
                             setOrderBy(next);
                           }}
-                          className="h-6 px-1.5 rounded border border-zinc-300 dark:border-[#3b3d44] bg-white dark:bg-[#1e1f22]"
                         >
-                          <option value="ASC">ASC</option>
-                          <option value="DESC">DESC</option>
-                        </select>
-                        <button
+                          <SelectTrigger size="xs" className="w-20">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="ASC">ASC</SelectItem>
+                            <SelectItem value="DESC">DESC</SelectItem>
+                          </SelectContent>
+                        </Select>
+                        <Button
+                          size="icon-xs"
+                          variant="ghost"
                           onClick={() =>
                             setOrderBy((prev) => prev.filter((_, i) => i !== idx))
                           }
-                          className="text-zinc-400 hover:text-red-400 cursor-pointer"
+                          aria-label="Remove sort"
+                          className="text-[var(--text-muted)] hover:text-[var(--status-danger-text)]"
                         >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                          <Trash2 />
+                        </Button>
                       </div>
                     ))}
                   </div>
@@ -1017,33 +1133,40 @@ export const VisualQueryBuilder: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => 
               {clauseTab === "results" && (
                 <div className="h-full overflow-auto">
                   {!resultSet ? (
-                    <div className="text-zinc-500">
-                      Click <strong>Run Query</strong> to preview results here.
-                    </div>
+                    <EmptyState
+                      compact
+                      title="No query results yet"
+                      description="Click Run Query to preview results here."
+                    />
                   ) : (
                     <table className="w-full border-collapse text-[0.72rem] font-mono">
                       <thead>
-                        <tr className="bg-zinc-100 dark:bg-[#25262a] border-b border-zinc-300 dark:border-[#35373c]">
+                        <tr className="bg-[var(--surface-panel)] border-b border-[var(--border-default)]">
                           {resultSet.columns.map((col) => (
                             <th
                               key={col.name}
-                              className="px-2 py-1 text-left font-semibold whitespace-nowrap"
+                              className="px-2 py-1 text-left font-semibold text-[var(--text-primary)] whitespace-nowrap"
                             >
                               {col.name}
                             </th>
                           ))}
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-zinc-200 dark:divide-[#2e3036]">
+                      <tbody className="divide-y divide-[var(--border-subtle)]">
                         {resultSet.rows.map((row, rIdx) => (
-                          <tr key={rIdx}>
+                          <tr
+                            key={rIdx}
+                            className="hover:bg-[var(--surface-hover)]/50"
+                          >
                             {row.map((val, cIdx) => (
                               <td
                                 key={cIdx}
-                                className="px-2 py-1 whitespace-nowrap max-w-[260px] truncate"
+                                className="px-2 py-1 whitespace-nowrap max-w-[260px] truncate text-[var(--text-primary)]"
                               >
                                 {val === null ? (
-                                  <span className="text-zinc-500 italic">NULL</span>
+                                  <span className="text-[var(--text-muted)] italic">
+                                    NULL
+                                  </span>
                                 ) : typeof val === "object" ? (
                                   JSON.stringify(val)
                                 ) : (
