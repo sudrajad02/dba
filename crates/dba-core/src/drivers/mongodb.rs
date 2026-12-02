@@ -196,9 +196,17 @@ impl MongoDriver {
             (opts, eff_db, can_fallback)
         };
 
+        let has_credentials = opts.credential.is_some();
         let client = Client::with_options(opts.clone()).map_err(map_mongo_error)?;
         match try_ping(&client, &default_db).await {
-            Ok(()) => Ok(Self { client, default_db }),
+            Ok(()) => {
+                if !has_credentials {
+                    verify_unauthenticated_access(&client, &default_db)
+                        .await
+                        .map_err(map_mongo_error)?;
+                }
+                Ok(Self { client, default_db })
+            }
             Err(err) if can_fallback_admin_auth && is_auth_error(&err) => {
                 if let Some(ref mut cred) = opts.credential {
                     cred.source = Some("admin".to_string());
@@ -915,10 +923,38 @@ async fn try_ping(
     }
 }
 
+async fn verify_unauthenticated_access(
+    client: &Client,
+    default_db: &str,
+) -> std::result::Result<(), mongodb::error::Error> {
+    match client
+        .database(default_db)
+        .run_command(doc! { "listCollections": 1, "nameOnly": true })
+        .await
+    {
+        Ok(_) => Ok(()),
+        Err(err) if is_auth_or_perm_error(&err) => Err(err),
+        Err(_) => Ok(()),
+    }
+}
+
 fn command_error_code(err: &mongodb::error::Error) -> Option<i32> {
     match err.kind.as_ref() {
         ErrorKind::Command(cmd) => Some(cmd.code),
         _ => None,
+    }
+}
+
+fn is_requires_auth_error(err: &mongodb::error::Error) -> bool {
+    match err.kind.as_ref() {
+        ErrorKind::Command(cmd) => cmd
+            .message
+            .to_ascii_lowercase()
+            .contains("requires authentication"),
+        _ => err
+            .to_string()
+            .to_ascii_lowercase()
+            .contains("requires authentication"),
     }
 }
 
@@ -943,7 +979,9 @@ fn is_auth_or_perm_error(err: &mongodb::error::Error) -> bool {
 
 fn format_mongo_diagnostic(raw: &str, code: Option<i32>, kind_tag: &str) -> String {
     let lower = raw.to_ascii_lowercase();
-    let hint = if kind_tag == "auth"
+    let hint = if lower.contains("requires authentication") {
+        Some("Hint: This MongoDB server requires authentication. Provide Username, Password, and Auth Source (usually 'admin') in the connection settings.")
+    } else if kind_tag == "auth"
         || code == Some(18)
         || lower.contains("authentication failed")
         || lower.contains("auth failed")
@@ -980,6 +1018,29 @@ fn format_mongo_diagnostic(raw: &str, code: Option<i32>, kind_tag: &str) -> Stri
     }
 }
 
+fn clean_mongo_error_summary(err: &mongodb::error::Error) -> String {
+    match err.kind.as_ref() {
+        ErrorKind::Command(cmd) => {
+            if cmd.code_name.is_empty() {
+                format!("Error code {}: {}", cmd.code, cmd.message)
+            } else {
+                format!("Error code {} ({}): {}", cmd.code, cmd.code_name, cmd.message)
+            }
+        }
+        ErrorKind::Authentication { message, .. } => format!("Authentication failed: {}", message),
+        ErrorKind::ServerSelection { message, .. } => format!("Server selection failed: {}", message),
+        ErrorKind::DnsResolve { message, .. } => format!("DNS resolution failed: {}", message),
+        ErrorKind::InvalidArgument { message, .. } => format!("Invalid argument: {}", message),
+        _ => {
+            let raw = err.to_string();
+            match raw.find(", server response:") {
+                Some(idx) => raw[..idx].to_string(),
+                None => raw,
+            }
+        }
+    }
+}
+
 fn map_mongo_error(err: mongodb::error::Error) -> DbaError {
     let code = command_error_code(&err);
     let kind_tag = match err.kind.as_ref() {
@@ -988,7 +1049,8 @@ fn map_mongo_error(err: mongodb::error::Error) -> DbaError {
         ErrorKind::ServerSelection { .. } => "server_selection",
         _ => "other",
     };
-    let message = format_mongo_diagnostic(&err.to_string(), code, kind_tag);
+    let summary = clean_mongo_error_summary(&err);
+    let message = format_mongo_diagnostic(&summary, code, kind_tag);
     DbaError::Database {
         message,
         code: code.map(|c| c.to_string()),
@@ -1092,10 +1154,12 @@ impl SqlDriver for MongoDriver {
                     size_bytes: Some(d.size_on_disk as i64),
                 })
                 .collect()),
-            Err(err) if is_auth_or_perm_error(&err) => Ok(vec![DatabaseInfo {
-                name: self.default_db.clone(),
-                size_bytes: None,
-            }]),
+            Err(err) if is_auth_or_perm_error(&err) && !is_requires_auth_error(&err) => {
+                Ok(vec![DatabaseInfo {
+                    name: self.default_db.clone(),
+                    size_bytes: None,
+                }])
+            }
             Err(err) => Err(map_mongo_error(err)),
         }
     }
@@ -1484,6 +1548,21 @@ mod tests {
 
     #[test]
     fn formats_actionable_diagnostics() {
+        let req_auth_msg = format_mongo_diagnostic(
+            "Error code 13 (Unauthorized): Command listCollections requires authentication",
+            Some(13),
+            "other",
+        );
+        assert!(req_auth_msg.contains("requires authentication"));
+        assert!(req_auth_msg.contains("Username, Password"));
+
+        let perm_msg = format_mongo_diagnostic(
+            "Error code 13 (Unauthorized): not authorized on admin to execute command",
+            Some(13),
+            "other",
+        );
+        assert!(perm_msg.contains("Default Database"));
+
         let auth_msg = format_mongo_diagnostic("Authentication failed.", Some(18), "auth");
         assert!(auth_msg.contains("Auth Source"));
 

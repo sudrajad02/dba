@@ -810,23 +810,24 @@ fn strip_leading_comments_for_check(s: &str) -> &str {
 
 /// Returns true if `stmt` contains only whitespace and non-executable comments.
 /// Preserves MySQL conditional comments `/*!40101 ... */` as executable SQL.
+/// Zero-allocation byte scanner.
 fn is_only_comments(stmt: &str, engine: DbEngine) -> bool {
-    let chars: Vec<char> = stmt.chars().collect();
-    let len = chars.len();
+    let bytes = stmt.as_bytes();
+    let len = bytes.len();
     let mut i = 0;
     let mut block_depth = 0usize;
 
     while i < len {
-        let ch = chars[i];
-        let next = if i + 1 < len { Some(chars[i + 1]) } else { None };
+        let b = bytes[i];
+        let next = if i + 1 < len { Some(bytes[i + 1]) } else { None };
 
         if block_depth > 0 {
-            if engine == DbEngine::Postgres && ch == '/' && next == Some('*') {
+            if engine == DbEngine::Postgres && b == b'/' && next == Some(b'*') {
                 block_depth += 1;
                 i += 2;
                 continue;
             }
-            if ch == '*' && next == Some('/') {
+            if b == b'*' && next == Some(b'/') {
                 block_depth -= 1;
                 i += 2;
                 continue;
@@ -835,29 +836,39 @@ fn is_only_comments(stmt: &str, engine: DbEngine) -> bool {
             continue;
         }
 
-        if ch.is_whitespace() {
+        if b.is_ascii_whitespace() {
             i += 1;
             continue;
         }
 
-        if ch == '-' && next == Some('-') {
+        if b >= 0x80 {
+            if let Some(ch) = stmt[i..].chars().next() {
+                if ch.is_whitespace() {
+                    i += ch.len_utf8();
+                    continue;
+                }
+            }
+            return false;
+        }
+
+        if b == b'-' && next == Some(b'-') {
             i += 2;
-            while i < len && chars[i] != '\n' {
+            while i < len && bytes[i] != b'\n' {
                 i += 1;
             }
             continue;
         }
 
-        if engine == DbEngine::Mysql && ch == '#' {
+        if engine == DbEngine::Mysql && b == b'#' {
             i += 1;
-            while i < len && chars[i] != '\n' {
+            while i < len && bytes[i] != b'\n' {
                 i += 1;
             }
             continue;
         }
 
-        if ch == '/' && next == Some('*') {
-            if engine == DbEngine::Mysql && i + 2 < len && chars[i + 2] == '!' {
+        if b == b'/' && next == Some(b'*') {
+            if engine == DbEngine::Mysql && i + 2 < len && bytes[i + 2] == b'!' {
                 // Executable MySQL conditional comment
                 return false;
             }
@@ -870,6 +881,473 @@ fn is_only_comments(stmt: &str, engine: DbEngine) -> bool {
     }
 
     true
+}
+
+/// Bulk execution tuning constants.
+const INSERT_COALESCE_MAX_STMTS: usize = 500;
+const INSERT_COALESCE_MAX_TUPLES_MSSQL: usize = 950;
+const INSERT_COALESCE_MAX_BYTES: usize = 1024 * 1024; // 1 MB (safe below MySQL default max_allowed_packet)
+const BATCH_EXEC_MAX_STMTS: usize = 100;
+const BATCH_EXEC_MAX_BYTES: usize = 512 * 1024; // 512 KB
+const CHUNK_COMMIT_STMTS: u64 = 2000;
+const CHUNK_COMMIT_BYTES: u64 = 4 * 1024 * 1024; // 4 MB
+
+fn strip_leading_comments_for_bulk(s: &str, engine: DbEngine) -> &str {
+    let bytes = s.as_bytes();
+    let len = bytes.len();
+    let mut i = 0;
+
+    while i < len {
+        let b = bytes[i];
+        let next = if i + 1 < len { Some(bytes[i + 1]) } else { None };
+        if b.is_ascii_whitespace() {
+            i += 1;
+            continue;
+        }
+        if b == b'-' && next == Some(b'-') {
+            i += 2;
+            while i < len && bytes[i] != b'\n' {
+                i += 1;
+            }
+            continue;
+        }
+        if engine == DbEngine::Mysql && b == b'#' {
+            i += 1;
+            while i < len && bytes[i] != b'\n' {
+                i += 1;
+            }
+            continue;
+        }
+        if b == b'/' && next == Some(b'*') {
+            if engine == DbEngine::Mysql && i + 2 < len && bytes[i + 2] == b'!' {
+                break;
+            }
+            let mut depth = 1usize;
+            i += 2;
+            while i < len && depth > 0 {
+                if engine == DbEngine::Postgres
+                    && bytes[i] == b'/'
+                    && i + 1 < len
+                    && bytes[i + 1] == b'*'
+                {
+                    depth += 1;
+                    i += 2;
+                } else if bytes[i] == b'*' && i + 1 < len && bytes[i + 1] == b'/' {
+                    depth -= 1;
+                    i += 2;
+                } else {
+                    i += 1;
+                }
+            }
+            continue;
+        }
+        break;
+    }
+
+    &s[i..]
+}
+
+fn is_ident_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_' || b == b'$'
+}
+
+fn match_ascii_keyword_at(bytes: &[u8], pos: usize, kw: &[u8]) -> bool {
+    if pos + kw.len() > bytes.len() {
+        return false;
+    }
+    if pos > 0 && is_ident_byte(bytes[pos - 1]) {
+        return false;
+    }
+    if !bytes[pos..pos + kw.len()].eq_ignore_ascii_case(kw) {
+        return false;
+    }
+    let after = pos + kw.len();
+    after == bytes.len() || !is_ident_byte(bytes[after])
+}
+
+/// Checks if a statement is a plain `INSERT [IGNORE] [INTO] <tbl> [(cols)] VALUES (...)[, (...)]`
+/// without trailing clauses (`ON DUPLICATE KEY`, `ON CONFLICT`, `RETURNING`, etc.).
+/// Returns `Some((prefix_including_VALUES, values_tuples, tuple_count))` when safely coalescable.
+fn split_coalescable_insert(stmt: &str, engine: DbEngine) -> Option<(&str, &str, usize)> {
+    let stripped = strip_leading_comments_for_bulk(stmt, engine);
+    let bytes = stripped.as_bytes();
+    let len = bytes.len();
+
+    if !match_ascii_keyword_at(bytes, 0, b"INSERT") {
+        return None;
+    }
+
+    // Scan to top-level VALUES keyword (paren_depth == 0)
+    let mut i = 6; // after "INSERT"
+    let mut paren_depth = 0usize;
+    let mut values_end: Option<usize> = None;
+
+    while i < len {
+        let b = bytes[i];
+        let next = if i + 1 < len { Some(bytes[i + 1]) } else { None };
+
+        // Skip strings/quoted identifiers/comments
+        if b == b'\'' {
+            i += 1;
+            while i < len {
+                if engine == DbEngine::Mysql && bytes[i] == b'\\' && i + 1 < len {
+                    i += 2;
+                } else if bytes[i] == b'\'' {
+                    i += 1;
+                    if i < len && bytes[i] == b'\'' {
+                        i += 1;
+                    } else {
+                        break;
+                    }
+                } else {
+                    i += 1;
+                }
+            }
+            continue;
+        }
+        if b == b'"' {
+            i += 1;
+            while i < len {
+                if engine == DbEngine::Mysql && bytes[i] == b'\\' && i + 1 < len {
+                    i += 2;
+                } else if bytes[i] == b'"' {
+                    i += 1;
+                    if i < len && bytes[i] == b'"' {
+                        i += 1;
+                    } else {
+                        break;
+                    }
+                } else {
+                    i += 1;
+                }
+            }
+            continue;
+        }
+        if b == b'`' && engine == DbEngine::Mysql {
+            i += 1;
+            while i < len {
+                if bytes[i] == b'`' {
+                    i += 1;
+                    if i < len && bytes[i] == b'`' {
+                        i += 1;
+                    } else {
+                        break;
+                    }
+                } else {
+                    i += 1;
+                }
+            }
+            continue;
+        }
+        if b == b'[' && engine == DbEngine::Mssql {
+            i += 1;
+            while i < len {
+                if bytes[i] == b']' {
+                    i += 1;
+                    if i < len && bytes[i] == b']' {
+                        i += 1;
+                    } else {
+                        break;
+                    }
+                } else {
+                    i += 1;
+                }
+            }
+            continue;
+        }
+        if b == b'-' && next == Some(b'-') {
+            i += 2;
+            while i < len && bytes[i] != b'\n' {
+                i += 1;
+            }
+            continue;
+        }
+        if engine == DbEngine::Mysql && b == b'#' {
+            i += 1;
+            while i < len && bytes[i] != b'\n' {
+                i += 1;
+            }
+            continue;
+        }
+        if b == b'/' && next == Some(b'*') {
+            i += 2;
+            while i + 1 < len && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                i += 1;
+            }
+            i = (i + 2).min(len);
+            continue;
+        }
+
+        if b == b'(' {
+            paren_depth += 1;
+            i += 1;
+            continue;
+        }
+        if b == b')' {
+            if paren_depth == 0 {
+                return None;
+            }
+            paren_depth -= 1;
+            i += 1;
+            continue;
+        }
+
+        if paren_depth == 0 {
+            if (b == b'S' || b == b's') && match_ascii_keyword_at(bytes, i, b"SELECT") {
+                return None;
+            }
+            if (b == b'V' || b == b'v') && match_ascii_keyword_at(bytes, i, b"VALUES") {
+                values_end = Some(i + 6);
+                break;
+            }
+        }
+        i += 1;
+    }
+
+    let values_end = values_end?;
+    let prefix = stripped[..values_end].trim_end();
+    let after = stripped[values_end..].trim_start();
+    let ab = after.as_bytes();
+    let alen = ab.len();
+    if alen < 2 || ab[0] != b'(' {
+        return None;
+    }
+
+    // Validate that `after` consists ONLY of `(...)` tuples separated by `,` (no trailing clauses).
+    let mut j = 0usize;
+    let mut tuple_count = 0usize;
+    let mut last_close_paren = 0usize;
+    let mut expect_tuple = true;
+
+    while j < alen {
+        // Skip whitespace & comments between tuples
+        while j < alen {
+            if ab[j].is_ascii_whitespace() {
+                j += 1;
+            } else if ab[j] == b'-' && j + 1 < alen && ab[j + 1] == b'-' {
+                j += 2;
+                while j < alen && ab[j] != b'\n' {
+                    j += 1;
+                }
+            } else if engine == DbEngine::Mysql && ab[j] == b'#' {
+                j += 1;
+                while j < alen && ab[j] != b'\n' {
+                    j += 1;
+                }
+            } else if ab[j] == b'/' && j + 1 < alen && ab[j + 1] == b'*' {
+                j += 2;
+                while j + 1 < alen && !(ab[j] == b'*' && ab[j + 1] == b'/') {
+                    j += 1;
+                }
+                j = (j + 2).min(alen);
+            } else {
+                break;
+            }
+        }
+        if j >= alen {
+            break;
+        }
+
+        if expect_tuple {
+            if ab[j] != b'(' {
+                return None;
+            }
+            let mut depth = 1usize;
+            j += 1;
+            while j < alen && depth > 0 {
+                let c = ab[j];
+                if c == b'\'' {
+                    j += 1;
+                    while j < alen {
+                        if engine == DbEngine::Mysql && ab[j] == b'\\' && j + 1 < alen {
+                            j += 2;
+                        } else if ab[j] == b'\'' {
+                            j += 1;
+                            if j < alen && ab[j] == b'\'' {
+                                j += 1;
+                            } else {
+                                break;
+                            }
+                        } else {
+                            j += 1;
+                        }
+                    }
+                    continue;
+                }
+                if c == b'"' {
+                    j += 1;
+                    while j < alen {
+                        if engine == DbEngine::Mysql && ab[j] == b'\\' && j + 1 < alen {
+                            j += 2;
+                        } else if ab[j] == b'"' {
+                            j += 1;
+                            if j < alen && ab[j] == b'"' {
+                                j += 1;
+                            } else {
+                                break;
+                            }
+                        } else {
+                            j += 1;
+                        }
+                    }
+                    continue;
+                }
+                if c == b'$' && engine == DbEngine::Postgres {
+                    // Reject dollar-quoted literals in fast coalescer to keep scanner simple & exact
+                    return None;
+                }
+                if c == b'(' {
+                    depth += 1;
+                } else if c == b')' {
+                    depth -= 1;
+                    if depth == 0 {
+                        last_close_paren = j + 1;
+                    }
+                }
+                j += 1;
+            }
+            if depth != 0 {
+                return None;
+            }
+            tuple_count += 1;
+            expect_tuple = false;
+        } else if ab[j] == b',' {
+            j += 1;
+            expect_tuple = true;
+        } else {
+            // Trailing clause like ON DUPLICATE KEY UPDATE / ON CONFLICT / RETURNING
+            return None;
+        }
+    }
+
+    if expect_tuple || tuple_count == 0 || last_close_paren == 0 {
+        return None;
+    }
+
+    Some((prefix, &after[..last_close_paren], tuple_count))
+}
+
+/// Returns true if `stmt` is a safe standalone DML statement (`INSERT`, `UPDATE`, `DELETE`)
+/// suitable for atomic multi-statement batching (e.g., PostgreSQL `batch_execute`).
+fn is_safe_batch_dml(stmt: &str, engine: DbEngine) -> bool {
+    let stripped = strip_leading_comments_for_bulk(stmt, engine);
+    let bytes = stripped.as_bytes();
+    match_ascii_keyword_at(bytes, 0, b"INSERT")
+        || match_ascii_keyword_at(bytes, 0, b"UPDATE")
+        || match_ascii_keyword_at(bytes, 0, b"DELETE")
+}
+
+struct PendingStmt {
+    sql: String,
+    start_line: u64,
+    stmt_index: u64,
+    bytes_processed: u64,
+}
+
+struct InsertCoalesceBuffer {
+    prefix: String,
+    merged_sql: String,
+    items: Vec<PendingStmt>,
+    tuple_count: usize,
+}
+
+impl InsertCoalesceBuffer {
+    fn new() -> Self {
+        Self {
+            prefix: String::new(),
+            merged_sql: String::new(),
+            items: Vec::new(),
+            tuple_count: 0,
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.items.is_empty()
+    }
+
+    fn can_accept(
+        &self,
+        prefix: &str,
+        values_len: usize,
+        tuple_count: usize,
+        engine: DbEngine,
+    ) -> bool {
+        if self.items.is_empty() {
+            return true;
+        }
+        if self.prefix != prefix {
+            return false;
+        }
+        if self.items.len() >= INSERT_COALESCE_MAX_STMTS {
+            return false;
+        }
+        if engine == DbEngine::Mssql
+            && self.tuple_count + tuple_count > INSERT_COALESCE_MAX_TUPLES_MSSQL
+        {
+            return false;
+        }
+        self.merged_sql.len() + 1 + values_len <= INSERT_COALESCE_MAX_BYTES
+    }
+
+    fn push(&mut self, prefix: &str, values_body: &str, tuple_count: usize, item: PendingStmt) {
+        if self.items.is_empty() {
+            self.prefix.clear();
+            self.prefix.push_str(prefix);
+            self.merged_sql.clear();
+            self.merged_sql.push_str(prefix);
+            self.merged_sql.push(' ');
+            self.merged_sql.push_str(values_body);
+            self.tuple_count = tuple_count;
+        } else {
+            self.merged_sql.push(',');
+            self.merged_sql.push_str(values_body);
+            self.tuple_count += tuple_count;
+        }
+        self.items.push(item);
+    }
+
+    fn clear(&mut self) {
+        self.prefix.clear();
+        self.merged_sql.clear();
+        self.items.clear();
+        self.tuple_count = 0;
+    }
+}
+
+struct DmlBatchBuffer {
+    items: Vec<PendingStmt>,
+    total_bytes: usize,
+}
+
+impl DmlBatchBuffer {
+    fn new() -> Self {
+        Self {
+            items: Vec::new(),
+            total_bytes: 0,
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.items.is_empty()
+    }
+
+    fn can_accept(&self, sql_len: usize) -> bool {
+        if self.items.is_empty() {
+            return true;
+        }
+        self.items.len() < BATCH_EXEC_MAX_STMTS
+            && self.total_bytes + sql_len + 2 <= BATCH_EXEC_MAX_BYTES
+    }
+
+    fn push(&mut self, item: PendingStmt) {
+        self.total_bytes += item.sql.len() + 2;
+        self.items.push(item);
+    }
+
+    fn clear(&mut self) {
+        self.items.clear();
+        self.total_bytes = 0;
+    }
 }
 
 /// Streams a large `.sql` file statement-by-statement on a dedicated pinned session
@@ -967,13 +1445,23 @@ pub async fn run_execute_sql_file(
         None,
         None,
         format!(
-            "Starting SQL file import: {} ({}) [engine: {:?}, policy: {:?}{}]",
+            "Starting SQL file import: {} ({}) [engine: {:?}, policy: {:?}{}{}{}]",
             file_name,
             format_bytes(total_bytes),
             engine,
             req.error_policy,
             if req.wrap_in_transaction {
                 ", single transaction"
+            } else {
+                ""
+            },
+            if req.fast_bulk_mode {
+                ", fast bulk mode"
+            } else {
+                ""
+            },
+            if req.disable_checks {
+                ", disable checks"
             } else {
                 ""
             }
@@ -1007,8 +1495,53 @@ pub async fn run_execute_sql_file(
         }
     };
 
+    let mut chunked_autocommit_active = false;
+    if req.fast_bulk_mode || req.disable_checks {
+        let use_chunked_autocommit = req.fast_bulk_mode && !req.wrap_in_transaction;
+        match session
+            .enable_bulk_mode(use_chunked_autocommit, req.disable_checks)
+            .await
+        {
+            Ok(notes) => {
+                if use_chunked_autocommit && engine == DbEngine::Mysql && !notes.is_empty() {
+                    chunked_autocommit_active = true;
+                }
+                let mut active_opts = Vec::new();
+                if req.fast_bulk_mode {
+                    active_opts.push("multi-row INSERT coalescing (up to 500 rows / 1 MB)".to_string());
+                    if !req.wrap_in_transaction && session.supports_multi_statement_batch() {
+                        active_opts.push("multi-statement DML batching".to_string());
+                    }
+                }
+                active_opts.extend(notes);
+                if !active_opts.is_empty() {
+                    emit_log(
+                        "info",
+                        None,
+                        None,
+                        format!("Bulk optimizations active: {}", active_opts.join(", ")),
+                        None,
+                    );
+                }
+            }
+            Err(err) => {
+                emit_log(
+                    "warn",
+                    None,
+                    None,
+                    format!(
+                        "Could not enable session-level bulk tuning ({}); continuing with client-side batching.",
+                        err
+                    ),
+                    None,
+                );
+            }
+        }
+    }
+
     if req.wrap_in_transaction {
         if let Err(err) = session.begin_transaction().await {
+            session.restore_bulk_mode().await;
             emit_log(
                 "error",
                 None,
@@ -1036,7 +1569,7 @@ pub async fn run_execute_sql_file(
         );
     }
 
-    let mut reader = BufReader::with_capacity(64 * 1024, file);
+    let mut reader = BufReader::with_capacity(2 * 1024 * 1024, file);
     let mut parser = SqlStreamParser::new(engine);
     let mut bytes_processed = 0u64;
     let mut last_progress_emit = Instant::now();
@@ -1045,10 +1578,330 @@ pub async fn run_execute_sql_file(
     let mut executed = 0u64;
     let mut failed = 0u64;
     let mut stmt_counter = 0u64;
+    let mut stmts_since_commit = 0u64;
+    let mut bytes_since_commit = 0u64;
     let mut cancelled = false;
     let mut stopped_on_error = false;
     let mut errors = Vec::new();
     let mut line_buf = String::new();
+
+    let mut insert_buf = InsertCoalesceBuffer::new();
+    let mut dml_batch = DmlBatchBuffer::new();
+    let use_dml_batch =
+        req.fast_bulk_mode && !req.wrap_in_transaction && session.supports_multi_statement_batch();
+
+    // Helper macros to keep borrow checking clean with emit_progress/emit_log closures
+    macro_rules! maybe_emit_milestone {
+        ($line:expr, $stmt_idx:expr, $bytes_done:expr) => {
+            let since_last_log_ms = last_milestone_log.elapsed().as_millis();
+            if since_last_log_ms >= 3000 || (executed % 250 == 0 && since_last_log_ms >= 1500) {
+                last_milestone_log = Instant::now();
+                let pct = (($bytes_done as f64 / total_bytes as f64) * 100.0).min(99.9);
+                let elapsed_secs = start.elapsed().as_secs_f64().max(0.001);
+                let rate = (executed as f64 / elapsed_secs) as u64;
+                emit_log(
+                    "info",
+                    Some($line),
+                    Some($stmt_idx),
+                    format!(
+                        "Progress: {} stmts ({:.1}%, {} / {}, ~{} stmts/s)",
+                        executed,
+                        pct,
+                        format_bytes($bytes_done),
+                        format_bytes(total_bytes),
+                        rate
+                    ),
+                    None,
+                );
+            }
+        };
+    }
+
+    macro_rules! maybe_chunk_commit {
+        () => {
+            if chunked_autocommit_active
+                && (stmts_since_commit >= CHUNK_COMMIT_STMTS
+                    || bytes_since_commit >= CHUNK_COMMIT_BYTES)
+            {
+                if let Err(err) = session.commit_transaction().await {
+                    emit_log(
+                        "warn",
+                        None,
+                        None,
+                        format!("Chunk COMMIT warning: {}", err),
+                        None,
+                    );
+                }
+                stmts_since_commit = 0;
+                bytes_since_commit = 0;
+            }
+        };
+    }
+
+    macro_rules! exec_single_pending {
+        ($item:expr) => {{
+            let item: PendingStmt = $item;
+            if cancel.load(Ordering::SeqCst) {
+                cancelled = true;
+            } else {
+                if last_progress_emit.elapsed().as_millis() >= 100 {
+                    last_progress_emit = Instant::now();
+                    let pct =
+                        ((item.bytes_processed as f64 / total_bytes as f64) * 100.0).min(99.5);
+                    emit_progress(
+                        "running",
+                        pct,
+                        format!(
+                            "Executing statement #{} (Line {})...",
+                            item.stmt_index, item.start_line
+                        ),
+                        item.bytes_processed,
+                        total_bytes,
+                        executed,
+                        failed,
+                    );
+                }
+                match session.execute_statement(&item.sql).await {
+                    Ok(()) => {
+                        executed += 1;
+                        stmts_since_commit += 1;
+                        bytes_since_commit += item.sql.len() as u64;
+                        if last_progress_emit.elapsed().as_millis() >= 100 {
+                            last_progress_emit = Instant::now();
+                            let pct = ((item.bytes_processed as f64 / total_bytes as f64) * 100.0)
+                                .min(99.5);
+                            emit_progress(
+                                "running",
+                                pct,
+                                format!(
+                                    "Executed {} statement(s) (Line {})",
+                                    executed, item.start_line
+                                ),
+                                item.bytes_processed,
+                                total_bytes,
+                                executed,
+                                failed,
+                            );
+                        }
+                        maybe_emit_milestone!(item.start_line, item.stmt_index, item.bytes_processed);
+                        maybe_chunk_commit!();
+                    }
+                    Err(err) => {
+                        if cancel.load(Ordering::SeqCst) {
+                            cancelled = true;
+                        } else {
+                            failed += 1;
+                            let err_msg = err.to_string();
+                            let snippet = make_sql_snippet(&item.sql, 200);
+                            emit_log(
+                                "error",
+                                Some(item.start_line),
+                                Some(item.stmt_index),
+                                err_msg.clone(),
+                                Some(snippet),
+                            );
+                            if errors.len() < 100 {
+                                errors.push(format!("[Line {}] {}", item.start_line, err_msg));
+                            }
+                            last_progress_emit = Instant::now();
+                            let pct = ((item.bytes_processed as f64 / total_bytes as f64) * 100.0)
+                                .min(99.5);
+                            emit_progress(
+                                "running",
+                                pct,
+                                format!(
+                                    "Error at statement #{} (Line {})",
+                                    item.stmt_index, item.start_line
+                                ),
+                                item.bytes_processed,
+                                total_bytes,
+                                executed,
+                                failed,
+                            );
+                            if req.error_policy == ImportErrorPolicy::StopOnError {
+                                stopped_on_error = true;
+                            }
+                        }
+                    }
+                }
+            }
+        }};
+    }
+
+    macro_rules! flush_insert_buf {
+        () => {
+            if !insert_buf.is_empty() {
+                if insert_buf.items.len() == 1 {
+                    let item = insert_buf.items.pop().unwrap();
+                    insert_buf.clear();
+                    exec_single_pending!(item);
+                } else {
+                    let batch_len = insert_buf.items.len() as u64;
+                    let batch_bytes = insert_buf.merged_sql.len() as u64;
+                    let last_line = insert_buf.items.last().map(|x| x.start_line).unwrap_or(0);
+                    let last_stmt_idx = insert_buf.items.last().map(|x| x.stmt_index).unwrap_or(0);
+                    let last_bytes = insert_buf
+                        .items
+                        .last()
+                        .map(|x| x.bytes_processed)
+                        .unwrap_or(bytes_processed);
+
+                    if last_progress_emit.elapsed().as_millis() >= 100 {
+                        last_progress_emit = Instant::now();
+                        let pct = ((last_bytes as f64 / total_bytes as f64) * 100.0).min(99.5);
+                        emit_progress(
+                            "running",
+                            pct,
+                            format!(
+                                "Executing merged INSERT batch ({} rows, Line {})...",
+                                batch_len, last_line
+                            ),
+                            last_bytes,
+                            total_bytes,
+                            executed,
+                            failed,
+                        );
+                    }
+
+                    match session.execute_statement(&insert_buf.merged_sql).await {
+                        Ok(()) => {
+                            insert_buf.clear();
+                            executed += batch_len;
+                            stmts_since_commit += batch_len;
+                            bytes_since_commit += batch_bytes;
+                            if last_progress_emit.elapsed().as_millis() >= 100 {
+                                last_progress_emit = Instant::now();
+                                let pct =
+                                    ((last_bytes as f64 / total_bytes as f64) * 100.0).min(99.5);
+                                emit_progress(
+                                    "running",
+                                    pct,
+                                    format!(
+                                        "Executed {} statement(s) (Line {})",
+                                        executed, last_line
+                                    ),
+                                    last_bytes,
+                                    total_bytes,
+                                    executed,
+                                    failed,
+                                );
+                            }
+                            maybe_emit_milestone!(last_line, last_stmt_idx, last_bytes);
+                            maybe_chunk_commit!();
+                        }
+                        Err(err) => {
+                            if cancel.load(Ordering::SeqCst) {
+                                insert_buf.clear();
+                                cancelled = true;
+                            } else if req.wrap_in_transaction && engine == DbEngine::Postgres {
+                                // Inside an explicit Postgres transaction, the tx is now aborted;
+                                // report error immediately without retrying individual statements.
+                                let first = insert_buf.items.remove(0);
+                                insert_buf.clear();
+                                failed += 1;
+                                let err_msg = err.to_string();
+                                let snippet = make_sql_snippet(&first.sql, 200);
+                                emit_log(
+                                    "error",
+                                    Some(first.start_line),
+                                    Some(first.stmt_index),
+                                    err_msg.clone(),
+                                    Some(snippet),
+                                );
+                                if errors.len() < 100 {
+                                    errors.push(format!("[Line {}] {}", first.start_line, err_msg));
+                                }
+                                if req.error_policy == ImportErrorPolicy::StopOnError {
+                                    stopped_on_error = true;
+                                }
+                            } else {
+                                // A single merged INSERT is atomic: none of the rows were inserted.
+                                // Fall back to 1-by-1 execution to pinpoint the exact failing line!
+                                let pending_items: Vec<PendingStmt> =
+                                    insert_buf.items.drain(..).collect();
+                                insert_buf.clear();
+                                for pending in pending_items {
+                                    exec_single_pending!(pending);
+                                    if cancelled || stopped_on_error {
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+    }
+
+    macro_rules! flush_dml_batch {
+        () => {
+            if !dml_batch.is_empty() {
+                if dml_batch.items.len() == 1 {
+                    let item = dml_batch.items.pop().unwrap();
+                    dml_batch.clear();
+                    exec_single_pending!(item);
+                } else {
+                    let batch_len = dml_batch.items.len() as u64;
+                    let batch_bytes = dml_batch.total_bytes as u64;
+                    let last_line = dml_batch.items.last().map(|x| x.start_line).unwrap_or(0);
+                    let last_stmt_idx = dml_batch.items.last().map(|x| x.stmt_index).unwrap_or(0);
+                    let last_bytes = dml_batch
+                        .items
+                        .last()
+                        .map(|x| x.bytes_processed)
+                        .unwrap_or(bytes_processed);
+
+                    let stmt_refs: Vec<&str> =
+                        dml_batch.items.iter().map(|x| x.sql.as_str()).collect();
+
+                    match session.execute_batch(&stmt_refs).await {
+                        Ok(()) => {
+                            dml_batch.clear();
+                            executed += batch_len;
+                            stmts_since_commit += batch_len;
+                            bytes_since_commit += batch_bytes;
+                            if last_progress_emit.elapsed().as_millis() >= 100 {
+                                last_progress_emit = Instant::now();
+                                let pct =
+                                    ((last_bytes as f64 / total_bytes as f64) * 100.0).min(99.5);
+                                emit_progress(
+                                    "running",
+                                    pct,
+                                    format!(
+                                        "Executed {} statement(s) (Line {})",
+                                        executed, last_line
+                                    ),
+                                    last_bytes,
+                                    total_bytes,
+                                    executed,
+                                    failed,
+                                );
+                            }
+                            maybe_emit_milestone!(last_line, last_stmt_idx, last_bytes);
+                        }
+                        Err(_) => {
+                            if cancel.load(Ordering::SeqCst) {
+                                dml_batch.clear();
+                                cancelled = true;
+                            } else {
+                                // Atomic batch failed & rolled back; fall back 1-by-1 for exact line reporting.
+                                let pending_items: Vec<PendingStmt> =
+                                    dml_batch.items.drain(..).collect();
+                                dml_batch.clear();
+                                for pending in pending_items {
+                                    exec_single_pending!(pending);
+                                    if cancelled || stopped_on_error {
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+    }
 
     emit_progress(
         "running",
@@ -1060,7 +1913,6 @@ pub async fn run_execute_sql_file(
         0,
     );
 
-    // Helper closure-style loop for executing parsed units
     'read_loop: loop {
         if cancel.load(Ordering::SeqCst) {
             cancelled = true;
@@ -1089,6 +1941,15 @@ pub async fn run_execute_sql_file(
                     start_line,
                     sql_snippet,
                 } => {
+                    flush_insert_buf!();
+                    if cancelled || stopped_on_error {
+                        break 'read_loop;
+                    }
+                    flush_dml_batch!();
+                    if cancelled || stopped_on_error {
+                        break 'read_loop;
+                    }
+
                     stmt_counter += 1;
                     failed += 1;
                     let msg = format!(
@@ -1131,99 +1992,88 @@ pub async fn run_execute_sql_file(
                             break 'read_loop;
                         }
                         stmt_counter += 1;
+                        let stmt_sql = sql.clone();
 
-                        // Emit progress before executing if enough time passed (shows which statement is running)
-                        if last_progress_emit.elapsed().as_millis() >= 100 {
-                            last_progress_emit = Instant::now();
-                            let pct =
-                                ((bytes_processed as f64 / total_bytes as f64) * 100.0).min(99.5);
-                            emit_progress(
-                                "running",
-                                pct,
-                                format!("Executing statement #{} (Line {})...", stmt_counter, start_line),
-                                bytes_processed,
-                                total_bytes,
-                                executed,
-                                failed,
-                            );
+                        if req.fast_bulk_mode && stmt_sql.len() < INSERT_COALESCE_MAX_BYTES {
+                            if let Some((prefix, values_body, tuple_count)) =
+                                split_coalescable_insert(&stmt_sql, engine)
+                            {
+                                let prefix_owned = prefix.to_string();
+                                let values_owned = values_body.to_string();
+                                if !dml_batch.is_empty() {
+                                    flush_dml_batch!();
+                                    if cancelled || stopped_on_error {
+                                        break 'read_loop;
+                                    }
+                                }
+                                if !insert_buf.can_accept(
+                                    &prefix_owned,
+                                    values_owned.len(),
+                                    tuple_count,
+                                    engine,
+                                ) {
+                                    flush_insert_buf!();
+                                    if cancelled || stopped_on_error {
+                                        break 'read_loop;
+                                    }
+                                }
+                                insert_buf.push(
+                                    &prefix_owned,
+                                    &values_owned,
+                                    tuple_count,
+                                    PendingStmt {
+                                        sql: stmt_sql,
+                                        start_line,
+                                        stmt_index: stmt_counter,
+                                        bytes_processed,
+                                    },
+                                );
+                                continue;
+                            }
                         }
 
-                        match session.execute_statement(&sql).await {
-                            Ok(()) => {
-                                executed += 1;
-                                if last_progress_emit.elapsed().as_millis() >= 100 {
-                                    last_progress_emit = Instant::now();
-                                    let pct = ((bytes_processed as f64 / total_bytes as f64)
-                                        * 100.0)
-                                        .min(99.5);
-                                    emit_progress(
-                                        "running",
-                                        pct,
-                                        format!("Executed {} statement(s) (Line {})", executed, start_line),
-                                        bytes_processed,
-                                        total_bytes,
-                                        executed,
-                                        failed,
-                                    );
-                                }
-                                let since_last_log_ms = last_milestone_log.elapsed().as_millis();
-                                if since_last_log_ms >= 3000
-                                    || (executed % 250 == 0 && since_last_log_ms >= 1500)
-                                {
-                                    last_milestone_log = Instant::now();
-                                    let pct = ((bytes_processed as f64 / total_bytes as f64)
-                                        * 100.0)
-                                        .min(99.9);
-                                    emit_log(
-                                        "info",
-                                        Some(start_line),
-                                        Some(stmt_counter),
-                                        format!(
-                                            "Progress: {} stmts ({:.1}%, {} / {})",
-                                            executed,
-                                            pct,
-                                            format_bytes(bytes_processed),
-                                            format_bytes(total_bytes)
-                                        ),
-                                        None,
-                                    );
-                                }
+                        // Not a coalescable INSERT: flush any pending INSERT batch first to preserve order
+                        if !insert_buf.is_empty() {
+                            flush_insert_buf!();
+                            if cancelled || stopped_on_error {
+                                break 'read_loop;
                             }
-                            Err(err) => {
-                                if cancel.load(Ordering::SeqCst) {
-                                    cancelled = true;
-                                    break 'read_loop;
-                                }
-                                failed += 1;
-                                let err_msg = err.to_string();
-                                let snippet = make_sql_snippet(&sql, 200);
-                                emit_log(
-                                    "error",
-                                    Some(start_line),
-                                    Some(stmt_counter),
-                                    err_msg.clone(),
-                                    Some(snippet),
-                                );
-                                if errors.len() < 100 {
-                                    errors.push(format!("[Line {}] {}", start_line, err_msg));
-                                }
-                                last_progress_emit = Instant::now();
-                                let pct = ((bytes_processed as f64 / total_bytes as f64) * 100.0)
-                                    .min(99.5);
-                                emit_progress(
-                                    "running",
-                                    pct,
-                                    format!("Error at statement #{} (Line {})", stmt_counter, start_line),
-                                    bytes_processed,
-                                    total_bytes,
-                                    executed,
-                                    failed,
-                                );
-                                if req.error_policy == ImportErrorPolicy::StopOnError {
-                                    stopped_on_error = true;
+                        }
+
+                        if use_dml_batch
+                            && stmt_sql.len() < BATCH_EXEC_MAX_BYTES
+                            && is_safe_batch_dml(&stmt_sql, engine)
+                        {
+                            if !dml_batch.can_accept(stmt_sql.len()) {
+                                flush_dml_batch!();
+                                if cancelled || stopped_on_error {
                                     break 'read_loop;
                                 }
                             }
+                            dml_batch.push(PendingStmt {
+                                sql: stmt_sql,
+                                start_line,
+                                stmt_index: stmt_counter,
+                                bytes_processed,
+                            });
+                            continue;
+                        }
+
+                        if !dml_batch.is_empty() {
+                            flush_dml_batch!();
+                            if cancelled || stopped_on_error {
+                                break 'read_loop;
+                            }
+                        }
+
+                        exec_single_pending!(PendingStmt {
+                            sql: stmt_sql,
+                            start_line,
+                            stmt_index: stmt_counter,
+                            bytes_processed,
+                        });
+                        if cancelled || stopped_on_error {
+                            break 'read_loop;
                         }
                     }
                 }
@@ -1249,6 +2099,20 @@ pub async fn run_execute_sql_file(
             );
         }
     }
+
+    // Flush any remaining buffered batches on normal EOF
+    if !cancelled && !stopped_on_error {
+        flush_insert_buf!();
+    }
+    if !cancelled && !stopped_on_error {
+        flush_dml_batch!();
+    }
+    let _ = (
+        last_progress_emit,
+        last_milestone_log,
+        stmts_since_commit,
+        bytes_since_commit,
+    );
 
     // Finalize transaction & session cleanup
     emit_progress(
@@ -1306,8 +2170,11 @@ pub async fn run_execute_sql_file(
                 None,
             );
         }
+        session.restore_bulk_mode().await;
     } else if stopped_on_error {
         session.cleanup().await;
+    } else {
+        session.restore_bulk_mode().await;
     }
 
     if !cancelled && executed == 0 && failed == 0 {
@@ -1559,5 +2426,105 @@ mod tests {
         let sql = "-- line comment\n/* block\ncomment */\n   \n";
         let units = parse_all(DbEngine::Postgres, sql);
         assert!(units.is_empty());
+    }
+
+    #[test]
+    fn split_coalescable_insert_accepts_plain_and_escaped_inserts() {
+        let s1 = "INSERT INTO `users` (`id`, `name`) VALUES (1, 'O\\'Reilly, Jr.')";
+        let (prefix, vals, tuples) = split_coalescable_insert(s1, DbEngine::Mysql).unwrap();
+        assert_eq!(prefix, "INSERT INTO `users` (`id`, `name`) VALUES");
+        assert_eq!(vals, "(1, 'O\\'Reilly, Jr.')");
+        assert_eq!(tuples, 1);
+
+        let s2 = "# comment\nINSERT IGNORE INTO users VALUES (1, (2 + 3)), (4, 5)";
+        let (p2, v2, t2) = split_coalescable_insert(s2, DbEngine::Mysql).unwrap();
+        assert_eq!(p2, "INSERT IGNORE INTO users VALUES");
+        assert_eq!(v2, "(1, (2 + 3)), (4, 5)");
+        assert_eq!(t2, 2);
+    }
+
+    #[test]
+    fn split_coalescable_insert_rejects_trailing_clauses_and_select() {
+        assert!(split_coalescable_insert(
+            "INSERT INTO users VALUES (1, 'a') ON DUPLICATE KEY UPDATE name = 'a'",
+            DbEngine::Mysql
+        )
+        .is_none());
+        assert!(split_coalescable_insert(
+            "INSERT INTO users (id) VALUES (1) ON CONFLICT (id) DO NOTHING",
+            DbEngine::Postgres
+        )
+        .is_none());
+        assert!(split_coalescable_insert(
+            "INSERT INTO users (id) VALUES (1) RETURNING id",
+            DbEngine::Postgres
+        )
+        .is_none());
+        assert!(split_coalescable_insert(
+            "INSERT INTO users (id) SELECT id FROM old_users",
+            DbEngine::Mysql
+        )
+        .is_none());
+        assert!(split_coalescable_insert(
+            "INSERT INTO users (bio) VALUES ($tag$hello$tag$)",
+            DbEngine::Postgres
+        )
+        .is_none());
+    }
+
+    #[test]
+    fn insert_coalesce_buffer_merges_same_prefix_only() {
+        let mut buf = InsertCoalesceBuffer::new();
+        let s1 = "INSERT INTO `t` VALUES (1, 'a')";
+        let s2 = "INSERT INTO `t` VALUES (2, 'b')";
+        let s3 = "INSERT INTO `other` VALUES (3, 'c')";
+
+        let (p1, v1, t1) = split_coalescable_insert(s1, DbEngine::Mysql).unwrap();
+        assert!(buf.can_accept(p1, v1.len(), t1, DbEngine::Mysql));
+        buf.push(
+            p1,
+            v1,
+            t1,
+            PendingStmt {
+                sql: s1.into(),
+                start_line: 1,
+                stmt_index: 1,
+                bytes_processed: 32,
+            },
+        );
+
+        let (p2, v2, t2) = split_coalescable_insert(s2, DbEngine::Mysql).unwrap();
+        assert!(buf.can_accept(p2, v2.len(), t2, DbEngine::Mysql));
+        buf.push(
+            p2,
+            v2,
+            t2,
+            PendingStmt {
+                sql: s2.into(),
+                start_line: 2,
+                stmt_index: 2,
+                bytes_processed: 64,
+            },
+        );
+
+        assert_eq!(
+            buf.merged_sql,
+            "INSERT INTO `t` VALUES (1, 'a'),(2, 'b')"
+        );
+        assert_eq!(buf.items.len(), 2);
+
+        let (p3, v3, t3) = split_coalescable_insert(s3, DbEngine::Mysql).unwrap();
+        assert!(!buf.can_accept(p3, v3.len(), t3, DbEngine::Mysql));
+    }
+
+    #[test]
+    fn safe_batch_dml_filters_ddl_and_tx_control() {
+        assert!(is_safe_batch_dml("INSERT INTO t VALUES (1)", DbEngine::Postgres));
+        assert!(is_safe_batch_dml("  -- c\nUPDATE t SET a = 1", DbEngine::Postgres));
+        assert!(is_safe_batch_dml("DELETE FROM t WHERE id = 1", DbEngine::Postgres));
+        assert!(!is_safe_batch_dml("CREATE TABLE t (id INT)", DbEngine::Postgres));
+        assert!(!is_safe_batch_dml("BEGIN", DbEngine::Postgres));
+        assert!(!is_safe_batch_dml("COMMIT", DbEngine::Postgres));
+        assert!(!is_safe_batch_dml("VACUUM ANALYZE t", DbEngine::Postgres));
     }
 }

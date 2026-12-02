@@ -621,6 +621,8 @@ export interface ExecuteSqlFileRequest {
   filePath: string;
   errorPolicy: ImportErrorPolicy;
   wrapInTransaction?: boolean;
+  fastBulkMode?: boolean;
+  disableChecks?: boolean;
   confirmedProduction: boolean;
 }
 

@@ -18,6 +18,33 @@ pub trait SqlScriptSession: Send {
     /// Execute a single SQL statement on this pinned session.
     async fn execute_statement(&mut self, sql: &str) -> Result<()>;
 
+    /// Execute multiple statements in a single network round-trip when supported.
+    /// Default implementation falls back to sequential `execute_statement`.
+    async fn execute_batch(&mut self, statements: &[&str]) -> Result<()> {
+        for stmt in statements {
+            self.execute_statement(stmt).await?;
+        }
+        Ok(())
+    }
+
+    /// Whether this session supports native atomic multi-statement batching in a single round-trip.
+    fn supports_multi_statement_batch(&self) -> bool {
+        false
+    }
+
+    /// Optional session-level bulk import tuning (e.g., MySQL `SET autocommit=0`,
+    /// `unique_checks=0`, `foreign_key_checks=0`). Returns human-readable notes of applied settings.
+    async fn enable_bulk_mode(
+        &mut self,
+        _use_chunked_autocommit: bool,
+        _disable_checks: bool,
+    ) -> Result<Vec<String>> {
+        Ok(Vec::new())
+    }
+
+    /// Restore any session-level bulk import settings before releasing the connection.
+    async fn restore_bulk_mode(&mut self) {}
+
     /// Begin a transaction on this pinned session.
     async fn begin_transaction(&mut self) -> Result<()> {
         self.execute_statement("BEGIN").await

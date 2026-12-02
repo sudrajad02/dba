@@ -292,6 +292,31 @@ impl SqlScriptSession for PostgresScriptSession {
         self.client.batch_execute(sql).await.map_err(map_pg_error)
     }
 
+    async fn execute_batch(&mut self, statements: &[&str]) -> Result<()> {
+        if statements.is_empty() {
+            return Ok(());
+        }
+        if statements.len() == 1 {
+            return self.execute_statement(statements[0]).await;
+        }
+        let total_len: usize = statements.iter().map(|s| s.len() + 2).sum();
+        let mut joined = String::with_capacity(total_len);
+        for (idx, stmt) in statements.iter().enumerate() {
+            if idx > 0 {
+                joined.push_str(";\n");
+            }
+            joined.push_str(stmt);
+        }
+        self.client
+            .batch_execute(&joined)
+            .await
+            .map_err(map_pg_error)
+    }
+
+    fn supports_multi_statement_batch(&self) -> bool {
+        true
+    }
+
     async fn cleanup(&mut self) {
         let _ = self.client.batch_execute("ROLLBACK").await;
     }

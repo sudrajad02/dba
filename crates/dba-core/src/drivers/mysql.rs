@@ -96,6 +96,8 @@ struct MysqlScriptSession {
     conn: mysql_async::Conn,
     active_conn_ids: Arc<Mutex<HashMap<String, u32>>>,
     session_id: String,
+    changed_autocommit: bool,
+    changed_checks: bool,
 }
 
 impl Drop for MysqlScriptSession {
@@ -118,9 +120,60 @@ impl SqlScriptSession for MysqlScriptSession {
         self.conn.query_drop(sql).await.map_err(map_mysql_error)
     }
 
+    async fn enable_bulk_mode(
+        &mut self,
+        use_chunked_autocommit: bool,
+        disable_checks: bool,
+    ) -> Result<Vec<String>> {
+        let mut applied = Vec::new();
+        if use_chunked_autocommit {
+            self.conn
+                .query_drop("SET autocommit = 0")
+                .await
+                .map_err(map_mysql_error)?;
+            self.changed_autocommit = true;
+            applied.push("autocommit=0 (chunked COMMIT)".to_string());
+        }
+        if disable_checks {
+            self.conn
+                .query_drop("SET unique_checks = 0")
+                .await
+                .map_err(map_mysql_error)?;
+            self.conn
+                .query_drop("SET foreign_key_checks = 0")
+                .await
+                .map_err(map_mysql_error)?;
+            self.changed_checks = true;
+            applied.push("unique_checks=0, foreign_key_checks=0".to_string());
+        }
+        Ok(applied)
+    }
+
+    async fn restore_bulk_mode(&mut self) {
+        if self.changed_autocommit {
+            let _ = self.conn.query_drop("COMMIT").await;
+            let _ = self.conn.query_drop("SET autocommit = 1").await;
+            self.changed_autocommit = false;
+        }
+        if self.changed_checks {
+            let _ = self.conn.query_drop("SET foreign_key_checks = 1").await;
+            let _ = self.conn.query_drop("SET unique_checks = 1").await;
+            self.changed_checks = false;
+        }
+    }
+
     async fn cleanup(&mut self) {
         let _ = self.conn.query_drop("UNLOCK TABLES").await;
         let _ = self.conn.query_drop("ROLLBACK").await;
+        if self.changed_autocommit {
+            let _ = self.conn.query_drop("SET autocommit = 1").await;
+            self.changed_autocommit = false;
+        }
+        if self.changed_checks {
+            let _ = self.conn.query_drop("SET foreign_key_checks = 1").await;
+            let _ = self.conn.query_drop("SET unique_checks = 1").await;
+            self.changed_checks = false;
+        }
     }
 }
 
@@ -785,6 +838,8 @@ impl SqlDriver for MysqlDriver {
             conn,
             active_conn_ids: Arc::clone(&self.active_conn_ids),
             session_id: session_id.to_string(),
+            changed_autocommit: false,
+            changed_checks: false,
         }))
     }
 

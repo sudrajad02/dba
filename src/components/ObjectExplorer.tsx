@@ -1413,7 +1413,7 @@ export const ObjectExplorer: React.FC = () => {
       onClick={() => ctxMenu && setCtxMenu(null)}
     >
       {/* Search Filter */}
-      <div className="p-2 border-b border-[var(--border-subtle)] flex items-center gap-1.5">
+      <div className="h-9 px-2 border-b border-[var(--border-subtle)] flex items-center gap-1.5 shrink-0">
         <div className="relative flex-1 min-w-0">
           <Search className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input

@@ -94,6 +94,8 @@ export const SqlFileRunnerPanel: React.FC<SqlFileRunnerPanelProps> = ({
   const [errorPolicy, setErrorPolicy] =
     useState<ImportErrorPolicy>("stop_on_error");
   const [wrapInTransaction, setWrapInTransaction] = useState(false);
+  const [fastBulkMode, setFastBulkMode] = useState(true);
+  const [disableChecks, setDisableChecks] = useState(false);
 
   const [status, setStatus] = useState<RunnerStatus>("idle");
   const [activeJobId, setActiveJobId] = useState<string | null>(null);
@@ -236,6 +238,8 @@ export const SqlFileRunnerPanel: React.FC<SqlFileRunnerPanelProps> = ({
         filePath: trimmedPath,
         errorPolicy,
         wrapInTransaction,
+        fastBulkMode,
+        disableChecks: conn?.engine === "mysql" ? disableChecks : false,
         confirmedProduction,
       });
 
@@ -450,6 +454,50 @@ export const SqlFileRunnerPanel: React.FC<SqlFileRunnerPanelProps> = ({
           </SelectContent>
         </Select>
       </div>
+
+      <div className="flex items-start justify-between gap-3 rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-[var(--surface-panel)]/60 p-2.5">
+        <div className="space-y-0.5">
+          <Label
+            htmlFor="sql-runner-bulk"
+            className="text-xs font-medium text-[var(--text-primary)] cursor-pointer"
+          >
+            Fast bulk mode
+          </Label>
+          <p className="text-[11px] leading-snug text-[var(--text-muted)]">
+            Merges consecutive INSERTs, batches DML, and commits in chunks
+            instead of per-statement autocommit.
+          </p>
+        </div>
+        <Switch
+          id="sql-runner-bulk"
+          checked={fastBulkMode}
+          disabled={isRunning}
+          onCheckedChange={setFastBulkMode}
+        />
+      </div>
+
+      {conn?.engine === "mysql" && (
+        <div className="flex items-start justify-between gap-3 rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-[var(--surface-panel)]/60 p-2.5">
+          <div className="space-y-0.5">
+            <Label
+              htmlFor="sql-runner-checks"
+              className="text-xs font-medium text-[var(--text-primary)] cursor-pointer"
+            >
+              Disable FK &amp; unique checks
+            </Label>
+            <p className="text-[11px] leading-snug text-[var(--text-muted)]">
+              Temporarily sets foreign_key_checks=0 &amp; unique_checks=0 during
+              import and restores them automatically.
+            </p>
+          </div>
+          <Switch
+            id="sql-runner-checks"
+            checked={disableChecks}
+            disabled={isRunning}
+            onCheckedChange={setDisableChecks}
+          />
+        </div>
+      )}
 
       <div className="flex items-start justify-between gap-3 rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-[var(--surface-panel)]/60 p-2.5">
         <div className="space-y-0.5">

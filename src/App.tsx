@@ -619,7 +619,7 @@ export function App() {
               role="separator"
               aria-orientation="vertical"
               onPointerDown={(e) => startPanelResize(e, "left")}
-              className="w-1 shrink-0 cursor-col-resize bg-transparent hover:bg-[var(--accent)]/60 active:bg-[var(--accent)] transition-colors"
+              className="w-1 -mx-[2px] shrink-0 z-20 cursor-col-resize bg-transparent hover:bg-[var(--accent)]/60 active:bg-[var(--accent)] transition-colors"
             />
           </>
         )}
@@ -635,7 +635,7 @@ export function App() {
                   tabBarRef.current.scrollLeft += e.deltaY;
                 }
               }}
-              className="flex-1 min-w-0 h-full px-1.5 pt-1 flex items-end gap-0.5 tab-bar-scroll relative"
+              className="flex-1 min-w-0 h-full pl-0 pr-1.5 flex items-stretch tab-bar-scroll relative"
             >
               {tabs.map((t, idx) => {
                 const isActive = t.id === activeTab?.id;
@@ -680,10 +680,10 @@ export function App() {
                         e.preventDefault();
                         setTabCtxMenu({ x: e.clientX, y: e.clientY, tabId: t.id });
                       }}
-                      className={`group relative h-full px-2.5 rounded-t-[var(--radius-sm)] text-xs flex items-center gap-1.5 cursor-pointer shrink-0 transition-colors border-t border-x ${
+                      className={`group relative h-full px-3 text-xs flex items-center gap-1.5 cursor-pointer shrink-0 transition-colors border-r border-[var(--border-subtle)] ${
                         isActive
-                          ? "bg-[var(--surface-canvas)] text-[var(--text-primary)] border-[var(--border-subtle)] font-medium before:absolute before:inset-x-0 before:top-0 before:h-[2px] before:rounded-t-[var(--radius-sm)] before:bg-[var(--accent)]"
-                          : "border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
+                          ? "bg-[var(--surface-canvas)] text-[var(--text-primary)] font-medium before:absolute before:inset-x-0 before:top-0 before:h-[2px] before:bg-[var(--accent)]"
+                          : "bg-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
                       } ${isDragging ? "opacity-50 scale-[0.98] ring-1 ring-[var(--accent)]/60" : ""}`}
                     >
                       {renderTabIcon(t.kind)}
@@ -948,7 +948,7 @@ export function App() {
               role="separator"
               aria-orientation="horizontal"
               onPointerDown={(e) => startPanelResize(e, "bottom")}
-              className="h-1 shrink-0 cursor-row-resize bg-transparent hover:bg-[var(--accent)]/60 active:bg-[var(--accent)] transition-colors"
+              className="h-1 -my-[2px] shrink-0 z-20 cursor-row-resize bg-transparent hover:bg-[var(--accent)]/60 active:bg-[var(--accent)] transition-colors"
             />
           )}
           <BottomDrawer />
@@ -960,7 +960,7 @@ export function App() {
               role="separator"
               aria-orientation="vertical"
               onPointerDown={(e) => startPanelResize(e, "right")}
-              className="w-1 shrink-0 cursor-col-resize bg-transparent hover:bg-[var(--accent)]/60 active:bg-[var(--accent)] transition-colors"
+              className="w-1 -mx-[2px] shrink-0 z-20 cursor-col-resize bg-transparent hover:bg-[var(--accent)]/60 active:bg-[var(--accent)] transition-colors"
             />
             <RightInspector />
           </>

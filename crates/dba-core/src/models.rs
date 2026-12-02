@@ -896,6 +896,10 @@ pub struct ExecuteSqlFileRequest {
     pub error_policy: ImportErrorPolicy,
     #[serde(default)]
     pub wrap_in_transaction: bool,
+    #[serde(default = "default_true")]
+    pub fast_bulk_mode: bool,
+    #[serde(default)]
+    pub disable_checks: bool,
     #[serde(default)]
     pub confirmed_production: bool,
 }

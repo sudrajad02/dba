@@ -771,38 +771,49 @@ export const MongoViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
       )}
 
       {/* Main Content */}
-      <div ref={tableScrollRef} className="flex-1 overflow-auto p-2.5 space-y-2">
+      <div
+        ref={tableScrollRef}
+        className={
+          viewMode === "table"
+            ? "flex-1 overflow-auto relative select-none"
+            : "flex-1 overflow-auto p-2.5 space-y-2"
+        }
+      >
         {/* Staged Inserts */}
-        {stagedInserts.map((ins, i) => (
-          <div
-            key={`ins-${i}`}
-            className="p-2.5 rounded-lg border border-emerald-500/40 bg-emerald-500/10"
-          >
-            <div className="flex items-center justify-between mb-1">
-              <span className="text-[0.72rem] font-mono font-semibold text-emerald-400">
-                + NEW DOCUMENT (STAGED)
-              </span>
-              <button
-                onClick={() => setStagedInserts((prev) => prev.filter((_, idx) => idx !== i))}
-                className="text-zinc-400 hover:text-red-400"
+        {stagedInserts.length > 0 && (
+          <div className={viewMode === "table" ? "p-2.5 space-y-2 border-b border-[var(--border-subtle)]" : "space-y-2"}>
+            {stagedInserts.map((ins, i) => (
+              <div
+                key={`ins-${i}`}
+                className="p-2.5 rounded-lg border border-emerald-500/40 bg-emerald-500/10"
               >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            </div>
-            <pre className="font-mono text-xs text-emerald-200 whitespace-pre-wrap">
-              {JSON.stringify(ins, null, 2)}
-            </pre>
+                <div className="flex items-center justify-between mb-1">
+                  <span className="text-[0.72rem] font-mono font-semibold text-emerald-400">
+                    + NEW DOCUMENT (STAGED)
+                  </span>
+                  <button
+                    onClick={() => setStagedInserts((prev) => prev.filter((_, idx) => idx !== i))}
+                    className="text-zinc-400 hover:text-red-400"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+                <pre className="font-mono text-xs text-emerald-200 whitespace-pre-wrap">
+                  {JSON.stringify(ins, null, 2)}
+                </pre>
+              </div>
+            ))}
           </div>
-        ))}
+        )}
 
         {viewMode === "table" ? (
           <table className="w-max min-w-full border-collapse text-left select-none">
-            <thead className="sticky top-0 z-20 bg-[var(--surface-panel)] border-b border-[var(--border-subtle)]">
+            <thead className="sticky top-0 z-20 bg-[var(--surface-elevated)] border-b border-[var(--border-default)]">
               <tr>
                 <th
                   onClick={() => rangeSel.selectAll()}
                   title="Select all cells (Ctrl+A)"
-                  className="sticky left-0 z-30 px-2 py-1.5 text-zinc-500 bg-[var(--surface-panel)] hover:bg-[var(--surface-hover)] border-r border-[var(--border-subtle)] w-16 cursor-pointer select-none"
+                  className="sticky left-0 z-30 w-11 px-2 py-1.5 text-right text-[0.72rem] font-semibold text-[var(--text-muted)] bg-[var(--surface-elevated)] hover:bg-[var(--surface-hover)] border-r border-[var(--border-subtle)] cursor-pointer select-none"
                 >
                   #
                 </th>
@@ -818,9 +829,9 @@ export const MongoViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
                       onMouseEnter={() => rangeSel.handleColHeaderMouseEnter(cIdx)}
                       className={`px-2.5 py-1.5 font-semibold border-r border-[var(--border-subtle)] whitespace-nowrap font-mono cursor-pointer select-none transition-colors ${
                         isColSel
-                          ? "bg-indigo-500/25 text-indigo-700 dark:text-indigo-200"
+                          ? "bg-[var(--accent-subtle)] text-[var(--accent-text)]"
                           : isColHighlight
-                          ? "bg-indigo-500/10 text-indigo-600 dark:text-indigo-300"
+                          ? "bg-[var(--surface-hover)] text-[var(--text-primary)]"
                           : "hover:bg-[var(--surface-hover)]"
                       }`}
                     >
@@ -853,49 +864,47 @@ export const MongoViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
                       data-row={idx}
                       onMouseDown={(e) => rangeSel.handleRowHeaderMouseDown(e, idx)}
                       onMouseEnter={() => rangeSel.handleRowHeaderMouseEnter(idx)}
-                      className={`sticky left-0 z-10 px-2 py-1 border-r border-[var(--border-subtle)] font-mono cursor-pointer select-none transition-colors ${
+                      onDoubleClick={() => {
+                        if (!isReadOnly) {
+                          setEditorModal({
+                            mode: "edit",
+                            rowIdx: idx,
+                            rawJson: JSON.stringify(doc, null, 2),
+                          });
+                        }
+                      }}
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        if (flatColumns.length > 0) {
+                          rangeSel.handleCellContextMenu(idx, 0);
+                          setTableMenu({
+                            x: e.clientX,
+                            y: e.clientY,
+                            rowIdx: idx,
+                            colIdx: 0,
+                          });
+                        }
+                      }}
+                      className={`sticky left-0 z-10 w-11 px-2 py-0.5 h-[26px] text-right text-[0.72rem] border-r border-[var(--border-subtle)] font-mono tabular-nums cursor-pointer select-none transition-colors ${
                         isRowSel
-                          ? "bg-indigo-500/25 text-indigo-700 dark:text-indigo-200 font-semibold"
+                          ? "bg-[var(--accent-subtle)] text-[var(--accent-text)] font-semibold"
                           : isRowHighlight
-                          ? "bg-indigo-500/10 text-indigo-500 dark:text-indigo-300"
-                          : "text-zinc-500 bg-[var(--surface-panel)] hover:bg-[var(--surface-hover)]"
+                          ? "bg-[var(--surface-elevated)] text-[var(--text-primary)] font-medium"
+                          : "text-[var(--text-muted)] bg-[var(--surface-panel)] hover:bg-[var(--surface-hover)]"
                       }`}
                     >
-                      <div className="flex items-center gap-1">
-                        <span>{(page - 1) * pageSize + idx + 1}</span>
-                        {!isReadOnly && (
-                          <>
-                            <button
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setEditorModal({
-                                  mode: "edit",
-                                  rowIdx: idx,
-                                  rawJson: JSON.stringify(doc, null, 2),
-                                });
-                              }}
-                              className="text-zinc-500 hover:text-indigo-400"
-                              title="Edit Document JSON"
-                            >
-                              <Edit3 className="w-3 h-3" />
-                            </button>
-                            <button
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setStagedDeletes((prev) => {
-                                  const next = new Set(prev);
-                                  if (next.has(idx)) next.delete(idx);
-                                  else next.add(idx);
-                                  return next;
-                                });
-                              }}
-                              className="text-zinc-500 hover:text-red-400"
-                              title="Delete Document"
-                            >
-                              <Trash2 className="w-3 h-3" />
-                            </button>
-                          </>
+                      <div className="flex items-center justify-end gap-1.5">
+                        {(isDeleted || Boolean(patched)) && (
+                          <span
+                            className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                              isDeleted
+                                ? "bg-[var(--status-danger)]"
+                                : "bg-[var(--status-warning)]"
+                            }`}
+                            title={isDeleted ? "Staged for deletion" : "Staged edit"}
+                          />
                         )}
+                        <span>{(page - 1) * pageSize + idx + 1}</span>
                       </div>
                     </td>
                     {flatColumns.map((col, cIdx) => {
@@ -910,6 +919,15 @@ export const MongoViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
                           data-col={cIdx}
                           onMouseDown={(e) => rangeSel.handleCellMouseDown(e, idx, cIdx)}
                           onMouseEnter={() => rangeSel.handleCellMouseEnter(idx, cIdx)}
+                          onDoubleClick={() => {
+                            if (!isReadOnly) {
+                              setEditorModal({
+                                mode: "edit",
+                                rowIdx: idx,
+                                rawJson: JSON.stringify(doc, null, 2),
+                              });
+                            }
+                          }}
                           onContextMenu={(e) => {
                             e.preventDefault();
                             rangeSel.handleCellContextMenu(idx, cIdx);
@@ -920,7 +938,7 @@ export const MongoViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
                               colIdx: cIdx,
                             });
                           }}
-                          className={`px-2.5 py-1 border-r border-[var(--border-subtle)] font-mono max-w-[280px] truncate cursor-pointer select-none ${
+                          className={`px-2.5 py-0.5 h-[26px] border-r border-[var(--border-subtle)] font-mono max-w-[280px] truncate cursor-pointer select-none ${
                             inSelection ? "bg-indigo-500/20" : ""
                           } ${edgeClasses} ${
                             isFocus ? "ring-2 ring-inset ring-indigo-500" : ""
@@ -1085,6 +1103,41 @@ export const MongoViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
               <Copy className="w-3.5 h-3.5 text-zinc-400" />
               Copy Document as JSON
             </button>
+            {!isReadOnly && (
+              <>
+                <div className="my-1 border-t border-[var(--border-subtle)]" />
+                <button
+                  onClick={() => {
+                    setEditorModal({
+                      mode: "edit",
+                      rowIdx: tableMenu.rowIdx,
+                      rawJson: JSON.stringify(doc, null, 2),
+                    });
+                    setTableMenu(null);
+                  }}
+                  className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] flex items-center gap-2"
+                >
+                  <Edit3 className="w-3.5 h-3.5 text-indigo-400" />
+                  Edit Document JSON
+                </button>
+                <button
+                  onClick={() => {
+                    const targetRow = tableMenu.rowIdx;
+                    setStagedDeletes((prev) => {
+                      const next = new Set(prev);
+                      if (next.has(targetRow)) next.delete(targetRow);
+                      else next.add(targetRow);
+                      return next;
+                    });
+                    setTableMenu(null);
+                  }}
+                  className="w-full px-3 py-1.5 text-left hover:bg-red-500/15 text-red-400 flex items-center gap-2"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  {stagedDeletes.has(tableMenu.rowIdx) ? "Undo Delete Document" : "Delete Document"}
+                </button>
+              </>
+            )}
           </ContextMenu>
         );
       })()}
