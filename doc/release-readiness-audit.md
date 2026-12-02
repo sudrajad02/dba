@@ -1,0 +1,134 @@
+# DBa Release Readiness Audit & Action Plan
+
+- **Versi diaudit:** `v0.2.0` (`HEAD: 9ff57fc`)
+- **Tanggal audit:** 2026-12-02
+- **Verdict:** **Belum siap untuk rilis publik (`v1.0.0`)** — siap untuk **Alpha/Beta internal** setelah perbaikan seluruh item **P0**.
+
+---
+
+## Ringkasan Hasil Pemeriksaan Teknis
+
+| Pemeriksaan | Status | Catatan |
+| --- | --- | --- |
+| `pnpm build` (`tsc && vite build`) | Pass | 0 TS error; 1 warning ukuran chunk JS (`1,533.64 kB`) |
+| `cargo test --workspace` | Pass | 37 unit tests di `dba-core` lulus; 0 test di `dba-cli`, `dba-tauri`, dan frontend |
+| `cargo clippy --workspace --all-targets` | Warning | 31 clippy warnings (29 `dba-core`, 2 `dba-tauri`) + 1 unused dependency (`anyhow`) |
+| CI/CD Workflows (`.github/workflows/`) | Tersedia | Build matrix Linux/macOS/Windows ada, belum ada code signing & `cargo clippy` |
+
+---
+
+## P0 — Release Blockers (Wajib Diperbaiki Sebelum Rilis)
+
+### 1. Bundle Monaco Editor Secara Lokal (Hapus Ketergantungan CDN)
+- [ ] Install package `monaco-editor` dan konfigurasi `@monaco-editor/react` agar memuat asset & worker secara lokal (tidak dari `cdn.jsdelivr.net`).
+- **Lokasi:**
+  - `package.json` (hanya ada `@monaco-editor/react`, tidak ada `monaco-editor`)
+  - `src/lib/monacoTheme.ts` (`loader.init()` memakai default CDN)
+- **Dampak:** SQL Editor, MongoDB Query Editor, dan Object Script Designer gagal dimuat saat offline, air-gapped, atau di balik firewall korporat; selain itu menjadi risiko supply-chain di dalam WebView desktop.
+- **Rekomendasi Perbaikan:**
+  1. Jalankan `pnpm add monaco-editor`.
+  2. Konfigurasi `loader.config({ monaco })` dan setup Vite worker (`MonacoEnvironment.getWorker`) di modul inisialisasi Monaco.
+  3. Verifikasi aplikasi berjalan normal dalam kondisi tanpa koneksi internet.
+
+### 2. Aktifkan Content Security Policy (CSP) yang Ketat
+- [ ] Ganti `"csp": null` dengan policy CSP yang ketat setelah Monaco di-bundle lokal.
+- **Lokasi:** `src-tauri/tauri.conf.json` (`app.security.csp`)
+- **Dampak:** `csp: null` menonaktifkan proteksi CSP sepenuhnya. Jika terjadi celah XSS (mis. melalui `dangerouslySetInnerHTML`), skrip dapat mengakses seluruh Tauri IPC termasuk `get_connection_secret` (`src-tauri/src/lib.rs`) yang mengembalikan kredensial plaintext.
+- **Rekomendasi Perbaikan:**
+  1. Setel CSP di `src-tauri/tauri.conf.json`, contoh:
+     `"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:"`
+  2. Uji seluruh fitur (Monaco Editor, Chart SVG/PNG export, ER Diagram, Radix modals) agar tidak ada resource yang terblokir CSP.
+
+### 3. Perbaiki Command Injection / Metakarakter pada SSH Askpass di Windows
+- [ ] Perbaiki generasi helper script `SSH_ASKPASS` untuk target `#[cfg(windows)]`.
+- **Lokasi:** `crates/dba-core/src/drivers/ssh.rs` (`create_askpass_script`, blok `#[cfg(windows)]`)
+- **Dampak:** Saat ini hanya `%` yang di-escape (`%%`), lalu ditulis ke `echo <secret>` di file `.cmd`. Password/passphrase SSH yang berisi `&`, `|`, `>`, `<`, `^`, `(`, `)`, atau `!` akan gagal autentikasi atau mengeksekusi perintah shell tak terduga di Windows.
+- **Rekomendasi Perbaikan:**
+  1. Hindari interpolasi secret mentah ke batch `echo` (gunakan escaping batch penuh atau helper executable/PowerShell yang membaca secret dari file/env secara aman).
+  2. Tambahkan `--` sebelum argumen `&target` saat memanggil `ssh` agar hostname/username yang diawali `-` tidak ditafsirkan sebagai flag.
+
+### 4. Enkripsi Fallback Credential Vault (`.vault.local`)
+- [ ] Enkripsi isi `.vault.local` dan gunakan atomic temp file yang unik.
+- **Lokasi:** `crates/dba-core/src/storage/keyring.rs` (`load_fallback_map`, `save_fallback_map`)
+- **Dampak:** Jika OS Keyring tidak tersedia (umum di Linux WM minimal/headless), semua password DB dan passphrase SSH disimpan sebagai JSON plaintext di `.vault.local`, dan di Windows file dibuat tanpa restriksi ACL. Selain itu, nama file sementara `.vault.local.tmp` bersifat statis sehingga rawan race condition.
+- **Rekomendasi Perbaikan:**
+  1. Enkripsi payload fallback menggunakan AEAD (mis. `chacha20poly1305` atau `aes-gcm`) dengan key lokal berizin `0600` (atau DPAPI di Windows).
+  2. Gunakan suffix UUID untuk nama temp file sebelum `fs::rename`.
+
+### 5. Bundle `dba-cli` di Installer Rilis
+- [ ] Sertakan `dba-cli` sebagai sidecar (`externalBin`) atau artefak rilis resmi.
+- **Lokasi:**
+  - `src-tauri/tauri.conf.json` (belum ada `bundle.externalBin`)
+  - `.github/workflows/release.yml` (belum mem-build / mengemas `dba-cli`)
+  - `crates/dba-core/src/engines/automation.rs` (`resolve_cli_binary`)
+- **Dampak:** Fitur scheduled batch job (`systemd --user` timer) dan headless CLI yang dipromosikan di `README.md` tidak akan berfungsi untuk pengguna yang menginstal DBa dari GitHub Releases.
+- **Rekomendasi Perbaikan:**
+  1. Build `dba-cli` di `release.yml` sesuai target triple platform dan konfigurasikan `externalBin` di `tauri.conf.json` (atau sertakan dalam paket installer & update `resolve_cli_binary`).
+
+---
+
+## P1 — High Priority (Sangat Disarankan Sebelum Rilis Publik)
+
+### 6. Code Signing & Notarization (macOS & Windows)
+- [ ] Konfigurasikan Apple Developer Signing + Notarization dan Windows Authenticode Signing di `.github/workflows/release.yml`.
+- **Dampak:** Tanpa signing, macOS Gatekeeper memblokir aplikasi ("damaged / cannot be verified") dan Windows SmartScreen memunculkan peringatan berbahaya.
+
+### 7. Tambahkan React `ErrorBoundary`
+- [ ] Bungkus root `<App />` (dan idealnya per-tab content) dengan `ErrorBoundary` yang menyediakan fallback UI & tombol reload/recovery.
+- **Lokasi:** `src/main.tsx`, `src/App.tsx`
+- **Dampak:** Saat ini satu error render di komponen mana pun akan menjatuhkan seluruh aplikasi ke layar kosong.
+
+### 8. Ganti `window.prompt()` dengan Modal Custom
+- [ ] Ganti panggilan `window.prompt(...)` dengan `InputPromptModal` yang sudah tersedia.
+- **Lokasi:** `src/store/useWorkbenchStore.ts` (sekitar baris 393, aksi paste/duplicate tabel)
+- **Dampak:** `window.prompt()` sering gagal atau langsung mengembalikan `null` pada WebKitGTK (Linux) dan WKWebView (macOS).
+
+### 9. Tambahkan File `LICENSE`
+- [ ] Buat file `LICENSE` di root repositori (tentukan lisensi: MIT / Apache-2.0 / GPL / Proprietary).
+- **Dampak:** Wajib ada untuk kejelasan hukum distribusi aplikasi open-source maupun komersial.
+
+### 10. Tambahkan Mekanisme Auto-Update (`tauri-plugin-updater`)
+- [ ] Integrasikan `tauri-plugin-updater` + publikasi `latest.json` pada workflow rilis.
+- **Dampak:** Memudahkan pengguna menerima perbaikan bug & security patch tanpa download manual setiap rilis.
+
+### 11. Tutup Edge Case `EXPLAIN ANALYZE` pada Production Safety Guard
+- [ ] Deteksi `EXPLAIN ANALYZE` yang membungkus operasi write (`INSERT`/`UPDATE`/`DELETE`/`MERGE`) sebagai operasi write/destructive.
+- **Lokasi:** `crates/dba-core/src/drivers/safety.rs` (`evaluate_sql_safety`, sekitar baris 120–132)
+- **Dampak:** Di PostgreSQL, `EXPLAIN ANALYZE DELETE FROM ...` benar-benar mengeksekusi `DELETE`, sehingga saat ini bisa melewati Read-Only Mode dan Production Guard.
+
+---
+
+## P2 — Medium / Polish & Engineering Hygiene
+
+- [ ] **Hapus file sisa development dari Git:** Hapus `src-tauri/db_recruitment_dev_dump.sql` (file 0-byte yang ter-commit).
+- [ ] **Hapus plugin `shell` yang tidak digunakan:** Hapus `@tauri-apps/plugin-shell` (`package.json`), `tauri-plugin-shell` (`src-tauri/Cargo.toml`, `src-tauri/src/lib.rs`), dan `"shell:default"` (`src-tauri/capabilities/default.json`) untuk memperkecil attack surface.
+- [ ] **Code-splitting frontend:** Pecah bundle tunggal `1,533 kB` menggunakan `React.lazy` untuk tab/wizard berat (ER Diagram, Chart Dashboard, Data Transfer, Sync Wizard, Import/Export, Automation) guna mempercepat cold start.
+- [ ] **Bersihkan warning Clippy & unused dependency:**
+  - Hapus dependency `anyhow` yang tidak terpakai di `crates/dba-core/Cargo.toml`.
+  - Perbaiki 31 warning `cargo clippy --workspace --all-targets`.
+  - Tambahkan langkah `cargo clippy --workspace --all-targets -- -D warnings` di `.github/workflows/ci.yml`.
+- [ ] **Hindari `Mutex::lock().unwrap()` di storage:** Ganti `.lock().unwrap()` di `crates/dba-core/src/storage/mod.rs` agar lock poisoning ditangani sebagai `DbaError::Storage` (bukan panic).
+- [ ] **Perluas cakupan pengujian:**
+  - Tambahkan integration test untuk 4 engine (PostgreSQL, MySQL, MSSQL, MongoDB) menggunakan container/Docker.
+  - Tambahkan minimal smoke/unit test frontend (Vitest) dan test CLI (`dba-cli`).
+
+---
+
+## Roadmap Rilis yang Disarankan
+
+### Target 1: Rilis Beta / Early Access (`v0.3.0-beta`)
+Fokus pada reliabilitas offline, keamanan dasar, dan stabilitas UI:
+1. Bundle `monaco-editor` lokal (P0 #1)
+2. Aktifkan CSP di `tauri.conf.json` (P0 #2)
+3. Perbaiki Windows SSH askpass (P0 #3)
+4. Tambahkan React `ErrorBoundary` (P1 #7) & ganti `window.prompt()` (P1 #8)
+5. Perbaiki `EXPLAIN ANALYZE` di safety guard (P1 #11)
+6. Hapus `src-tauri/db_recruitment_dev_dump.sql` & plugin `shell` yang tidak terpakai (P2)
+
+### Target 2: Rilis Publik / Production (`v1.0.0`)
+Seluruh item Target 1 ditambah:
+1. Enkripsi `.vault.local` fallback vault (P0 #4)
+2. Bundle `dba-cli` di installer rilis (P0 #5)
+3. Code signing & notarization macOS/Windows (P1 #6)
+4. File `LICENSE` (P1 #9) & Auto-Updater (P1 #10)
+5. Clippy bersih di CI + integration tests lintas-database (P2)
