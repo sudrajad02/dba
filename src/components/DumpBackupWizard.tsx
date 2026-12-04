@@ -342,7 +342,7 @@ export const DumpBackupWizard: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
     if (!targetPath) {
       try {
         const picked = await saveDialog({
-          defaultPath: `${effDb || "backup"}_dump.sql`,
+          defaultPath: `${effDb || "backup"}.sql`,
           filters: [{ name: "SQL", extensions: ["sql"] }],
         });
         if (typeof picked === "string" && picked.trim()) {
@@ -931,7 +931,7 @@ export const DumpBackupWizard: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
                         setDumpPath(e.target.value);
                         if (dumpError) setDumpError(null);
                       }}
-                      placeholder={`/tmp/${effDb || "backup"}_dump.sql`}
+                      placeholder={`/tmp/${effDb || "backup"}.sql`}
                       className="flex-1"
                     />
                     <Button
@@ -942,7 +942,7 @@ export const DumpBackupWizard: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
                       onClick={async () => {
                         try {
                           const p = await saveDialog({
-                            defaultPath: `${effDb || "backup"}_dump.sql`,
+                            defaultPath: `${effDb || "backup"}.sql`,
                             filters: [{ name: "SQL", extensions: ["sql"] }],
                           });
                           if (typeof p === "string" && p.trim()) {

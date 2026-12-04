@@ -55,8 +55,20 @@ export interface CopiedDbObject {
   connectionId: string;
   database: string;
   schema: string | null;
-  object: DatabaseObject;
+  objects: DatabaseObject[];
 }
+
+export const formatCopiedObjectsLabel = (copied: CopiedDbObject): string => {
+  if (copied.objects.length === 1) {
+    return `"${copied.objects[0].name}"`;
+  }
+  const kinds = new Set(copied.objects.map((o) => o.kind));
+  if (kinds.size === 1) {
+    const kindLabel = copied.objects[0].kind.replace("_", " ");
+    return `${copied.objects.length} ${kindLabel}s`;
+  }
+  return `${copied.objects.length} objects`;
+};
 
 export interface WorkbenchTab {
   id: string;
@@ -383,75 +395,90 @@ export const useWorkbenchStore = create<WorkbenchStore>((set, get) => ({
   ) => {
     const state = get();
     const copied = state.copiedObject;
-    if (!copied) return;
+    if (!copied || copied.objects.length === 0) return;
 
     const tgtConn = state.connections.find((c) => c.id === targetConnectionId);
     const srcConn = state.connections.find((c) => c.id === copied.connectionId);
     if (!tgtConn || !srcConn) return;
 
-    const isTable =
-      copied.object.kind === "table" || copied.object.kind === "collection";
     const sameLocation =
       copied.connectionId === targetConnectionId &&
       copied.database === targetDatabase &&
       (copied.schema ?? copied.database) === (targetSchema ?? targetDatabase);
 
-    if (isTable && sameLocation) {
-      const targetName = window.prompt(
-        `Paste "${copied.object.name}" into same database as:`,
-        `${copied.object.name}_copy`
-      );
-      if (!targetName || !targetName.trim()) return;
-      const runPasteDup = async (confirmedProd: boolean) => {
-        try {
-          await api.duplicateTable(
-            targetConnectionId,
-            copied.object.name,
-            targetName.trim(),
-            true,
-            targetDatabase,
-            targetSchema ?? undefined,
-            confirmedProd
-          );
-          state.addLog(
-            "success",
-            `Pasted table "${copied.object.name}" as "${targetName.trim()}"`
-          );
-          await state.loadObjects(
-            targetConnectionId,
-            targetDatabase,
-            targetSchema ?? targetDatabase
-          );
-        } catch (err) {
-          state.addLog("error", `Paste failed: ${formatApiError(err)}`);
+    // Single table/collection pasted into the exact same location -> prompt for duplicate name
+    if (copied.objects.length === 1) {
+      const single = copied.objects[0];
+      const isTable = single.kind === "table" || single.kind === "collection";
+      if (isTable && sameLocation) {
+        const targetName = window.prompt(
+          `Paste "${single.name}" into same database as:`,
+          `${single.name}_copy`
+        );
+        if (!targetName || !targetName.trim()) return;
+        const runPasteDup = async (confirmedProd: boolean) => {
+          try {
+            await api.duplicateTable(
+              targetConnectionId,
+              single.name,
+              targetName.trim(),
+              true,
+              targetDatabase,
+              targetSchema ?? undefined,
+              confirmedProd
+            );
+            state.addLog(
+              "success",
+              `Pasted table "${single.name}" as "${targetName.trim()}"`,
+              undefined,
+              true
+            );
+            await state.loadObjects(
+              targetConnectionId,
+              targetDatabase,
+              targetSchema ?? targetDatabase
+            );
+          } catch (err) {
+            state.addLog("error", `Paste failed: ${formatApiError(err)}`);
+          }
+        };
+        if (tgtConn.environment === "production") {
+          state.openSafetyModal({
+            title: `Paste Table "${single.name}" on PRODUCTION`,
+            warnings: [
+              `Duplicating table "${single.name}" -> "${targetName.trim()}" on PRODUCTION "${tgtConn.name}".`,
+            ],
+            sqlPreview: `-- Paste ${single.name} -> ${targetName.trim()}`,
+            onConfirm: () => {
+              runPasteDup(true);
+            },
+          });
+          return;
         }
-      };
-      const targetConn = state.connections.find((c) => c.id === targetConnectionId);
-      if (targetConn?.environment === "production") {
-        state.openSafetyModal({
-          title: `Paste Table "${copied.object.name}" on PRODUCTION`,
-          warnings: [
-            `Duplicating table "${copied.object.name}" -> "${targetName.trim()}" on PRODUCTION "${targetConn.name}".`,
-          ],
-          sqlPreview: `-- Paste ${copied.object.name} -> ${targetName.trim()}`,
-          onConfirm: () => {
-            runPasteDup(true);
-          },
-        });
+        await runPasteDup(false);
         return;
       }
-      await runPasteDup(false);
-      return;
     }
 
+    const copiedLabel = formatCopiedObjectsLabel(copied);
+
     if (tgtConn.environment === "production" && !confirmedProduction) {
+      const previewList = copied.objects
+        .slice(0, 12)
+        .map((o) => `PASTE ${o.kind.toUpperCase()} ${o.name} -> ${targetDatabase}`)
+        .join("\n");
+      const moreSuffix =
+        copied.objects.length > 12
+          ? `\n-- ... and ${copied.objects.length - 12} more object(s)`
+          : "";
+
       state.openSafetyModal({
-        title: `Paste ${copied.object.kind} "${copied.object.name}" to PRODUCTION`,
+        title: `Paste ${copiedLabel} to PRODUCTION`,
         warnings: [
           `Target connection "${tgtConn.name}" is marked PRODUCTION!`,
-          `Copy ${copied.object.kind} "${copied.object.name}" from ${srcConn.name}/${copied.database} to ${tgtConn.name}/${targetDatabase}.`,
+          `Copy ${copiedLabel} from ${srcConn.name}/${copied.database} to ${tgtConn.name}/${targetDatabase}.`,
         ],
-        sqlPreview: `PASTE ${copied.object.kind.toUpperCase()} ${copied.object.name} -> ${targetDatabase}`,
+        sqlPreview: `${previewList}${moreSuffix}`,
         onConfirm: () => {
           state.pasteCopiedObject(
             targetConnectionId,
@@ -464,60 +491,84 @@ export const useWorkbenchStore = create<WorkbenchStore>((set, get) => ({
       return;
     }
 
-    try {
-      if (!state.connectedIds.has(copied.connectionId)) {
-        await state.connectTo(copied.connectionId);
-      }
-      if (!state.connectedIds.has(targetConnectionId)) {
-        await state.connectTo(targetConnectionId);
-      }
-      const res = await api.runDataTransfer({
-        jobId: `paste-${Date.now()}`,
-        sourceConnectionId: copied.connectionId,
-        sourceDatabase: copied.database,
-        sourceSchema: copied.schema ?? copied.database,
-        targetConnectionId,
-        targetDatabase,
-        targetSchema: targetSchema ?? targetDatabase,
-        tables: isTable
-          ? [
-              {
-                sourceTable: copied.object.name,
-                targetTable: copied.object.name,
-                includeData: true,
-              },
-            ]
-          : [],
-        objects: isTable
-          ? []
-          : [{ name: copied.object.name, kind: copied.object.kind }],
-        mode: "create_if_not_exists",
-        typeMappings: [],
-        batchSize: 250,
-        errorPolicy: "stop_on_error",
-        confirmedProduction,
-      });
+    const tableObjects = copied.objects.filter(
+      (o) => o.kind === "table" || o.kind === "collection"
+    );
+    const nonTableObjects = copied.objects.filter(
+      (o) => o.kind !== "table" && o.kind !== "collection"
+    );
 
-      if (res.ok) {
-        state.addLog(
-          "success",
-          `Pasted ${copied.object.kind} "${copied.object.name}" into ${targetDatabase}`
-        );
-        await state.loadObjects(
+    await state.runActivity(`Pasting ${copiedLabel} into ${targetDatabase}...`, async () => {
+      try {
+        if (!state.connectedIds.has(copied.connectionId)) {
+          await state.connectTo(copied.connectionId);
+        }
+        if (!state.connectedIds.has(targetConnectionId)) {
+          await state.connectTo(targetConnectionId);
+        }
+        const res = await api.runDataTransfer({
+          jobId: `paste-${Date.now()}`,
+          sourceConnectionId: copied.connectionId,
+          sourceDatabase: copied.database,
+          sourceSchema: copied.schema ?? copied.database,
           targetConnectionId,
           targetDatabase,
-          targetSchema ?? targetDatabase
-        );
-      } else {
-        const firstErr =
-          res.tables.find((t) => !t.ok)?.error ??
-          res.objects?.find((o) => !o.ok)?.error ??
-          res.summary;
-        state.addLog("error", `Paste failed: ${firstErr}`);
+          targetSchema: targetSchema ?? targetDatabase,
+          tables: tableObjects.map((o) => ({
+            sourceTable: o.name,
+            targetTable: sameLocation ? `${o.name}_copy` : o.name,
+            includeData: true,
+          })),
+          objects: nonTableObjects.map((o) => ({ name: o.name, kind: o.kind })),
+          mode: "create_if_not_exists",
+          typeMappings: [],
+          batchSize: 250,
+          errorPolicy: copied.objects.length > 1 ? "skip_and_log" : "stop_on_error",
+          confirmedProduction,
+        });
+
+        const okTables = res.tables.filter((t) => t.ok).length;
+        const okObjects = (res.objects ?? []).filter((o) => o.ok).length;
+        const totalOk = okTables + okObjects;
+        const failedItems = [
+          ...res.tables.filter((t) => !t.ok).map((t) => `${t.sourceTable}: ${t.error ?? "failed"}`),
+          ...(res.objects ?? [])
+            .filter((o) => !o.ok)
+            .map((o) => `${o.name}: ${o.error ?? "failed"}`),
+        ];
+
+        if (res.ok) {
+          state.addLog(
+            "success",
+            `Pasted ${copiedLabel} into ${targetDatabase}`,
+            undefined,
+            true
+          );
+          await state.loadObjects(
+            targetConnectionId,
+            targetDatabase,
+            targetSchema ?? targetDatabase
+          );
+        } else if (totalOk > 0) {
+          state.addLog(
+            "warn",
+            `Pasted ${totalOk}/${copied.objects.length} objects into ${targetDatabase} (${failedItems.length} failed: ${failedItems[0]})`,
+            failedItems.join("\n"),
+            true
+          );
+          await state.loadObjects(
+            targetConnectionId,
+            targetDatabase,
+            targetSchema ?? targetDatabase
+          );
+        } else {
+          const firstErr = failedItems[0] ?? res.summary;
+          state.addLog("error", `Paste failed: ${firstErr}`, failedItems.join("\n"));
+        }
+      } catch (err) {
+        state.addLog("error", `Paste failed: ${formatApiError(err)}`);
       }
-    } catch (err) {
-      state.addLog("error", `Paste failed: ${formatApiError(err)}`);
-    }
+    });
   },
 
   tabs: [

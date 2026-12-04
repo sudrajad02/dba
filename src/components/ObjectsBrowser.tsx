@@ -37,7 +37,7 @@ import {
   formatSavedQueryFilename,
   isMongoSavedQuery,
 } from "../lib/savedQueries";
-import { useWorkbenchStore } from "../store/useWorkbenchStore";
+import { formatCopiedObjectsLabel, useWorkbenchStore } from "../store/useWorkbenchStore";
 import { ContextMenu } from "./ContextMenu";
 import { EngineIcon } from "./EngineIcon";
 import { InputPromptModal } from "./InputPromptModal";
@@ -45,6 +45,8 @@ import { SaveQueryModal } from "./SaveQueryModal";
 import type { ConnectionProfile, DatabaseObject, DbEngine, ObjectKind, SavedQuery } from "../types/dba";
 
 type SortKey = "name" | "kind" | "rowEstimate" | "comment";
+
+const objSelectionKey = (obj: DatabaseObject) => `${obj.kind}::${obj.name}`;
 
 type BrowserCtxMenu =
   | { x: number; y: number; type: "object"; object: DatabaseObject }
@@ -85,7 +87,9 @@ export const ObjectsBrowser: React.FC = () => {
   const [search, setSearch] = useState("");
   const [sortKey, setSortKey] = useState<SortKey>("name");
   const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
-  const [selectedName, setSelectedName] = useState<string | null>(null);
+  const [selectedKeys, setSelectedKeys] = useState<Set<string>>(new Set());
+  const [activeKey, setActiveKey] = useState<string | null>(null);
+  const [anchorKey, setAnchorKey] = useState<string | null>(null);
   const [selectedConnectionId, setSelectedConnectionId] = useState<string | null>(null);
   const [selectedQueryPath, setSelectedQueryPath] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
@@ -101,6 +105,8 @@ export const ObjectsBrowser: React.FC = () => {
   } | null>(null);
   const listContainerRef = useRef<HTMLDivElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const dragSelectAnchorIdxRef = useRef<number | null>(null);
+  const isDragSelectingRef = useRef(false);
 
   const conn = connections.find((c) => c.id === browserContext.connectionId);
   const objKey =
@@ -161,7 +167,37 @@ export const ObjectsBrowser: React.FC = () => {
     });
   }, [objKey, objectsByKey, browserContext.category, search, sortKey, sortDir]);
 
-  const selectedObj = objects.find((o) => o.name === selectedName) ?? null;
+  const selectedObjects = useMemo(
+    () => objects.filter((o) => selectedKeys.has(objSelectionKey(o))),
+    [objects, selectedKeys]
+  );
+
+  const selectedObj = useMemo(() => {
+    if (activeKey) {
+      const active = objects.find((o) => objSelectionKey(o) === activeKey);
+      if (active && selectedKeys.has(activeKey)) return active;
+    }
+    return selectedObjects[0] ?? null;
+  }, [objects, activeKey, selectedKeys, selectedObjects]);
+
+  // Clear selection when switching connection / database / schema / category
+  useEffect(() => {
+    setSelectedKeys(new Set());
+    setActiveKey(null);
+    setAnchorKey(null);
+    isDragSelectingRef.current = false;
+    dragSelectAnchorIdxRef.current = null;
+  }, [objKey, browserContext.category]);
+
+  // End mouse drag-selection on global mouseup
+  useEffect(() => {
+    const onMouseUp = () => {
+      isDragSelectingRef.current = false;
+      dragSelectAnchorIdxRef.current = null;
+    };
+    window.addEventListener("mouseup", onMouseUp);
+    return () => window.removeEventListener("mouseup", onMouseUp);
+  }, []);
 
   const dbSavedQueries = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -329,8 +365,52 @@ export const ObjectsBrowser: React.FC = () => {
     }
   };
 
-  const handleSelectObject = (obj: DatabaseObject) => {
-    setSelectedName(obj.name);
+  const selectRangeByIndex = (fromIdx: number, toIdx: number, additive = false) => {
+    const start = Math.max(0, Math.min(fromIdx, toIdx));
+    const end = Math.min(objects.length - 1, Math.max(fromIdx, toIdx));
+    setSelectedKeys((prev) => {
+      const next = additive ? new Set(prev) : new Set<string>();
+      for (let i = start; i <= end; i++) {
+        const item = objects[i];
+        if (item) next.add(objSelectionKey(item));
+      }
+      return next;
+    });
+  };
+
+  const handleSelectObject = (
+    obj: DatabaseObject,
+    idx?: number,
+    e?: { shiftKey?: boolean; ctrlKey?: boolean; metaKey?: boolean }
+  ) => {
+    const key = objSelectionKey(obj);
+    const resolvedIdx = idx ?? objects.findIndex((o) => objSelectionKey(o) === key);
+
+    if (e?.shiftKey && resolvedIdx >= 0) {
+      const anchorIdx = anchorKey
+        ? objects.findIndex((o) => objSelectionKey(o) === anchorKey)
+        : activeKey
+        ? objects.findIndex((o) => objSelectionKey(o) === activeKey)
+        : 0;
+      const startIdx = anchorIdx >= 0 ? anchorIdx : 0;
+      selectRangeByIndex(startIdx, resolvedIdx, Boolean(e.ctrlKey || e.metaKey));
+      setActiveKey(key);
+      if (!anchorKey) setAnchorKey(objects[startIdx] ? objSelectionKey(objects[startIdx]) : key);
+    } else if (e?.ctrlKey || e?.metaKey) {
+      setSelectedKeys((prev) => {
+        const next = new Set(prev);
+        if (next.has(key)) next.delete(key);
+        else next.add(key);
+        return next;
+      });
+      setActiveKey(key);
+      setAnchorKey(key);
+    } else {
+      setSelectedKeys(new Set([key]));
+      setActiveKey(key);
+      setAnchorKey(key);
+    }
+
     if (conn && browserContext.database) {
       inspectDatabaseObject(
         conn.id,
@@ -338,6 +418,26 @@ export const ObjectsBrowser: React.FC = () => {
         browserContext.schema ?? undefined,
         obj
       );
+    }
+  };
+
+  const handleRowMouseDown = (idx: number, e: React.MouseEvent) => {
+    if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest("input, button")) return;
+    dragSelectAnchorIdxRef.current = idx;
+    isDragSelectingRef.current = true;
+  };
+
+  const handleRowMouseEnter = (obj: DatabaseObject, idx: number, e: React.MouseEvent) => {
+    if (!isDragSelectingRef.current || (e.buttons & 1) === 0) return;
+    const anchorIdx = dragSelectAnchorIdxRef.current;
+    if (anchorIdx === null) return;
+    selectRangeByIndex(anchorIdx, idx, false);
+    const key = objSelectionKey(obj);
+    setActiveKey(key);
+    if (objects[anchorIdx]) {
+      setAnchorKey(objSelectionKey(objects[anchorIdx]));
     }
   };
 
@@ -510,35 +610,91 @@ export const ObjectsBrowser: React.FC = () => {
     });
   };
 
-  const handleDeleteObject = (obj: DatabaseObject) => {
-    if (!conn || !browserContext.database) return;
+  const handleDeleteObjects = (targets: DatabaseObject[]) => {
+    if (!conn || !browserContext.database || targets.length === 0) return;
+    if (targets.length === 1) {
+      const obj = targets[0];
+      openSafetyModal({
+        title: `Drop ${obj.kind} "${obj.name}"`,
+        warnings: [
+          `Permanently drop ${obj.kind.toUpperCase()} "${obj.name}"?`,
+          ...(conn.environment === "production"
+            ? [`Target connection "${conn.name}" is PRODUCTION!`]
+            : []),
+        ],
+        sqlPreview: `DROP ${obj.kind.toUpperCase()} ${
+          browserContext.schema ? `${browserContext.schema}.` : ""
+        }${obj.name};`,
+        onConfirm: async () => {
+          await runActivity(`Dropping ${obj.kind} "${obj.name}"...`, async () => {
+            try {
+              await api.dropObject(
+                conn.id,
+                obj.name,
+                obj.kind,
+                true,
+                browserContext.database ?? undefined,
+                browserContext.schema ?? undefined
+              );
+              addLog("warn", `Dropped ${obj.kind} ${obj.name}`, undefined, true);
+              setSelectedKeys(new Set());
+              await handleRefresh();
+            } catch (err) {
+              addLog("error", formatApiError(err));
+            }
+          });
+        },
+      });
+      return;
+    }
+
+    const prefix = browserContext.schema ? `${browserContext.schema}.` : "";
+    const previewLines = targets
+      .slice(0, 15)
+      .map((o) => `DROP ${o.kind.toUpperCase()} ${prefix}${o.name};`);
+    if (targets.length > 15) {
+      previewLines.push(`-- ... and ${targets.length - 15} more object(s)`);
+    }
+
     openSafetyModal({
-      title: `Drop ${obj.kind} "${obj.name}"`,
+      title: `Drop ${targets.length} Objects`,
       warnings: [
-        `Permanently drop ${obj.kind.toUpperCase()} "${obj.name}"?`,
+        `Permanently drop ${targets.length} selected objects from "${browserContext.database}"?`,
         ...(conn.environment === "production"
           ? [`Target connection "${conn.name}" is PRODUCTION!`]
           : []),
       ],
-      sqlPreview: `DROP ${obj.kind.toUpperCase()} ${
-        browserContext.schema ? `${browserContext.schema}.` : ""
-      }${obj.name};`,
+      sqlPreview: previewLines.join("\n"),
       onConfirm: async () => {
-        await runActivity(`Dropping ${obj.kind} "${obj.name}"...`, async () => {
-          try {
-            await api.dropObject(
-              conn.id,
-              obj.name,
-              obj.kind,
-              true,
-              browserContext.database ?? undefined,
-              browserContext.schema ?? undefined
-            );
-            addLog("warn", `Dropped ${obj.kind} ${obj.name}`, undefined, true);
-            await handleRefresh();
-          } catch (err) {
-            addLog("error", formatApiError(err));
+        await runActivity(`Dropping ${targets.length} objects...`, async () => {
+          let dropped = 0;
+          const errors: string[] = [];
+          for (const obj of targets) {
+            try {
+              await api.dropObject(
+                conn.id,
+                obj.name,
+                obj.kind,
+                true,
+                browserContext.database ?? undefined,
+                browserContext.schema ?? undefined
+              );
+              dropped++;
+            } catch (err) {
+              errors.push(`${obj.name}: ${formatApiError(err)}`);
+            }
           }
+          if (errors.length === 0) {
+            addLog("warn", `Dropped ${dropped} objects`, undefined, true);
+          } else {
+            addLog(
+              "error",
+              `Dropped ${dropped}/${targets.length} objects (${errors.length} failed: ${errors[0]})`,
+              errors.join("\n")
+            );
+          }
+          setSelectedKeys(new Set());
+          await handleRefresh();
         });
       },
     });
@@ -560,7 +716,10 @@ export const ObjectsBrowser: React.FC = () => {
             confirmedProd
           );
           addLog("success", `Renamed "${promptModal.tableName}" to "${value}"`, undefined, true);
-          setSelectedName(value);
+          const renamedKey = `${conn.engine === "mongodb" ? "collection" : "table"}::${value}`;
+          setSelectedKeys(new Set([renamedKey]));
+          setActiveKey(renamedKey);
+          setAnchorKey(renamedKey);
           await loadObjects(conn.id, db, sc ?? db);
         });
       };
@@ -619,17 +778,21 @@ export const ObjectsBrowser: React.FC = () => {
     }
   };
 
-  const handleCopyObject = (obj: DatabaseObject) => {
-    if (!conn || !browserContext.database) return;
-    setCopiedObject({
+  const handleCopyObjects = (targets: DatabaseObject[]) => {
+    if (!conn || !browserContext.database || targets.length === 0) return;
+    const payload = {
       connectionId: conn.id,
       database: browserContext.database,
       schema: browserContext.schema ?? browserContext.database,
-      object: obj,
-    });
+      objects: targets,
+    };
+    setCopiedObject(payload);
+    const label = formatCopiedObjectsLabel(payload);
     addLog(
       "info",
-      `Copied ${obj.kind} "${obj.name}" — switch to any target DB and click Paste (Ctrl+V)`
+      `Copied ${label} — switch to any target DB and click Paste (Ctrl+V)`,
+      undefined,
+      true
     );
   };
 
@@ -647,15 +810,29 @@ export const ObjectsBrowser: React.FC = () => {
     }
   };
 
-  const handleCopyDdl = async (obj: DatabaseObject) => {
-    if (!conn || !browserContext.database) return;
-    try {
+  const handleCopyNames = async (targets: DatabaseObject[]) => {
+    if (targets.length === 0) return;
+    const text = targets.map((o) => o.name).join("\n");
+    await navigator.clipboard.writeText(text);
+    addLog(
+      "info",
+      targets.length === 1
+        ? `Copied name "${targets[0].name}"`
+        : `Copied ${targets.length} object names`,
+      undefined,
+      true
+    );
+  };
+
+  const handleCopyDdls = async (targets: DatabaseObject[]) => {
+    if (!conn || !browserContext.database || targets.length === 0) return;
+    const fetchSingleDdl = async (obj: DatabaseObject): Promise<string | null> => {
       let ddl: string | null = null;
       if (obj.kind === "table") {
         const meta = await api.getTableMetadata(
           conn.id,
           obj.name,
-          browserContext.database,
+          browserContext.database!,
           browserContext.schema ?? undefined
         );
         ddl = meta.ddl ?? null;
@@ -665,14 +842,55 @@ export const ObjectsBrowser: React.FC = () => {
           conn.id,
           obj.name,
           obj.kind,
-          browserContext.database,
+          browserContext.database!,
           browserContext.schema ?? undefined
         );
       }
-      if (ddl) {
-        await navigator.clipboard.writeText(ddl);
-        addLog("success", `Copied DDL for ${obj.kind} "${obj.name}"`, undefined, true);
+      return ddl;
+    };
+
+    try {
+      if (targets.length === 1) {
+        const ddl = await fetchSingleDdl(targets[0]);
+        if (ddl) {
+          await navigator.clipboard.writeText(ddl);
+          addLog(
+            "success",
+            `Copied DDL for ${targets[0].kind} "${targets[0].name}"`,
+            undefined,
+            true
+          );
+        }
+        return;
       }
+
+      await runActivity(`Fetching DDL for ${targets.length} objects...`, async () => {
+        const chunks: string[] = [];
+        const errors: string[] = [];
+        for (const obj of targets) {
+          try {
+            const ddl = await fetchSingleDdl(obj);
+            if (ddl) {
+              chunks.push(`-- ${obj.kind.toUpperCase()}: ${obj.name}\n${ddl.trim()}`);
+            }
+          } catch (err) {
+            errors.push(`${obj.name}: ${formatApiError(err)}`);
+          }
+        }
+        if (chunks.length > 0) {
+          await navigator.clipboard.writeText(chunks.join("\n\n"));
+          addLog(
+            errors.length > 0 ? "warn" : "success",
+            errors.length > 0
+              ? `Copied DDL for ${chunks.length}/${targets.length} objects (${errors.length} failed)`
+              : `Copied DDL for ${chunks.length} objects`,
+            errors.length > 0 ? errors.join("\n") : undefined,
+            true
+          );
+        } else {
+          addLog("error", `Failed to copy DDL: ${errors[0] ?? "No DDL returned"}`);
+        }
+      });
     } catch (err) {
       addLog("error", formatApiError(err));
     }
@@ -729,9 +947,31 @@ export const ObjectsBrowser: React.FC = () => {
         handleRefresh();
         return;
       }
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "c" && selectedObj) {
+      if (
+        (e.ctrlKey || e.metaKey) &&
+        e.key.toLowerCase() === "a" &&
+        objects.length > 0 &&
+        browserContext.category !== "query"
+      ) {
         e.preventDefault();
-        handleCopyObject(selectedObj);
+        setSelectedKeys(new Set(objects.map((o) => objSelectionKey(o))));
+        if (!activeKey && objects[0]) {
+          const firstKey = objSelectionKey(objects[0]);
+          setActiveKey(firstKey);
+          setAnchorKey(firstKey);
+        }
+        return;
+      }
+      if (e.key === "Escape" && selectedKeys.size > 0) {
+        e.preventDefault();
+        setSelectedKeys(new Set());
+        setActiveKey(null);
+        setAnchorKey(null);
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "c" && selectedObjects.length > 0) {
+        e.preventDefault();
+        handleCopyObjects(selectedObjects);
         return;
       }
       if (
@@ -748,8 +988,8 @@ export const ObjectsBrowser: React.FC = () => {
 
       if (objects.length === 0 || browserContext.category === "query") return;
 
-      const currentIdx = selectedName
-        ? objects.findIndex((o) => o.name === selectedName)
+      const currentIdx = activeKey
+        ? objects.findIndex((o) => objSelectionKey(o) === activeKey)
         : -1;
       let nextIdx: number | null = null;
 
@@ -761,7 +1001,7 @@ export const ObjectsBrowser: React.FC = () => {
         nextIdx = 0;
       } else if (e.key === "End") {
         nextIdx = objects.length - 1;
-      } else if (e.key === "Enter" && selectedObj) {
+      } else if (e.key === "Enter" && selectedObj && selectedObjects.length === 1) {
         e.preventDefault();
         handleOpenObject(selectedObj);
         return;
@@ -769,7 +1009,7 @@ export const ObjectsBrowser: React.FC = () => {
 
       if (nextIdx !== null && objects[nextIdx]) {
         e.preventDefault();
-        handleSelectObject(objects[nextIdx]);
+        handleSelectObject(objects[nextIdx], nextIdx, { shiftKey: e.shiftKey });
         const container = listContainerRef.current;
         const el = container?.querySelector(`[data-obj-index="${nextIdx}"]`);
         if (container && el instanceof HTMLElement) {
@@ -794,7 +1034,10 @@ export const ObjectsBrowser: React.FC = () => {
     queryModal,
     promptModal,
     objects,
-    selectedName,
+    selectedKeys,
+    activeKey,
+    anchorKey,
+    selectedObjects,
     selectedObj,
     copiedObject,
     conn?.id,
@@ -1213,20 +1456,25 @@ export const ObjectsBrowser: React.FC = () => {
               )}
 
               <button
-                disabled={!selectedObj}
-                onClick={() => selectedObj && handleCopyObject(selectedObj)}
-                title="Copy selected object (Ctrl+C)"
+                disabled={selectedObjects.length === 0}
+                onClick={() => handleCopyObjects(selectedObjects)}
+                title={
+                  selectedObjects.length > 1
+                    ? `Copy ${selectedObjects.length} selected objects (Ctrl+C)`
+                    : "Copy selected object (Ctrl+C)"
+                }
                 className="h-7 px-2.5 rounded hover:bg-[var(--surface-hover)] disabled:opacity-35 flex items-center gap-1.5 cursor-pointer"
               >
-                <Copy className="w-3.5 h-3.5 text-teal-400" /> Copy
+                <Copy className="w-3.5 h-3.5 text-teal-400" />
+                {selectedObjects.length > 1 ? `Copy (${selectedObjects.length})` : "Copy"}
               </button>
               <button
                 disabled={!copiedObject || pasting}
                 onClick={handlePasteObject}
                 title={
                   copiedObject
-                    ? `Paste ${copiedObject.object.kind} "${copiedObject.object.name}" into ${browserContext.database} (Ctrl+V)`
-                    : "Copy an object first to paste here"
+                    ? `Paste ${formatCopiedObjectsLabel(copiedObject)} into ${browserContext.database} (Ctrl+V)`
+                    : "Copy one or more objects first to paste here"
                 }
                 className="h-7 px-2.5 rounded hover:bg-[var(--surface-hover)] disabled:opacity-35 flex items-center gap-1.5 cursor-pointer"
               >
@@ -1234,24 +1482,30 @@ export const ObjectsBrowser: React.FC = () => {
                 {pasting
                   ? "Pasting..."
                   : copiedObject
-                  ? `Paste (${copiedObject.object.name})`
+                  ? `Paste (${formatCopiedObjectsLabel(copiedObject)})`
                   : "Paste"}
               </button>
               {conn.engine !== "mongodb" && (
                 <button
-                  disabled={!selectedObj}
-                  onClick={() => selectedObj && handleCopyDdl(selectedObj)}
+                  disabled={selectedObjects.length === 0}
+                  onClick={() => handleCopyDdls(selectedObjects)}
                   className="h-7 px-2.5 rounded hover:bg-[var(--surface-hover)] disabled:opacity-35 flex items-center gap-1.5 cursor-pointer"
                 >
-                  <Copy className="w-3.5 h-3.5" /> Copy DDL
+                  <Copy className="w-3.5 h-3.5" />
+                  {selectedObjects.length > 1
+                    ? `Copy DDL (${selectedObjects.length})`
+                    : "Copy DDL"}
                 </button>
               )}
               <button
-                disabled={!selectedObj}
-                onClick={() => selectedObj && handleDeleteObject(selectedObj)}
+                disabled={selectedObjects.length === 0}
+                onClick={() => handleDeleteObjects(selectedObjects)}
                 className="h-7 px-2.5 rounded hover:bg-red-500/15 text-red-400 disabled:opacity-35 flex items-center gap-1.5 cursor-pointer"
               >
-                <Trash2 className="w-3.5 h-3.5" /> Delete
+                <Trash2 className="w-3.5 h-3.5" />
+                {selectedObjects.length > 1
+                  ? `Delete (${selectedObjects.length})`
+                  : "Delete"}
               </button>
               <button
                 onClick={handleRefresh}
@@ -1494,17 +1748,22 @@ export const ObjectsBrowser: React.FC = () => {
             </thead>
             <tbody>
               {objects.map((obj, idx) => {
-                const isSelected = obj.name === selectedName;
+                const key = objSelectionKey(obj);
+                const isSelected = selectedKeys.has(key);
                 return (
                   <tr
                     key={`${obj.kind}-${obj.name}`}
                     data-obj-index={idx}
-                    onClick={() => handleSelectObject(obj)}
+                    onMouseDown={(e) => handleRowMouseDown(idx, e)}
+                    onMouseEnter={(e) => handleRowMouseEnter(obj, idx, e)}
+                    onClick={(e) => handleSelectObject(obj, idx, e)}
                     onDoubleClick={() => handleOpenObject(obj)}
                     onContextMenu={(e) => {
                       e.preventDefault();
                       e.stopPropagation();
-                      handleSelectObject(obj);
+                      if (!selectedKeys.has(key)) {
+                        handleSelectObject(obj, idx);
+                      }
                       setCtxMenu({ x: e.clientX, y: e.clientY, type: "object", object: obj });
                     }}
                     className={`h-[26px] border-b border-[var(--border-subtle)]/60 cursor-pointer select-none transition-colors ${
@@ -1536,17 +1795,22 @@ export const ObjectsBrowser: React.FC = () => {
         ) : (
           <div className="p-3 grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-2">
             {objects.map((obj, idx) => {
-              const isSelected = obj.name === selectedName;
+              const key = objSelectionKey(obj);
+              const isSelected = selectedKeys.has(key);
               return (
                 <div
                   key={`${obj.kind}-${obj.name}`}
                   data-obj-index={idx}
-                  onClick={() => handleSelectObject(obj)}
+                  onMouseDown={(e) => handleRowMouseDown(idx, e)}
+                  onMouseEnter={(e) => handleRowMouseEnter(obj, idx, e)}
+                  onClick={(e) => handleSelectObject(obj, idx, e)}
                   onDoubleClick={() => handleOpenObject(obj)}
                   onContextMenu={(e) => {
                     e.preventDefault();
                     e.stopPropagation();
-                    handleSelectObject(obj);
+                    if (!selectedKeys.has(key)) {
+                      handleSelectObject(obj, idx);
+                    }
                     setCtxMenu({ x: e.clientX, y: e.clientY, type: "object", object: obj });
                   }}
                   className={`p-3 rounded-[var(--radius-md)] border flex flex-col items-center text-center gap-1.5 cursor-pointer select-none transition-colors ${
@@ -1567,22 +1831,42 @@ export const ObjectsBrowser: React.FC = () => {
       </div>
 
       {/* Footer Status Bar */}
-      <div className="px-3 py-1 border-t border-[var(--border-subtle)] bg-[var(--surface-panel)] text-[0.74rem] text-zinc-500 flex items-center justify-between">
-        <span>
-          {cat === "query"
-            ? `${dbSavedQueries.length} saved quer${dbSavedQueries.length === 1 ? "y" : "ies"} in ${browserContext.database}`
-            : `${objects.length} ${cat}(s) in ${browserContext.database}${
-                browserContext.schema && browserContext.schema !== browserContext.database
-                  ? `.${browserContext.schema}`
-                  : ""
-              }`}
+      <div className="px-3 py-1 border-t border-[var(--border-subtle)] bg-[var(--surface-panel)] text-[0.74rem] text-zinc-500 flex items-center justify-between gap-3">
+        <span className="flex items-center gap-2">
+          <span>
+            {cat === "query"
+              ? `${dbSavedQueries.length} saved quer${dbSavedQueries.length === 1 ? "y" : "ies"} in ${browserContext.database}`
+              : `${objects.length} ${cat}(s) in ${browserContext.database}${
+                  browserContext.schema && browserContext.schema !== browserContext.database
+                    ? `.${browserContext.schema}`
+                    : ""
+                }`}
+          </span>
+          {cat !== "query" && selectedObjects.length > 0 && (
+            <span className="inline-flex items-center gap-1.5 px-1.5 py-0.5 rounded bg-[var(--accent-subtle)] text-[var(--accent-text)] font-medium tabular-nums">
+              {selectedObjects.length} selected
+              {selectedObjects.length > 1 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedKeys(new Set());
+                    setActiveKey(null);
+                    setAnchorKey(null);
+                  }}
+                  className="hover:underline text-[0.68rem] opacity-80 cursor-pointer"
+                >
+                  Clear
+                </button>
+              )}
+            </span>
+          )}
         </span>
-        <span>
+        <span className="truncate">
           {cat === "query"
             ? selectedSavedQuery
               ? `Selected: ${formatSavedQueryFilename(selectedSavedQuery)} • Double-click to open • Right-click for actions`
               : "Double-click to open • Right-click to rename, duplicate, or delete"
-            : "Double-click to open • Single-click to inspect • Right-click for actions"}
+            : "Drag, Shift+Click, or Ctrl+Click to multi-select • Ctrl+A select all • Ctrl+C / Ctrl+V copy & paste"}
         </span>
       </div>
 
@@ -1722,7 +2006,8 @@ export const ObjectsBrowser: React.FC = () => {
                   }}
                   className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-[var(--surface-hover)] cursor-pointer"
                 >
-                  <ClipboardPaste className="w-3.5 h-3.5 text-emerald-400" /> Paste "{copiedObject.object.name}"
+                  <ClipboardPaste className="w-3.5 h-3.5 text-emerald-400" /> Paste{" "}
+                  {formatCopiedObjectsLabel(copiedObject)}
                 </button>
               )}
               <div className="my-1 border-t border-[var(--border-subtle)]" />
@@ -1740,6 +2025,72 @@ export const ObjectsBrowser: React.FC = () => {
 
           {ctxMenu.type === "object" && (() => {
             const obj = ctxMenu.object;
+            const multiTargets =
+              selectedKeys.has(objSelectionKey(obj)) && selectedObjects.length > 1
+                ? selectedObjects
+                : null;
+
+            if (multiTargets) {
+              return (
+                <>
+                  <div className="px-3 py-1 text-[0.7rem] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+                    {multiTargets.length} Objects Selected
+                  </div>
+                  <button
+                    onClick={() => {
+                      handleCopyObjects(multiTargets);
+                      setCtxMenu(null);
+                    }}
+                    className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-[var(--surface-hover)] cursor-pointer"
+                  >
+                    <Copy className="w-3.5 h-3.5 text-teal-400" /> Copy {multiTargets.length} Objects
+                  </button>
+                  {copiedObject && (
+                    <button
+                      onClick={() => {
+                        handlePasteObject();
+                        setCtxMenu(null);
+                      }}
+                      className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-[var(--surface-hover)] cursor-pointer"
+                    >
+                      <ClipboardPaste className="w-3.5 h-3.5 text-emerald-400" /> Paste{" "}
+                      {formatCopiedObjectsLabel(copiedObject)}
+                    </button>
+                  )}
+                  <button
+                    onClick={() => {
+                      handleCopyNames(multiTargets);
+                      setCtxMenu(null);
+                    }}
+                    className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-[var(--surface-hover)] cursor-pointer"
+                  >
+                    <Copy className="w-3.5 h-3.5 text-zinc-400" /> Copy {multiTargets.length} Names
+                  </button>
+                  {conn.engine !== "mongodb" && (
+                    <button
+                      onClick={() => {
+                        handleCopyDdls(multiTargets);
+                        setCtxMenu(null);
+                      }}
+                      className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-[var(--surface-hover)] cursor-pointer"
+                    >
+                      <Copy className="w-3.5 h-3.5" /> Copy {multiTargets.length} DDLs
+                    </button>
+                  )}
+                  <div className="my-1 border-t border-[var(--border-subtle)]" />
+                  <button
+                    onClick={() => {
+                      handleDeleteObjects(multiTargets);
+                      setCtxMenu(null);
+                    }}
+                    className="w-full px-3 py-1.5 text-left flex items-center gap-2 text-red-500 hover:bg-red-500/10 cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" /> Drop {multiTargets.length} Objects
+                  </button>
+                </>
+              );
+            }
+
             const isTableLike = obj.kind === "table" || obj.kind === "collection";
             const isViewLike = obj.kind === "view" || obj.kind === "materialized_view";
             const isRoutine = obj.kind === "function" || obj.kind === "procedure";
@@ -1969,7 +2320,7 @@ export const ObjectsBrowser: React.FC = () => {
                 <div className="my-1 border-t border-[var(--border-subtle)]" />
                 <button
                   onClick={() => {
-                    handleCopyObject(obj);
+                    handleCopyObjects([obj]);
                     setCtxMenu(null);
                   }}
                   className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-[var(--surface-hover)] cursor-pointer"
@@ -1984,13 +2335,13 @@ export const ObjectsBrowser: React.FC = () => {
                     }}
                     className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-[var(--surface-hover)] cursor-pointer"
                   >
-                    <ClipboardPaste className="w-3.5 h-3.5 text-emerald-400" /> Paste "{copiedObject.object.name}"
+                    <ClipboardPaste className="w-3.5 h-3.5 text-emerald-400" /> Paste{" "}
+                    {formatCopiedObjectsLabel(copiedObject)}
                   </button>
                 )}
                 <button
                   onClick={async () => {
-                    await navigator.clipboard.writeText(obj.name);
-                    addLog("info", `Copied name "${obj.name}"`, undefined, true);
+                    await handleCopyNames([obj]);
                     setCtxMenu(null);
                   }}
                   className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-[var(--surface-hover)] cursor-pointer"
@@ -2000,7 +2351,7 @@ export const ObjectsBrowser: React.FC = () => {
                 {conn.engine !== "mongodb" && (
                   <button
                     onClick={() => {
-                      handleCopyDdl(obj);
+                      handleCopyDdls([obj]);
                       setCtxMenu(null);
                     }}
                     className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-[var(--surface-hover)] cursor-pointer"
@@ -2011,7 +2362,7 @@ export const ObjectsBrowser: React.FC = () => {
                 <div className="my-1 border-t border-[var(--border-subtle)]" />
                 <button
                   onClick={() => {
-                    handleDeleteObject(obj);
+                    handleDeleteObjects([obj]);
                     setCtxMenu(null);
                   }}
                   className="w-full px-3 py-1.5 text-left flex items-center gap-2 text-red-500 hover:bg-red-500/10 cursor-pointer"

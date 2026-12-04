@@ -38,7 +38,11 @@ import {
   formatSavedQueryFilename,
   isMongoSavedQuery,
 } from "../lib/savedQueries";
-import { useWorkbenchStore, type BrowserContext } from "../store/useWorkbenchStore";
+import {
+  formatCopiedObjectsLabel,
+  useWorkbenchStore,
+  type BrowserContext,
+} from "../store/useWorkbenchStore";
 import { ContextMenu } from "./ContextMenu";
 import { EngineIcon } from "./EngineIcon";
 import { InputPromptModal } from "./InputPromptModal";
@@ -237,7 +241,32 @@ export const ObjectExplorer: React.FC = () => {
   }, []);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [selectedNodeKey, setSelectedNodeKey] = useState<string | null>(null);
+  const [selectedObjScope, setSelectedObjScope] = useState<{
+    connectionId: string;
+    database: string;
+    schema: string;
+    objKey: string;
+  } | null>(null);
+  const [selectedObjKeys, setSelectedObjKeys] = useState<Set<string>>(new Set());
+  const [anchorObjKey, setAnchorObjKey] = useState<string | null>(null);
+  const sidebarDragRef = useRef<{
+    catKey: string;
+    objKey: string;
+    connectionId: string;
+    database: string;
+    schema: string;
+    items: DatabaseObject[];
+    anchorIdx: number;
+  } | null>(null);
   const [loadingKeys, setLoadingKeys] = useState<Set<string>>(new Set());
+
+  useEffect(() => {
+    const onMouseUp = () => {
+      sidebarDragRef.current = null;
+    };
+    window.addEventListener("mouseup", onMouseUp);
+    return () => window.removeEventListener("mouseup", onMouseUp);
+  }, []);
   const [ctxMenu, setCtxMenu] = useState<ContextMenuState | null>(null);
   const [queryModal, setQueryModal] = useState<{
     mode: "rename" | "duplicate";
@@ -783,6 +812,98 @@ export const ObjectExplorer: React.FC = () => {
     return groups;
   }, [connections, filter, connectedIds]);
 
+  const handleCopyMultipleDdls = async (
+    conn: ConnectionProfile,
+    db: string,
+    sc: string | undefined,
+    targets: DatabaseObject[]
+  ) => {
+    await runActivity(`Fetching DDL for ${targets.length} objects...`, async () => {
+      const chunks: string[] = [];
+      const errors: string[] = [];
+      for (const obj of targets) {
+        try {
+          let ddl: string | null = null;
+          if (obj.kind === "table") {
+            const meta = await api.getTableMetadata(conn.id, obj.name, db, sc);
+            ddl = meta.ddl ?? null;
+          }
+          if (!ddl) {
+            ddl = await api.getObjectDdl(conn.id, obj.name, obj.kind, db, sc);
+          }
+          if (ddl) {
+            chunks.push(`-- ${obj.kind.toUpperCase()}: ${obj.name}\n${ddl.trim()}`);
+          }
+        } catch (err) {
+          errors.push(`${obj.name}: ${formatApiError(err)}`);
+        }
+      }
+      if (chunks.length > 0) {
+        await navigator.clipboard.writeText(chunks.join("\n\n"));
+        addLog(
+          errors.length > 0 ? "warn" : "success",
+          errors.length > 0
+            ? `Copied DDL for ${chunks.length}/${targets.length} objects (${errors.length} failed)`
+            : `Copied DDL for ${chunks.length} objects`,
+          errors.length > 0 ? errors.join("\n") : undefined,
+          true
+        );
+      } else {
+        addLog("error", `Failed to copy DDL: ${errors[0] ?? "No DDL returned"}`);
+      }
+    });
+  };
+
+  const handleDropMultipleObjects = (
+    conn: ConnectionProfile,
+    db: string,
+    sc: string | undefined,
+    targets: DatabaseObject[]
+  ) => {
+    const prefix = sc ? `${sc}.` : "";
+    const previewLines = targets
+      .slice(0, 15)
+      .map((o) => `DROP ${o.kind.toUpperCase()} ${prefix}${o.name};`);
+    if (targets.length > 15) {
+      previewLines.push(`-- ... and ${targets.length - 15} more object(s)`);
+    }
+    openSafetyModal({
+      title: `Drop ${targets.length} Objects`,
+      warnings: [
+        `Permanently drop ${targets.length} selected objects from "${db}"?`,
+        ...(conn.environment === "production"
+          ? [`Target connection "${conn.name}" is PRODUCTION!`]
+          : []),
+      ],
+      sqlPreview: previewLines.join("\n"),
+      onConfirm: async () => {
+        await runActivity(`Dropping ${targets.length} objects...`, async () => {
+          let dropped = 0;
+          const errors: string[] = [];
+          for (const obj of targets) {
+            try {
+              await api.dropObject(conn.id, obj.name, obj.kind, true, db, sc);
+              dropped++;
+            } catch (err) {
+              errors.push(`${obj.name}: ${formatApiError(err)}`);
+            }
+          }
+          if (errors.length === 0) {
+            addLog("warn", `Dropped ${dropped} objects`, undefined, true);
+          } else {
+            addLog(
+              "error",
+              `Dropped ${dropped}/${targets.length} objects (${errors.length} failed: ${errors[0]})`,
+              errors.join("\n")
+            );
+          }
+          setSelectedObjKeys(new Set());
+          await loadObjects(conn.id, db, sc ?? db);
+        });
+      },
+    });
+  };
+
   const handleCopyDdl = async (
     conn: ConnectionProfile,
     db: string,
@@ -1205,21 +1326,107 @@ export const ObjectExplorer: React.FC = () => {
                       )}
                     </div>
                   ) : (
-                    items.map((obj) => {
+                    items.map((obj, objIdx) => {
                       const objNodeKey = `obj:${key}:${obj.kind}:${obj.name}`;
-                      const isObjSelected = selectedNodeKey === objNodeKey;
+                      const isObjSelected =
+                        selectedNodeKey === objNodeKey || selectedObjKeys.has(objNodeKey);
+                      const resolvedSchema = schemaName ?? dbName;
                       return (
                         <div
                           key={`${obj.kind}-${obj.name}`}
-                          onClick={() => {
+                          onMouseDown={(e) => {
+                            if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey) return;
+                            sidebarDragRef.current = {
+                              catKey,
+                              objKey: key,
+                              connectionId: conn.id,
+                              database: dbName,
+                              schema: resolvedSchema,
+                              items,
+                              anchorIdx: objIdx,
+                            };
+                          }}
+                          onMouseEnter={(e) => {
+                            const drag = sidebarDragRef.current;
+                            if (!drag || (e.buttons & 1) === 0 || drag.catKey !== catKey) return;
+                            const start = Math.min(drag.anchorIdx, objIdx);
+                            const end = Math.max(drag.anchorIdx, objIdx);
+                            const next = new Set<string>();
+                            for (let i = start; i <= end; i++) {
+                              const it = drag.items[i];
+                              if (it) next.add(`obj:${drag.objKey}:${it.kind}:${it.name}`);
+                            }
+                            setSelectedObjScope({
+                              connectionId: drag.connectionId,
+                              database: drag.database,
+                              schema: drag.schema,
+                              objKey: drag.objKey,
+                            });
+                            setSelectedObjKeys(next);
                             setSelectedNodeKey(objNodeKey);
+                            const anchorItem = drag.items[drag.anchorIdx];
+                            if (anchorItem) {
+                              setAnchorObjKey(`obj:${drag.objKey}:${anchorItem.kind}:${anchorItem.name}`);
+                            }
+                          }}
+                          onClick={(e) => {
+                            const sameScope = selectedObjScope?.objKey === key;
+                            if (e.shiftKey && sameScope) {
+                              const anchorIdx = anchorObjKey
+                                ? items.findIndex(
+                                    (it) => `obj:${key}:${it.kind}:${it.name}` === anchorObjKey
+                                  )
+                                : -1;
+                              const startIdx = anchorIdx >= 0 ? anchorIdx : 0;
+                              const start = Math.min(startIdx, objIdx);
+                              const end = Math.max(startIdx, objIdx);
+                              setSelectedObjKeys((prev) => {
+                                const next =
+                                  e.ctrlKey || e.metaKey ? new Set(prev) : new Set<string>();
+                                for (let i = start; i <= end; i++) {
+                                  const it = items[i];
+                                  if (it) next.add(`obj:${key}:${it.kind}:${it.name}`);
+                                }
+                                return next;
+                              });
+                              setSelectedNodeKey(objNodeKey);
+                            } else if ((e.ctrlKey || e.metaKey) && sameScope) {
+                              setSelectedObjKeys((prev) => {
+                                const next = new Set(prev);
+                                if (next.has(objNodeKey)) next.delete(objNodeKey);
+                                else next.add(objNodeKey);
+                                return next;
+                              });
+                              setSelectedNodeKey(objNodeKey);
+                              setAnchorObjKey(objNodeKey);
+                            } else {
+                              setSelectedObjScope({
+                                connectionId: conn.id,
+                                database: dbName,
+                                schema: resolvedSchema,
+                                objKey: key,
+                              });
+                              setSelectedObjKeys(new Set([objNodeKey]));
+                              setSelectedNodeKey(objNodeKey);
+                              setAnchorObjKey(objNodeKey);
+                            }
                             inspectDatabaseObject(conn.id, dbName, schemaName, obj);
                           }}
                           onDoubleClick={() => handleOpenObject(conn, dbName, schemaName, obj)}
                           onContextMenu={(e) => {
                             e.preventDefault();
                             e.stopPropagation();
-                            setSelectedNodeKey(objNodeKey);
+                            if (!selectedObjKeys.has(objNodeKey)) {
+                              setSelectedObjScope({
+                                connectionId: conn.id,
+                                database: dbName,
+                                schema: resolvedSchema,
+                                objKey: key,
+                              });
+                              setSelectedObjKeys(new Set([objNodeKey]));
+                              setSelectedNodeKey(objNodeKey);
+                              setAnchorObjKey(objNodeKey);
+                            }
                             inspectDatabaseObject(conn.id, dbName, schemaName, obj);
                             setCtxMenu({
                               x: e.clientX,
@@ -1231,7 +1438,7 @@ export const ObjectExplorer: React.FC = () => {
                               object: obj,
                             });
                           }}
-                          className={`group h-[26px] flex items-center gap-1.5 px-1.5 rounded text-xs cursor-pointer transition-colors ${
+                          className={`group h-[26px] flex items-center gap-1.5 px-1.5 rounded text-xs cursor-pointer select-none transition-colors ${
                             isObjSelected
                               ? "bg-sky-500/20 text-sky-700 dark:text-sky-200 font-medium"
                               : "text-zinc-800 dark:text-zinc-200 hover:bg-indigo-500/15"
@@ -1448,7 +1655,43 @@ export const ObjectExplorer: React.FC = () => {
 
       {/* Tree Content (Right-click empty area -> New Connection / Refresh) */}
       <div
-        className="flex-1 overflow-y-auto p-1.5 space-y-3"
+        tabIndex={0}
+        className="flex-1 overflow-y-auto p-1.5 space-y-3 outline-none"
+        onKeyDown={(e) => {
+          if (e.key === "Escape" && selectedObjKeys.size > 0) {
+            e.preventDefault();
+            setSelectedObjKeys(new Set());
+            setAnchorObjKey(null);
+            return;
+          }
+          if (
+            (e.ctrlKey || e.metaKey) &&
+            e.key.toLowerCase() === "c" &&
+            selectedObjScope &&
+            selectedObjKeys.size > 0
+          ) {
+            const scopeObjects = objectsByKey[selectedObjScope.objKey] ?? [];
+            const targets = scopeObjects.filter((o) =>
+              selectedObjKeys.has(`obj:${selectedObjScope.objKey}:${o.kind}:${o.name}`)
+            );
+            if (targets.length > 0) {
+              e.preventDefault();
+              const payload = {
+                connectionId: selectedObjScope.connectionId,
+                database: selectedObjScope.database,
+                schema: selectedObjScope.schema,
+                objects: targets,
+              };
+              setCopiedObject(payload);
+              addLog(
+                "info",
+                `Copied ${formatCopiedObjectsLabel(payload)} — paste into any target database`,
+                undefined,
+                true
+              );
+            }
+          }
+        }}
         onContextMenu={(e) => {
           e.preventDefault();
           setCtxMenu({ x: e.clientX, y: e.clientY, type: "empty" });
@@ -2128,7 +2371,7 @@ export const ObjectExplorer: React.FC = () => {
                 >
                   <ClipboardPaste className="w-3.5 h-3.5 text-teal-400" />
                   {copiedObject
-                    ? `Paste "${copiedObject.object.name}"`
+                    ? `Paste ${formatCopiedObjectsLabel(copiedObject)}`
                     : "Paste Object"}
                 </button>
                 <button
@@ -2230,7 +2473,9 @@ export const ObjectExplorer: React.FC = () => {
                   className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-[var(--surface-hover)] disabled:opacity-40 cursor-pointer"
                 >
                   <ClipboardPaste className="w-3.5 h-3.5 text-teal-400" />
-                  {copiedObject ? `Paste "${copiedObject.object.name}"` : "Paste Object"}
+                  {copiedObject
+                    ? `Paste ${formatCopiedObjectsLabel(copiedObject)}`
+                    : "Paste Object"}
                 </button>
                 <button
                   onClick={() => {
@@ -2358,7 +2603,9 @@ export const ObjectExplorer: React.FC = () => {
                     className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-[var(--surface-hover)] disabled:opacity-40 cursor-pointer"
                   >
                     <ClipboardPaste className="w-3.5 h-3.5 text-teal-400" />
-                    {copiedObject ? `Paste "${copiedObject.object.name}"` : "Paste Object"}
+                    {copiedObject
+                    ? `Paste ${formatCopiedObjectsLabel(copiedObject)}`
+                    : "Paste Object"}
                   </button>
                 )}
                 <div className="my-1 border-t border-[var(--border-subtle)]" />
@@ -2385,6 +2632,100 @@ export const ObjectExplorer: React.FC = () => {
             const ctxObj = ctxMenu.object!;
             const db = ctxMenu.database!;
             const sc = ctxMenu.schema;
+            const resolvedSchema = sc ?? db;
+            const scopeKey = `${ctxConn.id}::${db}::${resolvedSchema}`;
+            const ctxObjNodeKey = `obj:${scopeKey}:${ctxObj.kind}:${ctxObj.name}`;
+            const scopeObjects = objectsByKey[scopeKey] ?? [];
+            const multiTargets =
+              selectedObjScope?.objKey === scopeKey &&
+              selectedObjKeys.has(ctxObjNodeKey) &&
+              selectedObjKeys.size > 1
+                ? scopeObjects.filter((o) =>
+                    selectedObjKeys.has(`obj:${scopeKey}:${o.kind}:${o.name}`)
+                  )
+                : null;
+
+            if (multiTargets && multiTargets.length > 1) {
+              return (
+                <>
+                  <div className="px-3 py-1 text-[0.7rem] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+                    {multiTargets.length} Objects Selected
+                  </div>
+                  <button
+                    onClick={() => {
+                      const payload = {
+                        connectionId: ctxConn.id,
+                        database: db,
+                        schema: resolvedSchema,
+                        objects: multiTargets,
+                      };
+                      setCopiedObject(payload);
+                      addLog(
+                        "info",
+                        `Copied ${formatCopiedObjectsLabel(payload)} — paste into any target database`,
+                        undefined,
+                        true
+                      );
+                      setCtxMenu(null);
+                    }}
+                    className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-[var(--surface-hover)] cursor-pointer"
+                  >
+                    <Copy className="w-3.5 h-3.5 text-teal-400" /> Copy {multiTargets.length} Objects
+                  </button>
+                  {copiedObject && (
+                    <button
+                      onClick={() => {
+                        pasteCopiedObject(ctxConn.id, db, resolvedSchema);
+                        setCtxMenu(null);
+                      }}
+                      className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-[var(--surface-hover)] cursor-pointer"
+                    >
+                      <ClipboardPaste className="w-3.5 h-3.5 text-emerald-400" /> Paste{" "}
+                      {formatCopiedObjectsLabel(copiedObject)}
+                    </button>
+                  )}
+                  <button
+                    onClick={async () => {
+                      await navigator.clipboard.writeText(
+                        multiTargets.map((o) => o.name).join("\n")
+                      );
+                      addLog(
+                        "info",
+                        `Copied ${multiTargets.length} object names`,
+                        undefined,
+                        true
+                      );
+                      setCtxMenu(null);
+                    }}
+                    className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-[var(--surface-hover)] cursor-pointer"
+                  >
+                    <Copy className="w-3.5 h-3.5 text-zinc-400" /> Copy {multiTargets.length} Names
+                  </button>
+                  {ctxConn.engine !== "mongodb" && (
+                    <button
+                      onClick={() => {
+                        handleCopyMultipleDdls(ctxConn, db, sc, multiTargets);
+                        setCtxMenu(null);
+                      }}
+                      className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-[var(--surface-hover)] cursor-pointer"
+                    >
+                      <Copy className="w-3.5 h-3.5" /> Copy {multiTargets.length} DDLs
+                    </button>
+                  )}
+                  <div className="my-1 border-t border-[var(--border-subtle)]" />
+                  <button
+                    onClick={() => {
+                      handleDropMultipleObjects(ctxConn, db, sc, multiTargets);
+                      setCtxMenu(null);
+                    }}
+                    className="w-full px-3 py-1.5 text-left flex items-center gap-2 text-red-500 hover:bg-red-500/10 cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" /> Drop {multiTargets.length} Objects
+                  </button>
+                </>
+              );
+            }
+
             const isTableLike = ctxObj.kind === "table" || ctxObj.kind === "collection";
             const isViewLike = ctxObj.kind === "view" || ctxObj.kind === "materialized_view";
             const isRoutine = ctxObj.kind === "function" || ctxObj.kind === "procedure";
@@ -2696,11 +3037,13 @@ export const ObjectExplorer: React.FC = () => {
                       connectionId: ctxConn.id,
                       database: db,
                       schema: sc ?? db,
-                      object: ctxObj,
+                      objects: [ctxObj],
                     });
                     addLog(
                       "info",
-                      `Copied ${ctxObj.kind} "${ctxObj.name}" — paste into any target database`
+                      `Copied ${ctxObj.kind} "${ctxObj.name}" — paste into any target database`,
+                      undefined,
+                      true
                     );
                     setCtxMenu(null);
                   }}
@@ -2716,7 +3059,8 @@ export const ObjectExplorer: React.FC = () => {
                     }}
                     className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-[var(--surface-hover)] cursor-pointer"
                   >
-                    <ClipboardPaste className="w-3.5 h-3.5 text-emerald-400" /> Paste "{copiedObject.object.name}"
+                    <ClipboardPaste className="w-3.5 h-3.5 text-emerald-400" /> Paste{" "}
+                    {formatCopiedObjectsLabel(copiedObject)}
                   </button>
                 )}
                 <button

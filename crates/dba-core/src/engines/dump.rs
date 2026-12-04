@@ -442,13 +442,21 @@ pub async fn run_sql_dump(
             errors.len() as u64,
         );
 
+        // `fq` is used for querying the source database; `dump_table` is written into the .sql file.
+        // For MySQL/SQLite, `schema` is the database name itself, so writing `` `source_db`.`tbl` ``
+        // into DROP/INSERT would break restoring into a different database (and even overwrite the
+        // source DB!). Keep it unqualified like `mysqldump`.
         let fq = qualified_table(engine, req.schema.as_deref(), table);
+        let dump_table = match engine {
+            DbEngine::Mysql => quote_ident(engine, table),
+            _ => fq.clone(),
+        };
         writeln!(w, "-- ------------------------------------------------------------")?;
-        writeln!(w, "-- Table: {}", fq)?;
+        writeln!(w, "-- Table: {}", dump_table)?;
         writeln!(w, "-- ------------------------------------------------------------")?;
 
         if req.drop_existing {
-            writeln!(w, "DROP TABLE IF EXISTS {};", fq)?;
+            writeln!(w, "DROP TABLE IF EXISTS {};", dump_table)?;
         }
 
         if req.include_structure {
@@ -601,7 +609,7 @@ pub async fn run_sql_dump(
 
                 // Stream INSERT batches directly into the 512 KB BufWriter (zero intermediate Vec<String>)
                 for batch in rs.rows.chunks(chunk_size) {
-                    write!(w, "INSERT INTO {} ({}) VALUES\n", fq, col_list)?;
+                    write!(w, "INSERT INTO {} ({}) VALUES\n", dump_table, col_list)?;
                     for (row_i, row) in batch.iter().enumerate() {
                         if row_i > 0 {
                             w.write_all(b",\n")?;
