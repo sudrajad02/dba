@@ -36,8 +36,12 @@ export function registerDbaMonacoThemes(monaco: Monaco): void {
       "editorWidget.border": "#d4d8e1",
       "editorSuggestWidget.background": "#ffffff",
       "editorSuggestWidget.border": "#d4d8e1",
-      "editorSuggestWidget.selectedBackground": "#4f46e51a",
+      "editorSuggestWidget.foreground": "#111827",
+      "editorSuggestWidget.selectedBackground": "#4f46e524",
+      "editorSuggestWidget.selectedForeground": "#111827",
+      "editorSuggestWidget.selectedIconForeground": "#4338ca",
       "editorSuggestWidget.highlightForeground": "#4338ca",
+      "editorSuggestWidget.focusHighlightForeground": "#4338ca",
     },
   });
 
@@ -67,8 +71,12 @@ export function registerDbaMonacoThemes(monaco: Monaco): void {
       "editorWidget.border": "#32353d",
       "editorSuggestWidget.background": "#1e2025",
       "editorSuggestWidget.border": "#32353d",
+      "editorSuggestWidget.foreground": "#f3f4f6",
       "editorSuggestWidget.selectedBackground": "#6366f129",
+      "editorSuggestWidget.selectedForeground": "#f3f4f6",
+      "editorSuggestWidget.selectedIconForeground": "#a5b4fc",
       "editorSuggestWidget.highlightForeground": "#a5b4fc",
+      "editorSuggestWidget.focusHighlightForeground": "#a5b4fc",
     },
   });
 

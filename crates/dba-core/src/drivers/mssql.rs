@@ -10,8 +10,10 @@ use futures::TryStreamExt;
 use regex::Regex;
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use tiberius::{AuthMethod, Client, ColumnData, Config, EncryptionLevel, QueryItem, Row};
+
+const MSSQL_CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 use tokio::net::TcpStream;
 use tokio::sync::Mutex;
 use tokio_util::compat::{Compat, TokioAsyncWriteCompatExt};
@@ -104,15 +106,31 @@ impl MssqlDriver {
             ssl,
             active_spids: Arc::new(Mutex::new(HashMap::new())),
         };
-        // Verify connectivity immediately
-        let mut client = driver.open_client(driver.default_db.as_deref()).await?;
-        let _ = client
-            .simple_query("SELECT 1")
+        // Verify connectivity immediately with a strict timeout
+        let verify_fut = async {
+            let mut client = driver.open_client(driver.default_db.as_deref()).await?;
+            let _ = client
+                .simple_query("SELECT 1")
+                .await
+                .map_err(map_mssql_error)?
+                .into_first_result()
+                .await
+                .map_err(map_mssql_error)?;
+            Ok::<(), DbaError>(())
+        };
+        tokio::time::timeout(MSSQL_CONNECT_TIMEOUT, verify_fut)
             .await
-            .map_err(map_mssql_error)?
-            .into_first_result()
-            .await
-            .map_err(map_mssql_error)?;
+            .map_err(|_| DbaError::Database {
+                message: format!(
+                    "MSSQL connection to {}:{} timed out after {}s",
+                    driver.host,
+                    driver.port,
+                    MSSQL_CONNECT_TIMEOUT.as_secs()
+                ),
+                code: Some("ETIMEDOUT".into()),
+                detail: None,
+                line: None,
+            })??;
         Ok(driver)
     }
 

@@ -1,7 +1,8 @@
-use crate::drivers::{qualified_table, quote_ident, sql_literal_for_engine, SqlDriver};
+use crate::drivers::{qualified_table, quote_ident, SqlDriver};
 use crate::error::Result;
 use crate::models::*;
 use chrono::Utc;
+use std::collections::HashMap;
 use std::fs::File;
 use std::io::{BufRead, BufReader, BufWriter, Write};
 use std::path::Path;
@@ -50,7 +51,235 @@ fn format_bytes(bytes: u64) -> String {
     }
 }
 
+struct CountingWriter<W: Write> {
+    inner: W,
+    bytes_written: u64,
+}
+
+impl<W: Write> CountingWriter<W> {
+    fn new(inner: W) -> Self {
+        Self {
+            inner,
+            bytes_written: 0,
+        }
+    }
+
+    fn bytes_written(&self) -> u64 {
+        self.bytes_written
+    }
+}
+
+impl<W: Write> Write for CountingWriter<W> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        let n = self.inner.write(buf)?;
+        self.bytes_written += n as u64;
+        Ok(n)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.inner.flush()
+    }
+}
+
+/// Zero-allocation streaming SQL literal writer matching `sql_literal_for_engine`.
+fn write_sql_string_escaped<W: Write>(
+    w: &mut W,
+    engine: DbEngine,
+    s: &str,
+) -> std::io::Result<()> {
+    w.write_all(b"'")?;
+    let bytes = s.as_bytes();
+    let escape_backslash = engine == DbEngine::Mysql;
+    let mut last = 0usize;
+    for (i, &b) in bytes.iter().enumerate() {
+        if b == b'\'' {
+            if i > last {
+                w.write_all(&bytes[last..i])?;
+            }
+            w.write_all(b"''")?;
+            last = i + 1;
+        } else if escape_backslash && b == b'\\' {
+            if i > last {
+                w.write_all(&bytes[last..i])?;
+            }
+            w.write_all(b"\\\\")?;
+            last = i + 1;
+        }
+    }
+    if last < bytes.len() {
+        w.write_all(&bytes[last..])?;
+    }
+    w.write_all(b"'")
+}
+
+fn write_sql_literal<W: Write>(
+    w: &mut W,
+    engine: DbEngine,
+    val: &serde_json::Value,
+) -> std::io::Result<()> {
+    match val {
+        serde_json::Value::Null => w.write_all(b"NULL"),
+        serde_json::Value::Bool(b) => match engine {
+            DbEngine::Mssql => w.write_all(if *b { b"1" } else { b"0" }),
+            _ => w.write_all(if *b { b"TRUE" } else { b"FALSE" }),
+        },
+        serde_json::Value::Number(n) => write!(w, "{}", n),
+        serde_json::Value::String(s) => write_sql_string_escaped(w, engine, s),
+        other => {
+            let s = other.to_string();
+            write_sql_string_escaped(w, engine, &s)
+        }
+    }
+}
+
+/// Extracts an integer cursor literal from a JSON cell (supports both Number and stringified BIGINT).
+fn extract_integer_cursor(val: &serde_json::Value) -> Option<String> {
+    match val {
+        serde_json::Value::Number(n) => {
+            if n.is_i64() || n.is_u64() {
+                Some(n.to_string())
+            } else {
+                None
+            }
+        }
+        serde_json::Value::String(s) => {
+            let trimmed = s.trim();
+            if !trimmed.is_empty() && trimmed.parse::<i128>().is_ok() {
+                Some(trimmed.to_string())
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+/// Bulk-fetches approximate row counts and single-column integer PKs for a schema/database
+/// in at most 2 lightweight catalog queries (avoiding per-page `information_schema` and `COUNT(*)`).
+async fn fetch_dump_catalog_hints(
+    driver: &Arc<dyn SqlDriver>,
+    engine: DbEngine,
+    database: Option<&str>,
+    schema: Option<&str>,
+    job_id: &str,
+) -> (HashMap<String, u64>, HashMap<String, String>) {
+    let mut row_estimates: HashMap<String, u64> = HashMap::new();
+    let mut single_int_pks: HashMap<String, String> = HashMap::new();
+
+    match engine {
+        DbEngine::Mysql => {
+            let target_schema = schema.or(database).unwrap_or("");
+            if target_schema.is_empty() {
+                return (row_estimates, single_int_pks);
+            }
+            let esc = target_schema.replace('\'', "''");
+
+            let est_sql = format!(
+                "SELECT TABLE_NAME, COALESCE(TABLE_ROWS, 0) FROM information_schema.TABLES WHERE TABLE_SCHEMA = '{}'",
+                esc
+            );
+            if let Ok(resp) = driver.execute_query(database, &est_sql, job_id).await {
+                if let Some(rs) = resp.result_sets.into_iter().next() {
+                    for row in rs.rows {
+                        if let (Some(serde_json::Value::String(tbl)), Some(cnt_val)) =
+                            (row.first(), row.get(1))
+                        {
+                            let cnt = cnt_val
+                                .as_u64()
+                                .or_else(|| cnt_val.as_str().and_then(|s| s.parse::<u64>().ok()))
+                                .unwrap_or(0);
+                            row_estimates.insert(tbl.clone(), cnt);
+                        }
+                    }
+                }
+            }
+
+            let pk_sql = format!(
+                "SELECT c.TABLE_NAME, c.COLUMN_NAME \
+                 FROM information_schema.COLUMNS c \
+                 WHERE c.TABLE_SCHEMA = '{0}' AND c.COLUMN_KEY = 'PRI' \
+                   AND c.DATA_TYPE IN ('tinyint','smallint','mediumint','int','bigint') \
+                   AND c.TABLE_NAME IN ( \
+                     SELECT TABLE_NAME FROM information_schema.COLUMNS \
+                     WHERE TABLE_SCHEMA = '{0}' AND COLUMN_KEY = 'PRI' \
+                     GROUP BY TABLE_NAME HAVING COUNT(*) = 1 \
+                   )",
+                esc
+            );
+            if let Ok(resp) = driver.execute_query(database, &pk_sql, job_id).await {
+                if let Some(rs) = resp.result_sets.into_iter().next() {
+                    for row in rs.rows {
+                        if let (
+                            Some(serde_json::Value::String(tbl)),
+                            Some(serde_json::Value::String(col)),
+                        ) = (row.first(), row.get(1))
+                        {
+                            single_int_pks.insert(tbl.clone(), col.clone());
+                        }
+                    }
+                }
+            }
+        }
+        DbEngine::Postgres => {
+            let target_schema = schema.unwrap_or("public");
+            let esc = target_schema.replace('\'', "''");
+
+            let est_sql = format!(
+                "SELECT c.relname, GREATEST(c.reltuples::bigint, 0) \
+                 FROM pg_class c \
+                 JOIN pg_namespace n ON n.oid = c.relnamespace \
+                 WHERE n.nspname = '{}' AND c.relkind IN ('r','p')",
+                esc
+            );
+            if let Ok(resp) = driver.execute_query(database, &est_sql, job_id).await {
+                if let Some(rs) = resp.result_sets.into_iter().next() {
+                    for row in rs.rows {
+                        if let (Some(serde_json::Value::String(tbl)), Some(cnt_val)) =
+                            (row.first(), row.get(1))
+                        {
+                            let cnt = cnt_val
+                                .as_u64()
+                                .or_else(|| cnt_val.as_str().and_then(|s| s.parse::<u64>().ok()))
+                                .unwrap_or(0);
+                            row_estimates.insert(tbl.clone(), cnt);
+                        }
+                    }
+                }
+            }
+
+            let pk_sql = format!(
+                "SELECT c.relname, a.attname \
+                 FROM pg_index i \
+                 JOIN pg_class c ON c.oid = i.indrelid \
+                 JOIN pg_namespace n ON n.oid = c.relnamespace \
+                 JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum = i.indkey[0] \
+                 WHERE n.nspname = '{}' AND i.indisprimary AND i.indnatts = 1 \
+                   AND a.atttypid IN ('int2'::regtype, 'int4'::regtype, 'int8'::regtype)",
+                esc
+            );
+            if let Ok(resp) = driver.execute_query(database, &pk_sql, job_id).await {
+                if let Some(rs) = resp.result_sets.into_iter().next() {
+                    for row in rs.rows {
+                        if let (
+                            Some(serde_json::Value::String(tbl)),
+                            Some(serde_json::Value::String(col)),
+                        ) = (row.first(), row.get(1))
+                        {
+                            single_int_pks.insert(tbl.clone(), col.clone());
+                        }
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+
+    (row_estimates, single_int_pks)
+}
+
 /// Built-in zero-dependency streaming SQL Dump (DDL + chunked multi-row INSERTs).
+/// Uses direct `execute_query` batches (5,000 rows/fetch), O(N) keyset pagination on
+/// single-column integer primary keys, 512 KB buffered I/O, and zero-allocation SQL literal formatting.
 pub async fn run_sql_dump(
     driver: Arc<dyn SqlDriver>,
     engine: DbEngine,
@@ -58,16 +287,33 @@ pub async fn run_sql_dump(
     job_id: String,
     cancel: Arc<AtomicBool>,
     on_progress: Option<ProgressCallback>,
+    on_log: Option<LogCallback>,
 ) -> Result<DataJobResult> {
     let start = Instant::now();
     let chunk_size = req.chunk_size.unwrap_or(250).clamp(1, 2000);
+    let fetch_page_size = 5_000u64;
     let total_tables = req.tables.len() as u64;
+
+    let emit_log = |level: &str, message: String, sql_snippet: Option<String>| {
+        if let Some(ref cb) = on_log {
+            cb(DataJobLogEvent {
+                job_id: job_id.clone(),
+                timestamp: Utc::now().to_rfc3339(),
+                level: level.to_string(),
+                line: None,
+                statement_index: None,
+                message,
+                sql_snippet,
+            });
+        }
+    };
 
     let emit_progress = |phase: &str,
                          percent: f64,
                          current_item: String,
                          completed_items: u64,
                          rows: u64,
+                         bytes_written: u64,
                          failed: u64| {
         if let Some(ref cb) = on_progress {
             let elapsed_ms = start.elapsed().as_millis() as u64;
@@ -80,13 +326,29 @@ pub async fn run_sql_dump(
                 rows_processed: rows,
                 elapsed_ms,
                 phase: phase.to_string(),
-                bytes_processed: 0,
+                bytes_processed: bytes_written,
                 total_bytes: 0,
                 failed_items: failed,
                 eta_ms: compute_eta_ms(elapsed_ms, completed_items, total_tables),
             });
         }
     };
+
+    emit_log(
+        "info",
+        format!(
+            "Starting SQL dump ({:?}): {} table(s) -> {} [DDL: {}, Data: {}, DROP: {}, INSERT batch: {}, fetch: {} rows/page]",
+            engine,
+            total_tables,
+            req.output_path,
+            if req.include_structure { "on" } else { "off" },
+            if req.include_data { "on" } else { "off" },
+            if req.drop_existing { "on" } else { "off" },
+            chunk_size,
+            fetch_page_size
+        ),
+        None,
+    );
 
     if let Some(parent) = Path::new(&req.output_path).parent() {
         if !parent.as_os_str().is_empty() {
@@ -95,7 +357,7 @@ pub async fn run_sql_dump(
     }
 
     let file = File::create(&req.output_path)?;
-    let mut w = BufWriter::new(file);
+    let mut w = CountingWriter::new(BufWriter::with_capacity(512 * 1024, file));
 
     writeln!(w, "-- ============================================================")?;
     writeln!(w, "-- DBa SQL Dump ({:?})", engine)?;
@@ -109,7 +371,40 @@ pub async fn run_sql_dump(
         writeln!(w, "SET FOREIGN_KEY_CHECKS = 0;\n")?;
     }
 
+    // One-shot bulk catalog lookup for row estimates & single-column integer PKs (keyset pagination)
+    let (row_estimates, single_int_pks) = if req.include_data {
+        fetch_dump_catalog_hints(
+            &driver,
+            engine,
+            req.database.as_deref(),
+            req.schema.as_deref(),
+            &job_id,
+        )
+        .await
+    } else {
+        (HashMap::new(), HashMap::new())
+    };
+
+    if req.include_data && !single_int_pks.is_empty() {
+        let keyset_count = req
+            .tables
+            .iter()
+            .filter(|t| single_int_pks.contains_key(*t))
+            .count();
+        if keyset_count > 0 {
+            emit_log(
+                "info",
+                format!(
+                    "Keyset pagination (O(N)) enabled for {}/{} table(s) with single integer PK.",
+                    keyset_count, total_tables
+                ),
+                None,
+            );
+        }
+    }
+
     let mut rows_processed = 0u64;
+    let mut tables_completed = 0u64;
     let mut cancelled = false;
     let mut errors = Vec::new();
 
@@ -119,6 +414,8 @@ pub async fn run_sql_dump(
             break;
         }
 
+        let table_start = Instant::now();
+        let table_num = idx + 1;
         let base_pct = if total_tables > 0 {
             (idx as f64 / total_tables as f64) * 100.0
         } else {
@@ -129,12 +426,19 @@ pub async fn run_sql_dump(
         } else {
             100.0
         };
+
+        emit_log(
+            "info",
+            format!("[{}/{}] Dumping table `{}`...", table_num, total_tables, table),
+            None,
+        );
         emit_progress(
             "running",
             base_pct,
             table.clone(),
             idx as u64,
             rows_processed,
+            w.bytes_written(),
             errors.len() as u64,
         );
 
@@ -148,90 +452,213 @@ pub async fn run_sql_dump(
         }
 
         if req.include_structure {
-            match driver
-                .get_table_metadata(req.database.as_deref(), req.schema.as_deref(), table)
-                .await
-            {
-                Ok(meta) => {
-                    if let Some(ddl) = meta.ddl {
-                        let trimmed_ddl = ddl.trim();
-                        if !trimmed_ddl.is_empty() {
-                            if trimmed_ddl.ends_with(';') {
-                                writeln!(w, "{}\n", trimmed_ddl)?;
-                            } else {
-                                writeln!(w, "{};\n", trimmed_ddl)?;
-                            }
+            // Fast path for MySQL: single `SHOW CREATE TABLE` instead of 5 information_schema queries
+            let ddl_result: Result<Option<String>> = if engine == DbEngine::Mysql {
+                let show_sql = format!("SHOW CREATE TABLE {}", fq);
+                driver
+                    .execute_query(req.database.as_deref(), &show_sql, &job_id)
+                    .await
+                    .map(|resp| {
+                        resp.result_sets
+                            .into_iter()
+                            .next()
+                            .and_then(|rs| rs.rows.into_iter().next())
+                            .and_then(|row| row.get(1).and_then(|v| v.as_str()).map(|s| s.to_string()))
+                    })
+            } else {
+                driver
+                    .get_table_metadata(req.database.as_deref(), req.schema.as_deref(), table)
+                    .await
+                    .map(|meta| meta.ddl)
+            };
+
+            match ddl_result {
+                Ok(Some(ddl)) => {
+                    let trimmed_ddl = ddl.trim();
+                    if !trimmed_ddl.is_empty() {
+                        if trimmed_ddl.ends_with(';') {
+                            writeln!(w, "{}\n", trimmed_ddl)?;
+                        } else {
+                            writeln!(w, "{};\n", trimmed_ddl)?;
                         }
                     }
                 }
+                Ok(None) => {}
                 Err(err) => {
-                    errors.push(format!("DDL for {}: {}", table, err));
+                    let msg = format!("DDL for {}: {}", table, err);
+                    emit_log("error", format!("[{}/{}] {}", table_num, total_tables, msg), None);
+                    errors.push(msg);
                 }
             }
         }
 
+        let mut table_rows_done = 0u64;
         if req.include_data {
-            let mut page = 1u64;
-            let page_size = 1000u64;
-            let mut table_rows_done = 0u64;
+            let mut offset = 0u64;
+            let mut last_logged_rows = 0u64;
+            let mut pk_col_name = single_int_pks.get(table).cloned();
+            let mut pk_col_idx: Option<usize> = None;
+            let mut last_pk_cursor: Option<String> = None;
+            let mut col_list_cache: Option<String> = None;
+            let est_total = row_estimates.get(table).copied().filter(|&n| n > 0);
+
             loop {
                 if cancel.load(Ordering::SeqCst) {
                     cancelled = true;
                     break;
                 }
-                let rs = driver
-                    .fetch_table_data(&TableDataRequest {
-                        connection_id: req.connection_id.clone(),
-                        database: req.database.clone(),
-                        schema: req.schema.clone(),
-                        table: table.clone(),
-                        page,
-                        page_size,
-                        filters: Vec::new(),
-                        sorts: Vec::new(),
-                    })
-                    .await?;
+
+                let data_sql = if let Some(ref pk_col) = pk_col_name {
+                    let q_pk = quote_ident(engine, pk_col);
+                    match engine {
+                        DbEngine::Mssql => {
+                            if let Some(ref cursor) = last_pk_cursor {
+                                format!(
+                                    "SELECT TOP {} * FROM {} WHERE {} > {} ORDER BY {} ASC",
+                                    fetch_page_size, fq, q_pk, cursor, q_pk
+                                )
+                            } else {
+                                format!(
+                                    "SELECT TOP {} * FROM {} ORDER BY {} ASC",
+                                    fetch_page_size, fq, q_pk
+                                )
+                            }
+                        }
+                        _ => {
+                            if let Some(ref cursor) = last_pk_cursor {
+                                format!(
+                                    "SELECT * FROM {} WHERE {} > {} ORDER BY {} ASC LIMIT {}",
+                                    fq, q_pk, cursor, q_pk, fetch_page_size
+                                )
+                            } else {
+                                format!(
+                                    "SELECT * FROM {} ORDER BY {} ASC LIMIT {}",
+                                    fq, q_pk, fetch_page_size
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    match engine {
+                        DbEngine::Mssql => format!(
+                            "SELECT * FROM {} ORDER BY (SELECT NULL) OFFSET {} ROWS FETCH NEXT {} ROWS ONLY",
+                            fq, offset, fetch_page_size
+                        ),
+                        _ => format!(
+                            "SELECT * FROM {} LIMIT {} OFFSET {}",
+                            fq, fetch_page_size, offset
+                        ),
+                    }
+                };
+
+                let resp = match driver
+                    .execute_query(req.database.as_deref(), &data_sql, &job_id)
+                    .await
+                {
+                    Ok(r) => r,
+                    Err(err) => {
+                        emit_log(
+                            "error",
+                            format!(
+                                "[{}/{}] Failed fetching data for `{}` (offset {}): {}",
+                                table_num, total_tables, table, table_rows_done, err
+                            ),
+                            None,
+                        );
+                        return Err(err);
+                    }
+                };
+
+                let Some(rs) = resp.result_sets.into_iter().next() else {
+                    break;
+                };
 
                 if rs.rows.is_empty() {
                     break;
                 }
 
-                let col_list = rs
-                    .columns
-                    .iter()
-                    .map(|c| quote_ident(engine, &c.name))
-                    .collect::<Vec<_>>()
-                    .join(", ");
-
-                for batch in rs.rows.chunks(chunk_size) {
-                    let tuples: Vec<String> = batch
+                let col_list = col_list_cache.get_or_insert_with(|| {
+                    rs.columns
                         .iter()
-                        .map(|r| {
-                            let vals = r
-                                .iter()
-                                .map(|v| sql_literal_for_engine(engine, v))
-                                .collect::<Vec<_>>()
-                                .join(", ");
-                            format!("({})", vals)
-                        })
-                        .collect();
-                    writeln!(
-                        w,
-                        "INSERT INTO {} ({}) VALUES\n  {};",
-                        fq,
-                        col_list,
-                        tuples.join(",\n  ")
-                    )?;
+                        .map(|c| quote_ident(engine, &c.name))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                });
+
+                // Resolve PK column index on first batch for keyset pagination
+                if pk_col_name.is_some() && pk_col_idx.is_none() {
+                    let target_pk = pk_col_name.as_deref().unwrap();
+                    pk_col_idx = rs
+                        .columns
+                        .iter()
+                        .position(|c| c.name.eq_ignore_ascii_case(target_pk));
+                    if pk_col_idx.is_none() {
+                        pk_col_name = None;
+                    }
+                }
+
+                let fetched_count = rs.rows.len() as u64;
+
+                // Stream INSERT batches directly into the 512 KB BufWriter (zero intermediate Vec<String>)
+                for batch in rs.rows.chunks(chunk_size) {
+                    write!(w, "INSERT INTO {} ({}) VALUES\n", fq, col_list)?;
+                    for (row_i, row) in batch.iter().enumerate() {
+                        if row_i > 0 {
+                            w.write_all(b",\n")?;
+                        }
+                        w.write_all(b"  (")?;
+                        for (col_i, val) in row.iter().enumerate() {
+                            if col_i > 0 {
+                                w.write_all(b", ")?;
+                            }
+                            write_sql_literal(&mut w, engine, val)?;
+                        }
+                        w.write_all(b")")?;
+                    }
+                    w.write_all(b";\n")?;
                     rows_processed += batch.len() as u64;
                     table_rows_done += batch.len() as u64;
                 }
 
-                let sub_frac = if let Some(total_r) = rs.total_count {
-                    if total_r > 0 {
-                        (table_rows_done as f64 / total_r as f64).min(0.99)
+                // Advance keyset cursor or offset
+                if let Some(idx_pk) = pk_col_idx {
+                    if let Some(cursor) = rs
+                        .rows
+                        .last()
+                        .and_then(|last_row| last_row.get(idx_pk))
+                        .and_then(extract_integer_cursor)
+                    {
+                        last_pk_cursor = Some(cursor);
                     } else {
-                        0.5
+                        // Unexpected non-integer cursor; fall back to OFFSET safely
+                        pk_col_name = None;
+                        pk_col_idx = None;
+                        offset = table_rows_done;
                     }
+                } else {
+                    offset += fetched_count;
+                }
+
+                if table_rows_done.saturating_sub(last_logged_rows) >= 10_000 {
+                    last_logged_rows = table_rows_done;
+                    let total_hint = est_total
+                        .map(|t| format!(" / ~{}", t))
+                        .unwrap_or_default();
+                    emit_log(
+                        "info",
+                        format!(
+                            "  ↳ `{}`: {}{} rows written ({} total)",
+                            table,
+                            table_rows_done,
+                            total_hint,
+                            format_bytes(w.bytes_written())
+                        ),
+                        None,
+                    );
+                }
+
+                let sub_frac = if let Some(total_r) = est_total {
+                    (table_rows_done as f64 / total_r as f64).min(0.99)
                 } else {
                     0.5
                 };
@@ -241,23 +668,55 @@ pub async fn run_sql_dump(
                     table.clone(),
                     idx as u64,
                     rows_processed,
+                    w.bytes_written(),
                     errors.len() as u64,
                 );
 
-                if (rs.rows.len() as u64) < page_size {
+                if fetched_count < fetch_page_size {
                     break;
                 }
-                page += 1;
             }
             writeln!(w)?;
         }
+
+        if cancelled {
+            break;
+        }
+
+        tables_completed = (idx + 1) as u64;
+        let table_secs = table_start.elapsed().as_secs_f64();
+        emit_log(
+            "success",
+            if req.include_data {
+                format!(
+                    "[{}/{}] Completed `{}` — {} rows ({:.2}s, {} total)",
+                    table_num,
+                    total_tables,
+                    table,
+                    table_rows_done,
+                    table_secs,
+                    format_bytes(w.bytes_written())
+                )
+            } else {
+                format!(
+                    "[{}/{}] Completed `{}` — DDL only ({:.2}s, {} total)",
+                    table_num,
+                    total_tables,
+                    table,
+                    table_secs,
+                    format_bytes(w.bytes_written())
+                )
+            },
+            None,
+        );
 
         emit_progress(
             "running",
             ((idx + 1) as f64 / total_tables.max(1) as f64) * 100.0,
             table.clone(),
-            (idx + 1) as u64,
+            tables_completed,
             rows_processed,
+            w.bytes_written(),
             errors.len() as u64,
         );
     }
@@ -267,6 +726,56 @@ pub async fn run_sql_dump(
     }
 
     w.flush()?;
+    let final_bytes = w.bytes_written();
+    let total_secs = start.elapsed().as_secs_f64();
+    let rows_per_sec = if total_secs > 0.01 {
+        (rows_processed as f64 / total_secs).round() as u64
+    } else {
+        rows_processed
+    };
+
+    if cancelled {
+        emit_log(
+            "warn",
+            format!(
+                "SQL dump cancelled after {}/{} table(s), {} rows ({}) in {:.2}s.",
+                tables_completed,
+                total_tables,
+                rows_processed,
+                format_bytes(final_bytes),
+                total_secs
+            ),
+            None,
+        );
+    } else if errors.is_empty() {
+        emit_log(
+            "success",
+            format!(
+                "SQL dump completed: {} table(s), {} rows ({} rows/s), {} written in {:.2}s -> {}",
+                tables_completed,
+                rows_processed,
+                rows_per_sec,
+                format_bytes(final_bytes),
+                total_secs,
+                req.output_path
+            ),
+            None,
+        );
+    } else {
+        emit_log(
+            "warn",
+            format!(
+                "SQL dump finished with {} error(s): {} table(s), {} rows ({} rows/s), {} written in {:.2}s",
+                errors.len(),
+                tables_completed,
+                rows_processed,
+                rows_per_sec,
+                format_bytes(final_bytes),
+                total_secs
+            ),
+            None,
+        );
+    }
 
     emit_progress(
         if cancelled {
@@ -276,14 +785,19 @@ pub async fn run_sql_dump(
         } else {
             "failed"
         },
-        if cancelled { 0.0 } else { 100.0 },
+        if cancelled {
+            (tables_completed as f64 / total_tables.max(1) as f64) * 100.0
+        } else {
+            100.0
+        },
         if cancelled {
             "Cancelled".into()
         } else {
             "Completed".into()
         },
-        total_tables,
+        tables_completed,
         rows_processed,
+        final_bytes,
         errors.len() as u64,
     );
 
@@ -299,9 +813,10 @@ pub async fn run_sql_dump(
             format!("SQL dump cancelled after {} row(s)", rows_processed)
         } else {
             format!(
-                "Dumped {} table(s) ({} rows) to {}",
-                req.tables.len(),
+                "Dumped {} table(s) ({} rows, {}) to {}",
+                tables_completed,
                 rows_processed,
+                format_bytes(final_bytes),
                 req.output_path
             )
         },

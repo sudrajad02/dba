@@ -10,8 +10,10 @@ use mysql_async::{OptsBuilder, Pool, Row, SslOpts, Value};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use tokio::sync::Mutex;
+
+const MYSQL_CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 
 pub struct MysqlDriver {
     host: String,
@@ -58,9 +60,25 @@ impl MysqlDriver {
         }
 
         let pool = Pool::new(builder);
-        // Verify connectivity
-        let mut conn = pool.get_conn().await.map_err(map_mysql_error)?;
-        let _: Option<i32> = conn.query_first("SELECT 1").await.map_err(map_mysql_error)?;
+        // Verify connectivity with a strict timeout so unreachable hosts fail cleanly
+        let verify_fut = async {
+            let mut conn = pool.get_conn().await.map_err(map_mysql_error)?;
+            let _: Option<i32> = conn.query_first("SELECT 1").await.map_err(map_mysql_error)?;
+            Ok::<(), DbaError>(())
+        };
+        tokio::time::timeout(MYSQL_CONNECT_TIMEOUT, verify_fut)
+            .await
+            .map_err(|_| DbaError::Database {
+                message: format!(
+                    "MySQL connection to {}:{} timed out after {}s",
+                    host,
+                    port,
+                    MYSQL_CONNECT_TIMEOUT.as_secs()
+                ),
+                code: Some("ETIMEDOUT".into()),
+                detail: None,
+                line: None,
+            })??;
 
         Ok(Self {
             host,

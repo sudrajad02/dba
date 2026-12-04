@@ -414,6 +414,8 @@ export function App() {
     const root = document.documentElement;
     const apply = (dark: boolean) => {
       root.classList.toggle("dark", dark);
+      root.style.backgroundColor = dark ? "#16171a" : "#ffffff";
+      root.style.colorScheme = dark ? "dark" : "light";
     };
     if (theme === "dark") apply(true);
     else if (theme === "light") apply(false);

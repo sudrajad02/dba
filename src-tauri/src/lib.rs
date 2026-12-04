@@ -3,7 +3,7 @@ use dba_core::drivers::uri::parse_connection_uri;
 use dba_core::error::SerializableError;
 use dba_core::*;
 use std::sync::Arc;
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 pub struct AppState {
     pub manager: Arc<ConnectionManager>,
@@ -806,12 +806,16 @@ async fn dump_sql(
     state: State<'_, AppState>,
     request: SqlDumpRequest,
 ) -> CmdResult<DataJobResult> {
+    let app_prog = app.clone();
     let cb: dba_core::engines::dump::ProgressCallback = Arc::new(move |progress| {
-        let _ = app.emit("data-job-progress", progress);
+        let _ = app_prog.emit("data-job-progress", progress);
+    });
+    let log_cb: dba_core::engines::dump::LogCallback = Arc::new(move |log_ev| {
+        let _ = app.emit("data-job-log", log_ev);
     });
     state
         .manager
-        .dump_sql_with_progress(&request, Some(cb))
+        .dump_sql_with_progress(&request, Some(cb), Some(log_cb))
         .await
         .map_err(Into::into)
 }
@@ -1183,6 +1187,18 @@ pub fn run() {
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_shell::init())
         .manage(AppState { manager, storage })
+        .setup(|app| {
+            // Safety fallback: ensure main window becomes visible even if frontend script fails
+            if let Some(win) = app.get_webview_window("main") {
+                tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+                    if matches!(win.is_visible(), Ok(false)) {
+                        let _ = win.show();
+                    }
+                });
+            }
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             list_connections,
             save_connection,

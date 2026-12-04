@@ -206,7 +206,13 @@ impl ConnectionManager {
         let mut password = match override_password.filter(|s| !s.is_empty()) {
             Some(p) => Some(p),
             None => match &profile.keyring_ref {
-                Some(key) => self.storage.secrets.get_secret(key)?,
+                Some(key) => {
+                    let storage = self.storage.clone();
+                    let key_owned = key.clone();
+                    tokio::task::spawn_blocking(move || storage.secrets.get_secret(&key_owned))
+                        .await
+                        .map_err(|e| DbaError::Storage(e.to_string()))??
+                }
                 None => None,
             },
         };
@@ -237,7 +243,13 @@ impl ConnectionManager {
             let ssh_secret = match override_ssh_secret.filter(|s| !s.is_empty()) {
                 Some(s) => Some(s),
                 None => match &profile.ssh.keyring_ref {
-                    Some(key) => self.storage.secrets.get_secret(key)?,
+                    Some(key) => {
+                        let storage = self.storage.clone();
+                        let key_owned = key.clone();
+                        tokio::task::spawn_blocking(move || storage.secrets.get_secret(&key_owned))
+                            .await
+                            .map_err(|e| DbaError::Storage(e.to_string()))??
+                    }
                     None => None,
                 },
             };
@@ -1129,13 +1141,14 @@ impl ConnectionManager {
     }
 
     pub async fn dump_sql(&self, req: &SqlDumpRequest) -> Result<DataJobResult> {
-        self.dump_sql_with_progress(req, None).await
+        self.dump_sql_with_progress(req, None, None).await
     }
 
     pub async fn dump_sql_with_progress(
         &self,
         req: &SqlDumpRequest,
         on_progress: Option<dump::ProgressCallback>,
+        on_log: Option<dump::LogCallback>,
     ) -> Result<DataJobResult> {
         let (profile, drv) = self.get_active(&req.connection_id).await?;
         let job_id = req
@@ -1144,8 +1157,16 @@ impl ConnectionManager {
             .filter(|s| !s.trim().is_empty())
             .unwrap_or_else(|| Uuid::new_v4().to_string());
         let cancel = self.job_cancels.register(&job_id);
-        let res = dump::run_sql_dump(drv, profile.engine, req, job_id.clone(), cancel, on_progress)
-            .await;
+        let res = dump::run_sql_dump(
+            drv,
+            profile.engine,
+            req,
+            job_id.clone(),
+            cancel,
+            on_progress,
+            on_log,
+        )
+        .await;
         self.job_cancels.unregister(&job_id);
         res
     }

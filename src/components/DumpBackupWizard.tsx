@@ -1,25 +1,23 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { save as saveDialog } from "@tauri-apps/plugin-dialog";
 import {
-  CheckCircle2,
   Database,
   FileCode2,
   FolderOpen,
   HardDriveDownload,
   Play,
   RefreshCw,
+  RotateCcw,
   Search,
   Square,
   Terminal,
-  XCircle,
 } from "lucide-react";
 import { api, formatApiError } from "../lib/tauri";
 import { useWorkbenchStore, type WorkbenchTab } from "../store/useWorkbenchStore";
 import { EngineIcon } from "./EngineIcon";
 import { SqlFileRunnerPanel } from "./SqlFileRunnerPanel";
 import {
-  Badge,
   Button,
   Card,
   Checkbox,
@@ -48,6 +46,36 @@ import type {
   NativeCliRunResult,
   NativeCliToolInfo,
 } from "../types/dba";
+
+const MAX_DUMP_LOG_ENTRIES = 1000;
+
+type DumpJobStatus =
+  | "idle"
+  | "running"
+  | "completed"
+  | "completed_with_warnings"
+  | "failed"
+  | "cancelled";
+
+function formatBytes(bytes?: number): string {
+  if (!bytes || bytes <= 0) return "0 B";
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  if (bytes < 1024 * 1024 * 1024)
+    return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+
+function formatDuration(ms: number): string {
+  const totalSec = Math.max(0, Math.floor(ms / 1000));
+  const hrs = Math.floor(totalSec / 3600);
+  const mins = Math.floor((totalSec % 3600) / 60);
+  const secs = totalSec % 60;
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return hrs > 0
+    ? `${pad(hrs)}:${pad(mins)}:${pad(secs)}`
+    : `${pad(mins)}:${pad(secs)}`;
+}
 
 export const DumpBackupWizard: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
   const {
@@ -88,6 +116,37 @@ export const DumpBackupWizard: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
   const [includeData, setIncludeData] = useState(true);
   const [dropExisting, setDropExisting] = useState(false);
   const [chunkSize, setChunkSize] = useState(250);
+  const [dumpStatus, setDumpStatus] = useState<DumpJobStatus>("idle");
+  const [dumpJobId, setDumpJobId] = useState<string | null>(null);
+  const [dumpProgress, setDumpProgress] = useState<DataJobProgress | null>(null);
+  const [dumpResult, setDumpResult] = useState<DataJobResult | null>(null);
+  const [dumpError, setDumpError] = useState<string | null>(null);
+  const [dumpElapsedMs, setDumpElapsedMs] = useState(0);
+  const [dumpLogs, setDumpLogs] = useState<DataJobLogEvent[]>([]);
+  const [dumpTotalLogCount, setDumpTotalLogCount] = useState(0);
+  const dumpStartTimeRef = useRef<number>(0);
+
+  const dumpRunning = dumpStatus === "running";
+
+  useEffect(() => {
+    if (!dumpRunning) return;
+    const timer = window.setInterval(() => {
+      if (dumpStartTimeRef.current > 0) {
+        setDumpElapsedMs(Date.now() - dumpStartTimeRef.current);
+      }
+    }, 500);
+    return () => window.clearInterval(timer);
+  }, [dumpRunning]);
+
+  const appendDumpLog = useCallback((entry: DataJobLogEvent) => {
+    setDumpTotalLogCount((c) => c + 1);
+    setDumpLogs((prev) => {
+      if (prev.length >= MAX_DUMP_LOG_ENTRIES) {
+        return [...prev.slice(prev.length - MAX_DUMP_LOG_ENTRIES + 1), entry];
+      }
+      return [...prev, entry];
+    });
+  }, []);
 
   // Streaming Execute SQL File state
   const [sqlFilePath, setSqlFilePath] = useState("");
@@ -115,11 +174,9 @@ export const DumpBackupWizard: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
   const [cliResult, setCliResult] = useState<NativeCliRunResult | null>(null);
   const [cliLogs, setCliLogs] = useState<DataJobLogEvent[]>([]);
 
-  // Common job state (for Built-in SQL Dump & Native CLI)
+  // Native CLI job state
   const [running, setRunning] = useState(false);
   const [activeJobId, setActiveJobId] = useState<string | null>(null);
-  const [progress, setProgress] = useState<DataJobProgress | null>(null);
-  const [jobResult, setJobResult] = useState<DataJobResult | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const conn = connections.find((c) => c.id === connId);
@@ -180,6 +237,24 @@ export const DumpBackupWizard: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
       icon: <Database className="size-3.5 text-[var(--text-muted)]" />,
     }));
   }, [dbs, effDb]);
+
+  const dumpConsoleEntries: ConsoleLogEntry[] = useMemo(
+    () =>
+      dumpLogs.map((l, idx) => ({
+        id: `${l.timestamp}-${idx}`,
+        timestamp: new Date(l.timestamp).toLocaleTimeString([], {
+          hour12: false,
+        }),
+        level:
+          l.level === "error" || l.level === "warn" || l.level === "success"
+            ? l.level
+            : "info",
+        message: l.message,
+        lineNumber: l.line ?? null,
+        snippet: l.sqlSnippet ?? null,
+      })),
+    [dumpLogs]
+  );
 
   const cliConsoleEntries: ConsoleLogEntry[] = useMemo(
     () =>
@@ -256,11 +331,11 @@ export const DumpBackupWizard: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
   const handleRunDump = async () => {
     const tbls = Array.from(selectedTables);
     if (!connId) {
-      setError("Please select a connection.");
+      setDumpError("Please select a connection.");
       return;
     }
     if (tbls.length === 0) {
-      setError("Please select at least one table to dump.");
+      setDumpError("Please select at least one table to dump.");
       return;
     }
     let targetPath = dumpPath.trim();
@@ -274,31 +349,48 @@ export const DumpBackupWizard: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
           targetPath = picked.trim();
           setDumpPath(targetPath);
         } else {
-          setError(
+          setDumpError(
             "Please choose an output .sql file path (or click Browse)."
           );
           return;
         }
       } catch (err) {
-        setError(`Failed to open save dialog: ${formatApiError(err)}`);
+        setDumpError(`Failed to open save dialog: ${formatApiError(err)}`);
         return;
       }
     }
     const jobId = `dump-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     let unlistenProgress: (() => void) | null = null;
-    setError(null);
-    setJobResult(null);
+    let unlistenLog: (() => void) | null = null;
+    setDumpError(null);
+    setDumpResult(null);
+    setDumpLogs([]);
+    setDumpTotalLogCount(0);
+    dumpStartTimeRef.current = Date.now();
+    setDumpElapsedMs(0);
+
     try {
+      // Subscribe to both events BEFORE invoking backend command (zero race condition)
       unlistenProgress = await listen<DataJobProgress>(
         "data-job-progress",
         (event) => {
           if (event.payload && event.payload.jobId === jobId) {
-            setProgress(event.payload);
+            setDumpProgress(event.payload);
+            if (event.payload.elapsedMs > 0) {
+              setDumpElapsedMs(event.payload.elapsedMs);
+            }
           }
         }
       );
-      setActiveJobId(jobId);
-      setProgress({
+      unlistenLog = await listen<DataJobLogEvent>("data-job-log", (event) => {
+        if (event.payload && event.payload.jobId === jobId) {
+          appendDumpLog(event.payload);
+        }
+      });
+
+      setDumpJobId(jobId);
+      setDumpStatus("running");
+      setDumpProgress({
         jobId,
         percent: 0,
         currentItem: tbls[0] ?? "Initializing...",
@@ -307,8 +399,12 @@ export const DumpBackupWizard: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
         rowsProcessed: 0,
         elapsedMs: 0,
         phase: "preparing",
+        bytesProcessed: 0,
+        totalBytes: 0,
+        failedItems: 0,
+        etaMs: null,
       });
-      setRunning(true);
+
       const res = await api.dumpSql({
         jobId,
         connectionId: connId,
@@ -321,18 +417,65 @@ export const DumpBackupWizard: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
         dropExisting,
         chunkSize,
       });
-      setJobResult(res);
-      addLog(res.ok ? "success" : "warn", res.summary, undefined, true);
+
+      setDumpResult(res);
+      setDumpElapsedMs(res.durationMs);
+
+      if (res.cancelled) {
+        setDumpStatus("cancelled");
+        addLog("warn", res.summary, undefined, true);
+      } else if (!res.ok) {
+        setDumpStatus("failed");
+        addLog("error", res.summary, undefined, true);
+      } else if (res.rowsFailed > 0 || res.errors.length > 0) {
+        setDumpStatus("completed_with_warnings");
+        addLog("warn", res.summary, undefined, true);
+      } else {
+        setDumpStatus("completed");
+        addLog("success", res.summary, undefined, true);
+      }
     } catch (err) {
       const msg = formatApiError(err);
-      setError(msg);
+      setDumpError(msg);
+      setDumpStatus("failed");
+      appendDumpLog({
+        jobId,
+        timestamp: new Date().toISOString(),
+        level: "error",
+        message: msg,
+      });
       addLog("error", `SQL dump failed: ${msg}`, undefined, true);
     } finally {
       unlistenProgress?.();
-      setRunning(false);
-      setActiveJobId(null);
-      setProgress(null);
+      unlistenLog?.();
+      setDumpJobId(null);
     }
+  };
+
+  const handleCancelDump = async () => {
+    if (!dumpJobId) return;
+    try {
+      await api.cancelDataJob(dumpJobId);
+      addLog(
+        "warn",
+        "Cancellation requested for SQL dump...",
+        undefined,
+        true
+      );
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleResetDump = () => {
+    if (dumpRunning) return;
+    setDumpStatus("idle");
+    setDumpProgress(null);
+    setDumpResult(null);
+    setDumpError(null);
+    setDumpLogs([]);
+    setDumpTotalLogCount(0);
+    setDumpElapsedMs(0);
   };
 
   const handleRunNativeCli = async (confirmedProduction = false) => {
@@ -418,6 +561,65 @@ export const DumpBackupWizard: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
     }
   };
 
+  const dumpPct =
+    dumpProgress?.percent ?? (dumpStatus === "completed" ? 100 : 0);
+  const dumpCompletedTables = dumpProgress?.completedItems ?? 0;
+  const dumpTotalTables = dumpProgress?.totalItems ?? selectedTables.size;
+  const dumpRows = dumpResult
+    ? dumpResult.rowsProcessed
+    : dumpProgress?.rowsProcessed ?? 0;
+  const dumpErrorsCount = dumpResult
+    ? dumpResult.rowsFailed
+    : dumpProgress?.failedItems ?? 0;
+  const dumpBytes = dumpProgress?.bytesProcessed ?? 0;
+
+  const dumpStatusMeta = (() => {
+    switch (dumpStatus) {
+      case "running":
+        return {
+          label: "Running",
+          pillVariant: "info" as const,
+          progressVariant: "info" as const,
+          pulse: true,
+        };
+      case "completed":
+        return {
+          label: "Completed",
+          pillVariant: "success" as const,
+          progressVariant: "success" as const,
+          pulse: false,
+        };
+      case "completed_with_warnings":
+        return {
+          label: "Completed with Warnings",
+          pillVariant: "warning" as const,
+          progressVariant: "warning" as const,
+          pulse: false,
+        };
+      case "failed":
+        return {
+          label: "Failed",
+          pillVariant: "destructive" as const,
+          progressVariant: "destructive" as const,
+          pulse: false,
+        };
+      case "cancelled":
+        return {
+          label: "Cancelled",
+          pillVariant: "neutral" as const,
+          progressVariant: "default" as const,
+          pulse: false,
+        };
+      default:
+        return {
+          label: "Ready",
+          pillVariant: "neutral" as const,
+          progressVariant: "default" as const,
+          pulse: false,
+        };
+    }
+  })();
+
   return (
     <div className="flex h-full flex-col bg-[var(--surface-canvas)] text-xs text-[var(--text-primary)]">
       {/* Unified Sub-Workspace Header */}
@@ -431,6 +633,7 @@ export const DumpBackupWizard: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
               value: "dump",
               label: "Built-in SQL Dump",
               icon: <HardDriveDownload />,
+              badge: dumpRunning ? "Running" : undefined,
             },
             {
               value: "execute_sql",
@@ -442,6 +645,7 @@ export const DumpBackupWizard: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
               value: "native_cli",
               label: "Native CLI Tools",
               icon: <Terminal />,
+              badge: running ? "Running" : undefined,
             },
           ]}
         />
@@ -456,7 +660,7 @@ export const DumpBackupWizard: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
               placeholder="Select Connection..."
               searchPlaceholder="Search connections..."
               emptyText="No connections found."
-              disabled={running || sqlRunnerRunning}
+              disabled={running || dumpRunning || sqlRunnerRunning}
               ariaLabel="Connection"
             />
           </div>
@@ -469,11 +673,11 @@ export const DumpBackupWizard: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
               placeholder="Select Database..."
               searchPlaceholder="Search databases..."
               emptyText="No databases available."
-              disabled={!connId || running || sqlRunnerRunning}
+              disabled={!connId || running || dumpRunning || sqlRunnerRunning}
               ariaLabel="Database"
             />
           </div>
-          {running && activeJobId && section !== "execute_sql" && (
+          {running && activeJobId && section === "native_cli" && (
             <Button
               type="button"
               variant="destructive-outline"
@@ -487,8 +691,8 @@ export const DumpBackupWizard: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
         </div>
       </div>
 
-      {/* Top Error Notice */}
-      {error && (
+      {/* Top Error Notice (Native CLI) */}
+      {error && section === "native_cli" && (
         <div className="flex items-center justify-between gap-2 border-b border-[var(--status-danger)]/30 bg-[var(--status-danger-subtle)] px-4 py-2 font-mono text-xs text-[var(--status-danger-text)] shrink-0">
           <span className="break-words">{error}</span>
           <Button
@@ -502,8 +706,8 @@ export const DumpBackupWizard: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
         </div>
       )}
 
-      {/* Active Progress Banner (Built-in Dump & Native CLI) */}
-      {running && section !== "execute_sql" && (
+      {/* Active Progress Banner (Native CLI) */}
+      {running && section === "native_cli" && (
         <div className="space-y-1.5 border-b border-[var(--border-subtle)] bg-[var(--status-info-subtle)] px-4 py-2.5 shrink-0">
           <div className="flex items-center justify-between gap-2 text-xs">
             <div className="flex min-w-0 items-center gap-2">
@@ -511,28 +715,51 @@ export const DumpBackupWizard: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
                 Running
               </StatusPill>
               <span className="truncate font-medium text-[var(--text-primary)]">
-                {section === "dump"
-                  ? progress
-                    ? `Dumping table ${Math.min(progress.completedItems + 1, progress.totalItems)}/${progress.totalItems}: ${progress.currentItem}`
-                    : "Streaming SQL Dump..."
-                  : `Running ${selectedTool}...`}
+                Running {selectedTool}...
               </span>
             </div>
-            {progress && (
-              <div className="flex shrink-0 items-center gap-3 font-mono text-[11px] text-[var(--text-secondary)] tabular-nums">
-                <span>{progress.rowsProcessed.toLocaleString()} rows</span>
-                <span>{(progress.elapsedMs / 1000).toFixed(1)}s</span>
-                <span className="w-12 text-right font-semibold text-[var(--status-info-text)]">
-                  {progress.percent.toFixed(1)}%
-                </span>
-              </div>
+          </div>
+          <Progress indeterminate variant="info" />
+        </div>
+      )}
+
+      {/* Background Built-in SQL Dump Notice when viewing another section */}
+      {dumpRunning && section !== "dump" && (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--status-info-subtle)] px-4 py-2 text-xs shrink-0">
+          <div className="flex min-w-0 items-center gap-2">
+            <StatusPill variant="info" pulse>
+              Running
+            </StatusPill>
+            <span className="truncate font-medium text-[var(--text-primary)]">
+              SQL dump is still running in the background (
+              {dumpPct.toFixed(0)}%)
+              {dumpProgress?.currentItem
+                ? ` — ${dumpProgress.currentItem}`
+                : ""}
+              .
+            </span>
+          </div>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <Button
+              type="button"
+              variant="outline"
+              size="xs"
+              onClick={() => setSection("dump")}
+            >
+              View Progress
+            </Button>
+            {dumpJobId && (
+              <Button
+                type="button"
+                variant="destructive-outline"
+                size="xs"
+                onClick={handleCancelDump}
+              >
+                <Square className="fill-current" />
+                Cancel
+              </Button>
             )}
           </div>
-          <Progress
-            value={progress ? Math.max(2, progress.percent) : undefined}
-            indeterminate={!progress}
-            variant="info"
-          />
         </div>
       )}
 
@@ -591,14 +818,14 @@ export const DumpBackupWizard: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
         />
       </div>
 
-      {section !== "execute_sql" && (
-        <div className="flex-1 overflow-auto p-4 space-y-4">
-          {section === "dump" && (
-            <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-              {/* Left: Table Selector */}
+      {section === "dump" && (
+        <div className="flex min-h-0 flex-1 flex-col overflow-auto p-4 lg:overflow-hidden">
+          <div className="flex h-full min-h-0 flex-col gap-4 lg:flex-row">
+            {/* Left: Table Selector & Dump Configuration */}
+            <div className="flex w-full shrink-0 flex-col gap-3 lg:w-[420px] xl:w-[460px] lg:min-h-0 lg:overflow-y-auto">
               <SectionPanel
                 title={`Tables (${selectedTables.size}/${tables.length} selected)`}
-                className="lg:col-span-7 flex flex-col"
+                className="flex flex-col shrink-0"
                 actions={
                   <div className="flex items-center gap-1.5">
                     <Button
@@ -608,7 +835,7 @@ export const DumpBackupWizard: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
                       onClick={() =>
                         setSelectedTables(new Set(tables.map((t) => t.name)))
                       }
-                      disabled={tables.length === 0}
+                      disabled={tables.length === 0 || dumpRunning}
                     >
                       Select All
                     </Button>
@@ -617,13 +844,13 @@ export const DumpBackupWizard: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
                       variant="ghost"
                       size="xs"
                       onClick={() => setSelectedTables(new Set())}
-                      disabled={selectedTables.size === 0}
+                      disabled={selectedTables.size === 0 || dumpRunning}
                     >
                       Clear
                     </Button>
                   </div>
                 }
-                bodyClassName="space-y-2.5 flex-1 flex flex-col"
+                bodyClassName="space-y-2.5 flex flex-col"
               >
                 <Input
                   inputSize="sm"
@@ -632,7 +859,7 @@ export const DumpBackupWizard: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
                   placeholder="Filter tables..."
                   leftIcon={<Search className="size-3.5" />}
                 />
-                <div className="max-h-[420px] min-h-[220px] flex-1 overflow-y-auto rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-[var(--surface-canvas)] p-2">
+                <div className="max-h-[240px] min-h-[150px] overflow-y-auto rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-[var(--surface-canvas)] p-2">
                   {filteredTables.length === 0 ? (
                     <EmptyState
                       compact
@@ -649,20 +876,22 @@ export const DumpBackupWizard: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
                       }
                     />
                   ) : (
-                    <div className="grid grid-cols-1 gap-1 sm:grid-cols-2 xl:grid-cols-3">
+                    <div className="grid grid-cols-1 gap-1 sm:grid-cols-2">
                       {filteredTables.map((t) => {
                         const checked = selectedTables.has(t.name);
                         return (
                           <label
                             key={t.name}
+                            title={t.name}
                             className={`flex cursor-pointer items-center gap-2 rounded-[var(--radius-xs)] px-2 py-1.5 font-mono text-xs transition-colors ${
                               checked
                                 ? "bg-[var(--accent-subtle)] text-[var(--accent-text)]"
                                 : "hover:bg-[var(--surface-hover)] text-[var(--text-primary)]"
-                            }`}
+                            } ${dumpRunning ? "pointer-events-none opacity-60" : ""}`}
                           >
                             <Checkbox
                               checked={checked}
+                              disabled={dumpRunning}
                               onCheckedChange={(next) =>
                                 setSelectedTables((prev) => {
                                   const copy = new Set(prev);
@@ -681,149 +910,256 @@ export const DumpBackupWizard: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
                 </div>
               </SectionPanel>
 
-              {/* Right: Dump Output & Options */}
-              <div className="space-y-4 lg:col-span-5">
-                <SectionPanel
-                  title="Dump Configuration"
-                  bodyClassName="space-y-4"
+              <SectionPanel
+                title="Dump Configuration"
+                className="shrink-0"
+                bodyClassName="space-y-3.5"
+              >
+                <div className="space-y-1.5">
+                  <Label htmlFor="dump-output-path">
+                    Output <code className="font-mono">.sql</code> File Path
+                  </Label>
+                  <div className="flex gap-1.5">
+                    <Input
+                      id="dump-output-path"
+                      inputSize="md"
+                      mono
+                      value={dumpPath}
+                      title={dumpPath || undefined}
+                      disabled={dumpRunning}
+                      onChange={(e) => {
+                        setDumpPath(e.target.value);
+                        if (dumpError) setDumpError(null);
+                      }}
+                      placeholder={`/tmp/${effDb || "backup"}_dump.sql`}
+                      className="flex-1"
+                    />
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="md"
+                      disabled={dumpRunning}
+                      onClick={async () => {
+                        try {
+                          const p = await saveDialog({
+                            defaultPath: `${effDb || "backup"}_dump.sql`,
+                            filters: [{ name: "SQL", extensions: ["sql"] }],
+                          });
+                          if (typeof p === "string" && p.trim()) {
+                            setDumpPath(p);
+                            setDumpError(null);
+                          }
+                        } catch (err) {
+                          setDumpError(
+                            `Failed to open save dialog: ${formatApiError(err)}`
+                          );
+                        }
+                      }}
+                    >
+                      <FolderOpen />
+                      Browse
+                    </Button>
+                  </div>
+                </div>
+
+                <div className="space-y-2 rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-[var(--surface-panel)]/60 p-2.5">
+                  <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--text-primary)]">
+                    <Checkbox
+                      checked={includeStructure}
+                      disabled={dumpRunning}
+                      onCheckedChange={(v) => setIncludeStructure(v === true)}
+                    />
+                    <span>Include Structure (DDL)</span>
+                  </label>
+                  <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--text-primary)]">
+                    <Checkbox
+                      checked={includeData}
+                      disabled={dumpRunning}
+                      onCheckedChange={(v) => setIncludeData(v === true)}
+                    />
+                    <span>Include Data (Chunked INSERT)</span>
+                  </label>
+                  <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--text-primary)]">
+                    <Checkbox
+                      checked={dropExisting}
+                      disabled={dumpRunning}
+                      onCheckedChange={(v) => setDropExisting(v === true)}
+                    />
+                    <span>Add DROP TABLE IF EXISTS</span>
+                  </label>
+                </div>
+
+                <div className="flex items-center justify-between gap-3">
+                  <Label htmlFor="dump-chunk-size">
+                    Rows per INSERT batch
+                  </Label>
+                  <Input
+                    id="dump-chunk-size"
+                    type="number"
+                    inputSize="sm"
+                    mono
+                    disabled={dumpRunning}
+                    value={chunkSize}
+                    onChange={(e) =>
+                      setChunkSize(Number(e.target.value) || 250)
+                    }
+                    className="w-24 text-right"
+                  />
+                </div>
+
+                {dumpError && dumpStatus === "idle" && (
+                  <div className="rounded-[var(--radius-sm)] border border-[var(--status-danger)]/30 bg-[var(--status-danger-subtle)] px-2.5 py-2 font-mono text-xs text-[var(--status-danger-text)]">
+                    {dumpError}
+                  </div>
+                )}
+
+                <Button
+                  type="button"
+                  variant="default"
+                  size="lg"
+                  loading={dumpRunning}
+                  disabled={dumpRunning}
+                  onClick={handleRunDump}
+                  className="w-full"
                 >
-                  <div className="space-y-1.5">
-                    <Label htmlFor="dump-output-path">
-                      Output <code className="font-mono">.sql</code> File Path
-                    </Label>
-                    <div className="flex gap-1.5">
-                      <Input
-                        id="dump-output-path"
-                        inputSize="md"
-                        mono
-                        value={dumpPath}
-                        onChange={(e) => {
-                          setDumpPath(e.target.value);
-                          if (error) setError(null);
-                        }}
-                        placeholder={`/tmp/${effDb || "backup"}_dump.sql`}
-                        className="flex-1"
-                      />
+                  {dumpRunning ? (
+                    <span className="tabular-nums">
+                      Dumping... ({dumpPct.toFixed(0)}%)
+                    </span>
+                  ) : (
+                    <>
+                      <Play className="fill-current" />
+                      Start Streaming SQL Dump
+                    </>
+                  )}
+                </Button>
+              </SectionPanel>
+            </div>
+
+            {/* Right: Dump Telemetry & Live Console Log */}
+            <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3">
+              <Card className="shrink-0 overflow-hidden">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--surface-panel)]/60 px-3.5 py-2">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+                      Dump Telemetry
+                    </span>
+                    <StatusPill
+                      variant={dumpStatusMeta.pillVariant}
+                      pulse={dumpStatusMeta.pulse}
+                    >
+                      {dumpStatusMeta.label}
+                    </StatusPill>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    {dumpRunning ? (
                       <Button
                         type="button"
-                        variant="outline"
-                        size="md"
-                        onClick={async () => {
-                          try {
-                            const p = await saveDialog({
-                              defaultPath: `${effDb || "backup"}_dump.sql`,
-                              filters: [{ name: "SQL", extensions: ["sql"] }],
-                            });
-                            if (typeof p === "string" && p.trim()) {
-                              setDumpPath(p);
-                              setError(null);
-                            }
-                          } catch (err) {
-                            setError(
-                              `Failed to open save dialog: ${formatApiError(err)}`
-                            );
-                          }
-                        }}
+                        variant="destructive-outline"
+                        size="xs"
+                        onClick={handleCancelDump}
                       >
-                        <FolderOpen />
-                        Browse
+                        <Square className="fill-current" />
+                        Cancel
                       </Button>
-                    </div>
+                    ) : dumpStatus !== "idle" ? (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="xs"
+                        onClick={handleResetDump}
+                      >
+                        <RotateCcw />
+                        Reset
+                      </Button>
+                    ) : null}
+                  </div>
+                </div>
+
+                <div className="space-y-2.5 p-3.5">
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="truncate font-medium text-[var(--text-primary)]">
+                      {dumpResult?.summary ||
+                        (dumpRunning && dumpProgress
+                          ? `Dumping table ${Math.min(dumpCompletedTables + 1, dumpTotalTables)}/${dumpTotalTables}: ${dumpProgress.currentItem}`
+                          : selectedTables.size > 0
+                            ? `Ready to dump ${selectedTables.size} table(s)${dumpPath.trim() ? ` to ${dumpPath.trim().split(/[/\\]/).pop()}` : ""}`
+                            : "Select tables and an output .sql path to start streaming SQL dump.")}
+                    </span>
+                    <span className="shrink-0 font-mono text-xs font-semibold text-[var(--text-secondary)] tabular-nums">
+                      {dumpPct.toFixed(1)}%
+                    </span>
                   </div>
 
-                  <div className="space-y-2.5 rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-[var(--surface-panel)]/60 p-3">
-                    <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--text-primary)]">
-                      <Checkbox
-                        checked={includeStructure}
-                        onCheckedChange={(v) => setIncludeStructure(v === true)}
-                      />
-                      <span>Include Structure (DDL)</span>
-                    </label>
-                    <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--text-primary)]">
-                      <Checkbox
-                        checked={includeData}
-                        onCheckedChange={(v) => setIncludeData(v === true)}
-                      />
-                      <span>Include Data (Chunked INSERT)</span>
-                    </label>
-                    <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--text-primary)]">
-                      <Checkbox
-                        checked={dropExisting}
-                        onCheckedChange={(v) => setDropExisting(v === true)}
-                      />
-                      <span>Add DROP TABLE IF EXISTS</span>
-                    </label>
-                  </div>
+                  <Progress
+                    value={dumpRunning ? Math.max(2, dumpPct) : dumpPct}
+                    variant={dumpStatusMeta.progressVariant}
+                  />
 
-                  <div className="flex items-center justify-between gap-3">
-                    <Label htmlFor="dump-chunk-size">
-                      Rows per INSERT batch
-                    </Label>
-                    <Input
-                      id="dump-chunk-size"
-                      type="number"
-                      inputSize="sm"
-                      mono
-                      value={chunkSize}
-                      onChange={(e) =>
-                        setChunkSize(Number(e.target.value) || 250)
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[11px] text-[var(--text-secondary)] tabular-nums">
+                    <span>
+                      {dumpCompletedTables}/{dumpTotalTables} tables
+                    </span>
+                    <span>{dumpRows.toLocaleString()} rows</span>
+                    {dumpBytes > 0 && <span>{formatBytes(dumpBytes)}</span>}
+                    <span
+                      className={
+                        dumpErrorsCount > 0
+                          ? "font-semibold text-[var(--status-danger-text)]"
+                          : ""
                       }
-                      className="w-24 text-right"
-                    />
+                    >
+                      {dumpErrorsCount.toLocaleString()} errors
+                    </span>
+                    <span>{formatDuration(dumpElapsedMs)} elapsed</span>
+                    {dumpRunning &&
+                      dumpProgress?.etaMs != null &&
+                      dumpProgress.etaMs > 0 && (
+                        <span>~{formatDuration(dumpProgress.etaMs)} ETA</span>
+                      )}
                   </div>
 
-                  <Button
-                    type="button"
-                    variant="default"
-                    size="lg"
-                    loading={running}
-                    disabled={running}
-                    onClick={handleRunDump}
-                    className="w-full"
-                  >
-                    {running ? (
-                      <span className="tabular-nums">
-                        Dumping...{" "}
-                        {progress ? `(${progress.percent.toFixed(0)}%)` : ""}
-                      </span>
-                    ) : (
-                      <>
-                        <Play className="fill-current" />
-                        Start Streaming SQL Dump
-                      </>
-                    )}
-                  </Button>
-                </SectionPanel>
-
-                {jobResult && (
-                  <Card className="p-3.5 space-y-2.5">
-                    <div className="flex items-center gap-2 font-semibold text-xs">
-                      {jobResult.ok ? (
-                        <CheckCircle2 className="size-4 shrink-0 text-[var(--status-success-text)]" />
-                      ) : (
-                        <XCircle className="size-4 shrink-0 text-[var(--status-danger-text)]" />
-                      )}
-                      <span className="text-[var(--text-primary)]">
-                        {jobResult.summary}
-                      </span>
-                      <Badge variant="neutral" className="ml-auto font-mono tabular-nums">
-                        {jobResult.durationMs}ms
-                      </Badge>
+                  {dumpError && dumpStatus !== "idle" && (
+                    <div className="rounded-[var(--radius-sm)] border border-[var(--status-danger)]/30 bg-[var(--status-danger-subtle)] px-2.5 py-2 font-mono text-xs text-[var(--status-danger-text)]">
+                      {dumpError}
                     </div>
-                    {jobResult.errors.length > 0 && (
-                      <CodePreview
-                        title="Errors"
-                        code={jobResult.errors.join("\n")}
-                        maxHeightClassName="max-h-40"
-                      />
-                    )}
-                  </Card>
-                )}
-              </div>
-            </div>
-          )}
+                  )}
+                </div>
+              </Card>
 
-          {section === "native_cli" && (
+              <ConsoleLogViewer
+                entries={dumpConsoleEntries}
+                title="Live Console Log"
+                emptyMessage={
+                  dumpRunning
+                    ? "Waiting for output..."
+                    : "Table dump progress, row counts, and diagnostics will stream here."
+                }
+                onClear={
+                  !dumpRunning
+                    ? () => {
+                        setDumpLogs([]);
+                        setDumpTotalLogCount(0);
+                      }
+                    : undefined
+                }
+                headerExtra={
+                  dumpTotalLogCount > MAX_DUMP_LOG_ENTRIES ? (
+                    <span className="font-mono text-[11px] text-[var(--text-muted)] tabular-nums">
+                      last {MAX_DUMP_LOG_ENTRIES.toLocaleString()} of{" "}
+                      {dumpTotalLogCount.toLocaleString()}
+                    </span>
+                  ) : undefined
+                }
+                className="min-h-[260px] flex-1"
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {section === "native_cli" && (
+        <div className="flex-1 overflow-auto p-4 space-y-4">
             <div className="space-y-4">
               {/* Auto-detected binaries */}
               <SectionPanel
@@ -1042,7 +1378,6 @@ export const DumpBackupWizard: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
                 </div>
               </div>
             </div>
-          )}
         </div>
       )}
     </div>

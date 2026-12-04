@@ -11,8 +11,10 @@ use postgres_native_tls::MakeTlsConnector;
 use std::collections::HashMap;
 use std::fs;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use tokio::sync::Mutex;
+
+const PG_CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 use tokio_postgres::types::{FromSql, Type};
 use tokio_postgres::{CancelToken, Client, Config, NoTls, Row};
 use uuid::Uuid;
@@ -344,8 +346,20 @@ impl PostgresDriver {
             clients: Mutex::new(HashMap::new()),
             cancel_tokens: Arc::new(Mutex::new(HashMap::new())),
         };
-        // Verify connectivity immediately
-        let _ = driver.get_client(Some(&default_db)).await?;
+        // Verify connectivity immediately with a strict timeout
+        let _ = tokio::time::timeout(PG_CONNECT_TIMEOUT, driver.get_client(Some(&default_db)))
+            .await
+            .map_err(|_| DbaError::Database {
+                message: format!(
+                    "PostgreSQL connection to {}:{} timed out after {}s",
+                    driver.host,
+                    driver.port,
+                    PG_CONNECT_TIMEOUT.as_secs()
+                ),
+                code: Some("ETIMEDOUT".into()),
+                detail: None,
+                line: None,
+            })??;
         Ok(driver)
     }
 

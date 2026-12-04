@@ -57,6 +57,7 @@ export const ObjectsBrowser: React.FC = () => {
   const {
     connections,
     connectedIds,
+    connectingIds,
     activeTabId,
     tabs,
     browserContext,
@@ -841,17 +842,21 @@ export const ObjectsBrowser: React.FC = () => {
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
               {connections.map((c) => {
                 const active = connectedIds.has(c.id);
+                const isConnecting = connectingIds.has(c.id);
                 const isCardSelected = selectedConnectionId === c.id;
                 return (
                   <div
                     key={c.id}
+                    aria-busy={isConnecting}
                     onClick={(e) => {
                       e.stopPropagation();
                       setSelectedConnectionId(c.id);
                     }}
                     onDoubleClick={(e) => {
                       e.stopPropagation();
-                      connectTo(c.id);
+                      if (!isConnecting && !active) {
+                        connectTo(c.id);
+                      }
                     }}
                     onContextMenu={(e) => {
                       e.preventDefault();
@@ -864,7 +869,9 @@ export const ObjectsBrowser: React.FC = () => {
                         connection: c,
                       });
                     }}
-                    className={`group p-3.5 rounded-[var(--radius-lg)] border transition-colors cursor-pointer flex items-start gap-3 select-none ${
+                    className={`group p-3.5 rounded-[var(--radius-lg)] border transition-colors flex items-start gap-3 select-none ${
+                      isConnecting ? "cursor-wait opacity-85" : "cursor-pointer"
+                    } ${
                       isCardSelected
                         ? "border-[var(--accent-border)] bg-[var(--accent-subtle)]"
                         : "border-[var(--border-subtle)] bg-[var(--surface-card)] hover:border-[var(--border-strong)] hover:bg-[var(--surface-panel)]"
@@ -876,7 +883,11 @@ export const ObjectsBrowser: React.FC = () => {
                         <div className="flex items-center gap-1.5 min-w-0">
                           <span
                             className={`w-2 h-2 rounded-full shrink-0 ${
-                              active ? "bg-[var(--status-success)]" : "bg-[var(--text-disabled)]"
+                              isConnecting
+                                ? "bg-indigo-500 animate-pulse"
+                                : active
+                                ? "bg-[var(--status-success)]"
+                                : "bg-[var(--text-disabled)]"
                             }`}
                           />
                           <span className="font-semibold text-xs truncate text-[var(--text-primary)]">
@@ -885,15 +896,30 @@ export const ObjectsBrowser: React.FC = () => {
                         </div>
                         <button
                           type="button"
+                          disabled={isConnecting}
                           onClick={(e) => {
                             e.stopPropagation();
+                            if (isConnecting) return;
                             if (active) disconnectFrom(c.id);
                             else connectTo(c.id);
                           }}
-                          title={active ? "Disconnect" : "Connect"}
-                          className="opacity-0 group-hover:opacity-100 focus:opacity-100 px-1.5 py-0.5 rounded-[var(--radius-xs)] text-[10px] font-medium bg-[var(--surface-elevated)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)] transition-all shrink-0 cursor-pointer"
+                          title={isConnecting ? "Connecting..." : active ? "Disconnect" : "Connect"}
+                          className={`${
+                            isConnecting
+                              ? "opacity-100 cursor-wait"
+                              : "opacity-0 group-hover:opacity-100 focus:opacity-100 cursor-pointer"
+                          } inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[var(--radius-xs)] text-[10px] font-medium bg-[var(--surface-elevated)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)] disabled:opacity-70 transition-all shrink-0`}
                         >
-                          {active ? "Disconnect" : "Connect"}
+                          {isConnecting ? (
+                            <>
+                              <RefreshCw className="w-2.5 h-2.5 animate-spin text-indigo-400" />
+                              Connecting...
+                            </>
+                          ) : active ? (
+                            "Disconnect"
+                          ) : (
+                            "Connect"
+                          )}
                         </button>
                       </div>
                       <div className="text-[0.72rem] font-mono text-[var(--text-muted)] truncate mt-0.5">
@@ -949,13 +975,23 @@ export const ObjectsBrowser: React.FC = () => {
                     </button>
                   ) : (
                     <button
+                      disabled={connectingIds.has(c.id)}
                       onClick={() => {
+                        if (connectingIds.has(c.id)) return;
                         connectTo(c.id);
                         setCtxMenu(null);
                       }}
-                      className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-[var(--surface-hover)] cursor-pointer"
+                      className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-[var(--surface-hover)] disabled:opacity-50 disabled:cursor-wait cursor-pointer"
                     >
-                      <PlugZap className="w-3.5 h-3.5 text-emerald-400" /> Connect
+                      {connectingIds.has(c.id) ? (
+                        <>
+                          <RefreshCw className="w-3.5 h-3.5 animate-spin text-indigo-400" /> Connecting...
+                        </>
+                      ) : (
+                        <>
+                          <PlugZap className="w-3.5 h-3.5 text-emerald-400" /> Connect
+                        </>
+                      )}
                     </button>
                   )}
                   <div className="my-1 border-t border-[var(--border-subtle)]" />

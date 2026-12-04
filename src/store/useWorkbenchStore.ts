@@ -159,6 +159,7 @@ interface WorkbenchStore {
   // Connections & Tree Cache
   connections: ConnectionProfile[];
   connectedIds: Set<string>;
+  connectingIds: Set<string>;
   databasesByConn: Record<string, DatabaseInfo[]>;
   schemasByConnDb: Record<string, SchemaInfo[]>;
   objectsByKey: Record<string, DatabaseObject[]>;
@@ -296,6 +297,7 @@ const readBool = (key: string, fallback: boolean): boolean => {
 };
 
 let persistRecoveryTimer: number | null = null;
+const inFlightConnects = new Map<string, Promise<boolean>>();
 
 export const useWorkbenchStore = create<WorkbenchStore>((set, get) => ({
   theme: (localStorage.getItem("dv_theme") as ThemeMode) || "dark",
@@ -351,6 +353,7 @@ export const useWorkbenchStore = create<WorkbenchStore>((set, get) => ({
 
   connections: [],
   connectedIds: new Set(),
+  connectingIds: new Set(),
   databasesByConn: {},
   schemasByConnDb: {},
   objectsByKey: {},
@@ -1010,33 +1013,61 @@ export const useWorkbenchStore = create<WorkbenchStore>((set, get) => ({
   },
 
   connectTo: async (connectionId) => {
+    if (get().connectedIds.has(connectionId)) {
+      return true;
+    }
+    const existing = inFlightConnects.get(connectionId);
+    if (existing) {
+      return existing;
+    }
+
     const profile = get().connections.find((c) => c.id === connectionId);
     const label = `Connecting to ${profile?.name ?? connectionId}...`;
-    return get().runActivity(label, async () => {
-      try {
-        const res = await api.connectDb(connectionId);
-        set((s) => {
-          const next = new Set(s.connectedIds);
-          next.add(connectionId);
-          return { connectedIds: next, activeConnectionId: connectionId };
-        });
-        get().addLog(
-          "success",
-          `Connected to ${profile?.name ?? connectionId} (${res.latencyMs}ms)${
-            res.serverVersion ? ` — ${res.serverVersion.slice(0, 60)}` : ""
-          }`
-        );
-        await get().loadDatabases(connectionId);
-        return true;
-      } catch (err) {
-        get().addLog(
-          "error",
-          `Connection failed (${profile?.name ?? connectionId}): ${formatApiError(err)}`
-        );
-        set({ bottomDrawerOpen: true, bottomDrawerTab: "console" });
-        return false;
-      }
+
+    set((s) => {
+      const next = new Set(s.connectingIds);
+      next.add(connectionId);
+      return { connectingIds: next };
     });
+
+    const promise = get()
+      .runActivity(label, async () => {
+        try {
+          const res = await api.connectDb(connectionId);
+          set((s) => {
+            const next = new Set(s.connectedIds);
+            next.add(connectionId);
+            return { connectedIds: next, activeConnectionId: connectionId };
+          });
+          get().addLog(
+            "success",
+            `Connected to ${profile?.name ?? connectionId} (${res.latencyMs}ms)${
+              res.serverVersion ? ` — ${res.serverVersion.slice(0, 60)}` : ""
+            }`
+          );
+          await get().loadDatabases(connectionId);
+          return true;
+        } catch (err) {
+          get().addLog(
+            "error",
+            `Connection failed (${profile?.name ?? connectionId}): ${formatApiError(err)}`
+          );
+          set({ bottomDrawerOpen: true, bottomDrawerTab: "console" });
+          return false;
+        }
+      })
+      .finally(() => {
+        inFlightConnects.delete(connectionId);
+        set((s) => {
+          if (!s.connectingIds.has(connectionId)) return s;
+          const next = new Set(s.connectingIds);
+          next.delete(connectionId);
+          return { connectingIds: next };
+        });
+      });
+
+    inFlightConnects.set(connectionId, promise);
+    return promise;
   },
 
   disconnectFrom: async (connectionId) => {

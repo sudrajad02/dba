@@ -195,6 +195,7 @@ export const ObjectExplorer: React.FC = () => {
   const {
     connections,
     connectedIds,
+    connectingIds,
     databasesByConn,
     schemasByConnDb,
     objectsByKey,
@@ -598,6 +599,7 @@ export const ObjectExplorer: React.FC = () => {
 
   const handleToggleConnection = async (conn: ConnectionProfile) => {
     const key = `conn:${conn.id}`;
+    if (connectingIds.has(conn.id)) return;
     if (!connectedIds.has(conn.id)) {
       setLoading(key, true);
       const ok = await connectTo(conn.id);
@@ -623,6 +625,7 @@ export const ObjectExplorer: React.FC = () => {
   const handleDoubleClickConnection = async (conn: ConnectionProfile) => {
     const key = `conn:${conn.id}`;
     setSelectedNodeKey(key);
+    if (connectingIds.has(conn.id)) return;
     if (!connectedIds.has(conn.id)) {
       setLoading(key, true);
       const ok = await connectTo(conn.id);
@@ -1465,6 +1468,7 @@ export const ObjectExplorer: React.FC = () => {
               <div className="space-y-0.5">
                 {conns.map((conn) => {
                   const isConnected = connectedIds.has(conn.id);
+                  const isConnecting = connectingIds.has(conn.id);
                   const connKey = `conn:${conn.id}`;
                   const isOpen = expanded.has(connKey);
                   const dbs = databasesByConn[conn.id] ?? [];
@@ -1479,10 +1483,13 @@ export const ObjectExplorer: React.FC = () => {
                       <div
                         role="button"
                         tabIndex={0}
+                        aria-busy={isConnecting}
                         onClick={() => handleSelectConnection(conn)}
-                        onDoubleClick={() => handleDoubleClickConnection(conn)}
+                        onDoubleClick={() => {
+                          if (!isConnecting) handleDoubleClickConnection(conn);
+                        }}
                         onKeyDown={(e) => {
-                          if (e.key === "Enter") handleDoubleClickConnection(conn);
+                          if (e.key === "Enter" && !isConnecting) handleDoubleClickConnection(conn);
                         }}
                         onContextMenu={(e) => {
                           e.preventDefault();
@@ -1494,7 +1501,9 @@ export const ObjectExplorer: React.FC = () => {
                             connection: conn,
                           });
                         }}
-                        className={`group h-[26px] flex items-center gap-1.5 px-1 rounded-md text-xs cursor-pointer transition-colors ${
+                        className={`group h-[26px] flex items-center gap-1.5 px-1 rounded-md text-xs transition-colors ${
+                          isConnecting ? "cursor-wait opacity-80" : "cursor-pointer"
+                        } ${
                           isActiveConn
                             ? "bg-sky-500/20 text-sky-700 dark:text-sky-200 font-semibold"
                             : "font-medium text-zinc-800 dark:text-zinc-100 hover:bg-[var(--surface-hover)]"
@@ -1502,12 +1511,13 @@ export const ObjectExplorer: React.FC = () => {
                       >
                         <button
                           type="button"
+                          disabled={isConnecting}
                           onClick={(e) => {
                             e.stopPropagation();
-                            handleToggleConnection(conn);
+                            if (!isConnecting) handleToggleConnection(conn);
                           }}
                           aria-label={isOpen ? `Collapse ${conn.name}` : `Expand ${conn.name}`}
-                          className="w-4 h-4 flex items-center justify-center rounded hover:bg-zinc-300/70 dark:hover:bg-zinc-700/80 text-zinc-500 shrink-0 cursor-pointer"
+                          className="w-4 h-4 flex items-center justify-center rounded hover:bg-zinc-300/70 dark:hover:bg-zinc-700/80 text-zinc-500 shrink-0 cursor-pointer disabled:opacity-40 disabled:cursor-wait"
                         >
                           {isOpen ? (
                             <ChevronDown className="w-3.5 h-3.5 shrink-0" />
@@ -1532,7 +1542,7 @@ export const ObjectExplorer: React.FC = () => {
                             }`}
                           />
                         )}
-                        {loadingKeys.has(connKey) && (
+                        {(isConnecting || loadingKeys.has(connKey)) && (
                           <RefreshCw className="w-3 h-3 animate-spin text-indigo-400 shrink-0" />
                         )}
                       </div>
@@ -1882,13 +1892,23 @@ export const ObjectExplorer: React.FC = () => {
                   </button>
                 ) : (
                   <button
+                    disabled={connectingIds.has(ctxConn.id)}
                     onClick={() => {
+                      if (connectingIds.has(ctxConn.id)) return;
                       connectTo(ctxConn.id);
                       setCtxMenu(null);
                     }}
-                    className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-[var(--surface-hover)] cursor-pointer"
+                    className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-[var(--surface-hover)] disabled:opacity-50 disabled:cursor-wait cursor-pointer"
                   >
-                    <PlugZap className="w-3.5 h-3.5 text-emerald-400" /> Connect
+                    {connectingIds.has(ctxConn.id) ? (
+                      <>
+                        <RefreshCw className="w-3.5 h-3.5 animate-spin text-indigo-400" /> Connecting...
+                      </>
+                    ) : (
+                      <>
+                        <PlugZap className="w-3.5 h-3.5 text-emerald-400" /> Connect
+                      </>
+                    )}
                   </button>
                 )}
                 <button

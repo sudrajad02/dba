@@ -1,5 +1,6 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import App from "./App";
 import "./index.css";
 
@@ -43,3 +44,16 @@ ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
     <App />
   </React.StrictMode>
 );
+
+// Reveal the initially-hidden Tauri window only after the first rendered frame
+// to eliminate blank/black startup flashes on Linux WebKit2GTK.
+requestAnimationFrame(() => {
+  requestAnimationFrame(() => {
+    try {
+      const win = getCurrentWindow();
+      void win.show().then(() => win.setFocus()).catch(() => {});
+    } catch {
+      // Running outside Tauri (e.g. plain browser dev)
+    }
+  });
+});
