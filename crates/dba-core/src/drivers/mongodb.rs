@@ -86,12 +86,11 @@ impl MongoDriver {
                 opts.server_selection_timeout = Some(Duration::from_secs(10));
             }
 
-            if via_ssh_tunnel {
-                opts.direct_connection = Some(true);
-            } else if mongo_opts.direct_connection
-                && !uri_has_direct_conn
-                && !is_srv
-                && !parsed.host.contains(',')
+            if via_ssh_tunnel
+                || (mongo_opts.direct_connection
+                    && !uri_has_direct_conn
+                    && !is_srv
+                    && !parsed.host.contains(','))
             {
                 opts.direct_connection = Some(true);
             }

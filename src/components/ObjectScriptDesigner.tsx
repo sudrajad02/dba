@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import "../lib/monacoSetup";
 import Editor, { type OnMount } from "@monaco-editor/react";
 import {
   AlertTriangle,

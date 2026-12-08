@@ -119,19 +119,29 @@ fn probe_version(path: &PathBuf, name: &str) -> Option<String> {
         .map(ToString::to_string)
 }
 
+pub struct NativeCliTarget<'a> {
+    pub profile: &'a ConnectionProfile,
+    pub effective_host: &'a str,
+    pub effective_port: u16,
+    pub password: Option<&'a str>,
+}
+
 /// Runs a native CLI dump/restore tool (`pg_dump`, `pg_restore`, `psql`, `mysqldump`, `mysql`, `mongodump`, `mongorestore`, `sqlpackage`).
 /// Passes credentials via environment variables (`PGPASSWORD`, `MYSQL_PWD`) or `0600` temp config/response files
 /// so plaintext passwords are never exposed in process arguments (`/proc/<pid>/cmdline`).
 pub async fn run_native_cli(
-    profile: &ConnectionProfile,
-    effective_host: &str,
-    effective_port: u16,
-    password: Option<&str>,
+    target: NativeCliTarget<'_>,
     req: &NativeCliRunRequest,
     job_id: String,
     cancel: Arc<AtomicBool>,
     on_log: Option<LogCallback>,
 ) -> Result<NativeCliRunResult> {
+    let NativeCliTarget {
+        profile,
+        effective_host,
+        effective_port,
+        password,
+    } = target;
     let start = Instant::now();
     let bin_path = find_in_path(&req.tool).ok_or_else(|| {
         DbaError::Storage(format!(

@@ -227,12 +227,10 @@ fn parse_mongo_uri(trimmed: &str) -> Result<ParsedConnectionUri> {
                         tls_flag = Some(false);
                     }
                 }
-                "tlsallowinvalidcertificates"
-                | "tlsinsecure"
-                | "sslallowinvalidcertificates" => {
-                    if val.eq_ignore_ascii_case("true") || val == "1" {
-                        allow_invalid_certs = true;
-                    }
+                "tlsallowinvalidcertificates" | "tlsinsecure" | "sslallowinvalidcertificates"
+                    if val.eq_ignore_ascii_case("true") || val == "1" =>
+                {
+                    allow_invalid_certs = true;
                 }
                 _ => {}
             }

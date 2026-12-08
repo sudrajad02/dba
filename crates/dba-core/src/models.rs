@@ -24,35 +24,25 @@ impl DbEngine {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum EnvironmentTag {
+    #[default]
     Local,
     Dev,
     Staging,
     Production,
 }
 
-impl Default for EnvironmentTag {
-    fn default() -> Self {
-        EnvironmentTag::Local
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum SslMode {
     Disable,
+    #[default]
     Prefer,
     Require,
     VerifyCa,
     VerifyFull,
-}
-
-impl Default for SslMode {
-    fn default() -> Self {
-        SslMode::Prefer
-    }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -64,17 +54,12 @@ pub struct SslConfig {
     pub client_key_path: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SshAuthMethod {
     Password,
+    #[default]
     PrivateKey,
-}
-
-impl Default for SshAuthMethod {
-    fn default() -> Self {
-        SshAuthMethod::PrivateKey
-    }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -766,30 +751,20 @@ pub enum DataFileFormat {
     Sql,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SqlExportMode {
+    #[default]
     Insert,
     Upsert,
 }
 
-impl Default for SqlExportMode {
-    fn default() -> Self {
-        SqlExportMode::Insert
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ImportErrorPolicy {
+    #[default]
     StopOnError,
     SkipAndLog,
-}
-
-impl Default for ImportErrorPolicy {
-    fn default() -> Self {
-        ImportErrorPolicy::StopOnError
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1022,19 +997,14 @@ pub struct NativeCliRunResult {
     pub duration_ms: u64,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TransferTableMode {
     DropAndRecreate,
+    #[default]
     CreateIfNotExists,
     Append,
     Upsert,
-}
-
-impl Default for TransferTableMode {
-    fn default() -> Self {
-        TransferTableMode::CreateIfNotExists
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1295,18 +1265,13 @@ pub struct DataSyncPlan {
     pub summary: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ErCardinality {
     OneToOne,
+    #[default]
     OneToMany,
     ManyToMany,
-}
-
-impl Default for ErCardinality {
-    fn default() -> Self {
-        ErCardinality::OneToMany
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1618,9 +1583,10 @@ pub struct DataGenResult {
     pub error: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ChartType {
+    #[default]
     Bar,
     StackedBar,
     Line,
@@ -1629,12 +1595,6 @@ pub enum ChartType {
     Donut,
     Scatter,
     Kpi,
-}
-
-impl Default for ChartType {
-    fn default() -> Self {
-        ChartType::Bar
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1694,20 +1654,15 @@ pub struct BatchStep {
     pub config: serde_json::Value,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SchedulePreset {
+    #[default]
     Manual,
     Hourly,
     Daily,
     Weekly,
     Custom,
-}
-
-impl Default for SchedulePreset {
-    fn default() -> Self {
-        SchedulePreset::Manual
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

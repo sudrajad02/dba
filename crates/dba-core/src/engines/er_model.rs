@@ -263,8 +263,8 @@ fn topological_table_indices(model: &ErModel) -> Vec<usize> {
     }
 
     // Append any remaining nodes involved in cycles in their original order
-    for i in 0..n {
-        if !visited[i] {
+    for (i, &is_visited) in visited.iter().enumerate().take(n) {
+        if !is_visited {
             order.push(i);
         }
     }

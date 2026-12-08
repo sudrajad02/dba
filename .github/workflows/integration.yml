@@ -1,0 +1,52 @@
+name: Live DB Integration Tests
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+      - master
+    paths:
+      - "crates/dba-core/src/drivers/**"
+      - "crates/dba-core/src/manager.rs"
+      - "crates/dba-core/tests/**"
+      - "docker-compose.test.yml"
+      - ".github/workflows/integration.yml"
+
+jobs:
+  live-db-tests:
+    runs-on: ubuntu-22.04
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: ". -> target"
+
+      - name: Start database test containers
+        run: docker compose -f docker-compose.test.yml up -d --wait
+
+      - name: Run PostgreSQL live integration test
+        run: cargo test -p dba-core --test postgres_live -- --ignored --nocapture
+
+      - name: Run MySQL live integration test
+        run: cargo test -p dba-core --test mysql_live -- --ignored --nocapture
+
+      - name: Run MSSQL live integration test
+        run: cargo test -p dba-core --test mssql_live -- --ignored --nocapture
+
+      - name: Run MongoDB live integration test
+        run: cargo test -p dba-core --test mongodb_live -- --ignored --nocapture
+
+      - name: Run Redis live integration test
+        run: cargo test -p dba-core --test redis_live -- --ignored --nocapture
+
+      - name: Tear down database test containers
+        if: always()
+        run: docker compose -f docker-compose.test.yml down -v

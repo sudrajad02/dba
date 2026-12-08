@@ -12,37 +12,39 @@ use dba_core::{
 use std::sync::Arc;
 use uuid::Uuid;
 
-fn make_redis_profile(
-    id: &str,
-    name: &str,
-    host: &str,
+struct RedisProfileSpec<'a> {
+    id: &'a str,
+    name: &'a str,
+    host: &'a str,
     port: u16,
-    username: &str,
+    username: &'a str,
     env: EnvironmentTag,
     read_only: bool,
     redis_opts: RedisConnectionOptions,
-) -> ConnectionProfile {
+}
+
+fn make_redis_profile(spec: RedisProfileSpec<'_>) -> ConnectionProfile {
     let now = Utc::now();
     ConnectionProfile {
-        id: id.to_string(),
-        name: name.to_string(),
+        id: spec.id.to_string(),
+        name: spec.name.to_string(),
         engine: DbEngine::Redis,
-        host: host.to_string(),
-        port,
-        database: Some(format!("db{}", redis_opts.db_index)),
-        username: username.to_string(),
+        host: spec.host.to_string(),
+        port: spec.port,
+        database: Some(format!("db{}", spec.redis_opts.db_index)),
+        username: spec.username.to_string(),
         keyring_ref: None,
         group_path: None,
-        environment: env,
+        environment: spec.env,
         color: None,
-        read_only,
+        read_only: spec.read_only,
         ssl: SslConfig {
             mode: SslMode::Disable,
             ..Default::default()
         },
         ssh: SshConfig::default(),
         mongo: None,
-        redis: Some(redis_opts),
+        redis: Some(spec.redis_opts),
         created_at: now,
         updated_at: now,
     }
@@ -94,16 +96,16 @@ async fn live_redis_workbench_end_to_end() {
         let (sanitized_uri, _) = sanitize_redis_uri(&url).expect("sanitize URI");
         dev_redis_opts.uri_sanitized = Some(sanitized_uri);
 
-        let dev_profile = make_redis_profile(
-            &dev_id,
-            "Live Redis Dev",
-            &parsed.host,
-            parsed.port,
-            &parsed.username,
-            EnvironmentTag::Local,
-            false,
-            dev_redis_opts,
-        );
+        let dev_profile = make_redis_profile(RedisProfileSpec {
+            id: &dev_id,
+            name: "Live Redis Dev",
+            host: &parsed.host,
+            port: parsed.port,
+            username: &parsed.username,
+            env: EnvironmentTag::Local,
+            read_only: false,
+            redis_opts: dev_redis_opts,
+        });
         let test_res = manager
             .test_connection(ConnectionSaveInput {
                 profile: dev_profile.clone(),
@@ -750,19 +752,19 @@ async fn live_redis_workbench_end_to_end() {
         assert!(info.keyspaces.iter().any(|k| k.db_index == 0));
 
         // 5. Strict Safety Guard: Read-only & Production enforcement
-        let ro_profile = make_redis_profile(
-            &ro_id,
-            "Live Redis ReadOnly",
-            &parsed.host,
-            parsed.port,
-            &parsed.username,
-            EnvironmentTag::Staging,
-            true,
-            RedisConnectionOptions {
+        let ro_profile = make_redis_profile(RedisProfileSpec {
+            id: &ro_id,
+            name: "Live Redis ReadOnly",
+            host: &parsed.host,
+            port: parsed.port,
+            username: &parsed.username,
+            env: EnvironmentTag::Staging,
+            read_only: true,
+            redis_opts: RedisConnectionOptions {
                 mode: RedisConnectionMode::Standard,
                 ..Default::default()
             },
-        );
+        });
         manager
             .save_connection_input(ConnectionSaveInput {
                 profile: ro_profile,
@@ -818,16 +820,16 @@ async fn live_redis_workbench_end_to_end() {
         assert!(matches!(create_ro, Err(DbaError::ReadOnlyBlocked(_))));
 
         // Production profile blocks mutations unless confirmed_production=true
-        let prod_profile = make_redis_profile(
-            &prod_id,
-            "Live Redis Prod",
-            &parsed.host,
-            parsed.port,
-            &parsed.username,
-            EnvironmentTag::Production,
-            false,
-            RedisConnectionOptions::default(),
-        );
+        let prod_profile = make_redis_profile(RedisProfileSpec {
+            id: &prod_id,
+            name: "Live Redis Prod",
+            host: &parsed.host,
+            port: parsed.port,
+            username: &parsed.username,
+            env: EnvironmentTag::Production,
+            read_only: false,
+            redis_opts: RedisConnectionOptions::default(),
+        });
         manager
             .save_connection_input(ConnectionSaveInput {
                 profile: prod_profile,
@@ -894,16 +896,16 @@ async fn live_redis_workbench_end_to_end() {
             .await
             .expect("create ACL test user");
 
-        let acl_profile = make_redis_profile(
-            "redis-acl-tmp",
-            "Live Redis ACL",
-            &parsed.host,
-            parsed.port,
-            "dba_acl_user",
-            EnvironmentTag::Local,
-            false,
-            RedisConnectionOptions::default(),
-        );
+        let acl_profile = make_redis_profile(RedisProfileSpec {
+            id: "redis-acl-tmp",
+            name: "Live Redis ACL",
+            host: &parsed.host,
+            port: parsed.port,
+            username: "dba_acl_user",
+            env: EnvironmentTag::Local,
+            read_only: false,
+            redis_opts: RedisConnectionOptions::default(),
+        });
         let acl_res = manager
             .test_connection(ConnectionSaveInput {
                 profile: acl_profile,

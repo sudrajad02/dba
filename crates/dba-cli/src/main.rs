@@ -132,3 +132,88 @@ async fn main() -> anyhow::Result<()> {
 
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_list_subcommands() {
+        let conns = Cli::try_parse_from(["dba-cli", "list-connections"]).unwrap();
+        assert!(matches!(conns.command, Commands::ListConnections));
+
+        let jobs = Cli::try_parse_from(["dba-cli", "list-jobs"]).unwrap();
+        assert!(matches!(jobs.command, Commands::ListJobs));
+    }
+
+    #[test]
+    fn parse_run_query_defaults_and_flags() {
+        let cli = Cli::try_parse_from([
+            "dba-cli",
+            "run-query",
+            "-c",
+            "pg-1",
+            "-d",
+            "app",
+            "-s",
+            "SELECT 1",
+            "--confirm-safety",
+        ])
+        .unwrap();
+
+        match cli.command {
+            Commands::RunQuery {
+                connection_id,
+                database,
+                sql,
+                confirm_safety,
+            } => {
+                assert_eq!(connection_id, "pg-1");
+                assert_eq!(database.as_deref(), Some("app"));
+                assert_eq!(sql, "SELECT 1");
+                assert!(confirm_safety);
+            }
+            _ => panic!("expected RunQuery"),
+        }
+    }
+
+    #[test]
+    fn parse_run_redis_defaults() {
+        let cli = Cli::try_parse_from([
+            "dba-cli",
+            "run-redis",
+            "--connection-id",
+            "redis-1",
+            "-x",
+            "PING",
+        ])
+        .unwrap();
+
+        match cli.command {
+            Commands::RunRedis {
+                connection_id,
+                db,
+                command,
+                confirm_safety,
+            } => {
+                assert_eq!(connection_id, "redis-1");
+                assert_eq!(db, 0);
+                assert_eq!(command, "PING");
+                assert!(!confirm_safety);
+            }
+            _ => panic!("expected RunRedis"),
+        }
+    }
+
+    #[test]
+    fn parse_run_job_flags() {
+        let cli = Cli::try_parse_from(["dba-cli", "run-job", "job-42", "--no-notify"]).unwrap();
+        match cli.command {
+            Commands::RunJob { job_id, no_notify } => {
+                assert_eq!(job_id, "job-42");
+                assert!(no_notify);
+            }
+            _ => panic!("expected RunJob"),
+        }
+    }
+}

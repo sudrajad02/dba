@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
   ArrowLeftRight,
@@ -15,6 +15,7 @@ import {
   HardDriveDownload,
   KeyRound,
   Layers,
+  Loader2,
   Network,
   Server,
   Sparkles,
@@ -24,40 +25,17 @@ import {
   Wrench,
   X,
 } from "lucide-react";
-import { AutomationWorkbench } from "./components/AutomationWorkbench";
 import { BottomDrawer } from "./components/BottomDrawer";
-import { ChartDashboardBuilder } from "./components/ChartDashboardBuilder";
 import { CommandPalette } from "./components/CommandPalette";
-import { ConnectionModal } from "./components/ConnectionModal";
 import { ContextMenu } from "./components/ContextMenu";
-import { DataGenWizard } from "./components/DataGenWizard";
-import { DataTransferWizard } from "./components/DataTransferWizard";
-import { DataViewer } from "./components/DataViewer";
-import { DumpBackupWizard } from "./components/DumpBackupWizard";
 import { ErrorBoundary } from "./components/ErrorBoundary";
-import { ErDiagramDesigner } from "./components/ErDiagramDesigner";
-import { ExecuteRoutineModal } from "./components/ExecuteRoutineModal";
-import { ImportExportWizard } from "./components/ImportExportWizard";
 import { InputPromptModal } from "./components/InputPromptModal";
-import { MongoCollectionDesigner } from "./components/MongoCollectionDesigner";
-import { MongoQueryEditor } from "./components/MongoQueryEditor";
-import { MongoViewer } from "./components/MongoViewer";
 import { NavicatToolbar } from "./components/NavicatToolbar";
 import { ObjectExplorer } from "./components/ObjectExplorer";
-import { ObjectScriptDesigner } from "./components/ObjectScriptDesigner";
 import { ObjectsBrowser } from "./components/ObjectsBrowser";
-import { QueryEditor } from "./components/QueryEditor";
-import { RedisConsole } from "./components/RedisConsole";
-import { RedisKeyBrowser } from "./components/RedisKeyBrowser";
-import { RedisServerInfo } from "./components/RedisServerInfo";
 import { RightInspector } from "./components/RightInspector";
 import { SafetyConfirmModal } from "./components/SafetyConfirmModal";
-import { ShortcutsModal } from "./components/ShortcutsModal";
-import { SyncWizard } from "./components/SyncWizard";
-import { TableDesigner } from "./components/TableDesigner";
 import { ToastContainer } from "./components/ToastContainer";
-import { UpdateModal } from "./components/UpdateModal";
-import { VisualQueryBuilder } from "./components/VisualQueryBuilder";
 import {
   Button,
   Dialog,
@@ -77,6 +55,117 @@ import {
   useWorkbenchStore,
   type WorkbenchTab,
 } from "./store/useWorkbenchStore";
+
+function lazyNamed<P extends object, K extends string>(
+  factory: () => Promise<Record<K, React.ComponentType<P>>>,
+  exportName: K
+): React.LazyExoticComponent<React.ComponentType<P>> {
+  return React.lazy(async () => {
+    const mod = await factory();
+    return { default: mod[exportName] };
+  });
+}
+
+const AutomationWorkbench = lazyNamed(
+  () => import("./components/AutomationWorkbench"),
+  "AutomationWorkbench"
+);
+const ChartDashboardBuilder = lazyNamed(
+  () => import("./components/ChartDashboardBuilder"),
+  "ChartDashboardBuilder"
+);
+const DataGenWizard = lazyNamed(
+  () => import("./components/DataGenWizard"),
+  "DataGenWizard"
+);
+const DataTransferWizard = lazyNamed(
+  () => import("./components/DataTransferWizard"),
+  "DataTransferWizard"
+);
+const DataViewer = lazyNamed(
+  () => import("./components/DataViewer"),
+  "DataViewer"
+);
+const DumpBackupWizard = lazyNamed(
+  () => import("./components/DumpBackupWizard"),
+  "DumpBackupWizard"
+);
+const ErDiagramDesigner = lazyNamed(
+  () => import("./components/ErDiagramDesigner"),
+  "ErDiagramDesigner"
+);
+const ImportExportWizard = lazyNamed(
+  () => import("./components/ImportExportWizard"),
+  "ImportExportWizard"
+);
+const MongoCollectionDesigner = lazyNamed(
+  () => import("./components/MongoCollectionDesigner"),
+  "MongoCollectionDesigner"
+);
+const MongoQueryEditor = lazyNamed(
+  () => import("./components/MongoQueryEditor"),
+  "MongoQueryEditor"
+);
+const MongoViewer = lazyNamed(
+  () => import("./components/MongoViewer"),
+  "MongoViewer"
+);
+const ObjectScriptDesigner = lazyNamed(
+  () => import("./components/ObjectScriptDesigner"),
+  "ObjectScriptDesigner"
+);
+const QueryEditor = lazyNamed(
+  () => import("./components/QueryEditor"),
+  "QueryEditor"
+);
+const RedisConsole = lazyNamed(
+  () => import("./components/RedisConsole"),
+  "RedisConsole"
+);
+const RedisKeyBrowser = lazyNamed(
+  () => import("./components/RedisKeyBrowser"),
+  "RedisKeyBrowser"
+);
+const RedisServerInfo = lazyNamed(
+  () => import("./components/RedisServerInfo"),
+  "RedisServerInfo"
+);
+const SyncWizard = lazyNamed(
+  () => import("./components/SyncWizard"),
+  "SyncWizard"
+);
+const TableDesigner = lazyNamed(
+  () => import("./components/TableDesigner"),
+  "TableDesigner"
+);
+const VisualQueryBuilder = lazyNamed(
+  () => import("./components/VisualQueryBuilder"),
+  "VisualQueryBuilder"
+);
+
+const ConnectionModal = lazyNamed(
+  () => import("./components/ConnectionModal"),
+  "ConnectionModal"
+);
+const ExecuteRoutineModal = lazyNamed(
+  () => import("./components/ExecuteRoutineModal"),
+  "ExecuteRoutineModal"
+);
+const ShortcutsModal = lazyNamed(
+  () => import("./components/ShortcutsModal"),
+  "ShortcutsModal"
+);
+const UpdateModal = lazyNamed(
+  () => import("./components/UpdateModal"),
+  "UpdateModal"
+);
+
+const TabLoadingFallback: React.FC = () => (
+  <div className="h-full w-full flex items-center justify-center gap-2 text-xs text-[var(--text-muted)] bg-[var(--surface-canvas)]">
+    <Loader2 className="w-4 h-4 animate-spin text-[var(--accent-text)]" />
+    <span>Loading workbench module...</span>
+  </div>
+);
 
 const renderTabIcon = (kind: WorkbenchTab["kind"]) => {
   switch (kind) {
@@ -124,48 +213,56 @@ const renderTabIcon = (kind: WorkbenchTab["kind"]) => {
 };
 
 const TabContent: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
-  switch (tab.kind) {
-    case "table":
-      return <DataViewer tab={tab} />;
-    case "query":
-      return <QueryEditor tab={tab} />;
-    case "designer":
-      return <TableDesigner tab={tab} />;
-    case "object_designer":
-      return <ObjectScriptDesigner tab={tab} />;
-    case "mongo_collection":
-      return <MongoViewer tab={tab} />;
-    case "mongo_query":
-      return <MongoQueryEditor tab={tab} />;
-    case "mongo_designer":
-      return <MongoCollectionDesigner tab={tab} />;
-    case "redis_browser":
-      return <RedisKeyBrowser tab={tab} />;
-    case "redis_console":
-      return <RedisConsole tab={tab} />;
-    case "redis_info":
-      return <RedisServerInfo tab={tab} />;
-    case "import_export":
-      return <ImportExportWizard tab={tab} />;
-    case "dump_backup":
-      return <DumpBackupWizard tab={tab} />;
-    case "data_transfer":
-      return <DataTransferWizard tab={tab} />;
-    case "sync":
-      return <SyncWizard tab={tab} />;
-    case "er_model":
-      return <ErDiagramDesigner tab={tab} />;
-    case "query_builder":
-      return <VisualQueryBuilder tab={tab} />;
-    case "automation":
-      return <AutomationWorkbench tab={tab} />;
-    case "charts":
-      return <ChartDashboardBuilder tab={tab} />;
-    case "data_gen":
-      return <DataGenWizard tab={tab} />;
-    default:
-      return <ObjectsBrowser />;
+  if (tab.kind === "objects") {
+    return <ObjectsBrowser />;
   }
+
+  const renderLazyTab = () => {
+    switch (tab.kind) {
+      case "table":
+        return <DataViewer tab={tab} />;
+      case "query":
+        return <QueryEditor tab={tab} />;
+      case "designer":
+        return <TableDesigner tab={tab} />;
+      case "object_designer":
+        return <ObjectScriptDesigner tab={tab} />;
+      case "mongo_collection":
+        return <MongoViewer tab={tab} />;
+      case "mongo_query":
+        return <MongoQueryEditor tab={tab} />;
+      case "mongo_designer":
+        return <MongoCollectionDesigner tab={tab} />;
+      case "redis_browser":
+        return <RedisKeyBrowser tab={tab} />;
+      case "redis_console":
+        return <RedisConsole tab={tab} />;
+      case "redis_info":
+        return <RedisServerInfo tab={tab} />;
+      case "import_export":
+        return <ImportExportWizard tab={tab} />;
+      case "dump_backup":
+        return <DumpBackupWizard tab={tab} />;
+      case "data_transfer":
+        return <DataTransferWizard tab={tab} />;
+      case "sync":
+        return <SyncWizard tab={tab} />;
+      case "er_model":
+        return <ErDiagramDesigner tab={tab} />;
+      case "query_builder":
+        return <VisualQueryBuilder tab={tab} />;
+      case "automation":
+        return <AutomationWorkbench tab={tab} />;
+      case "charts":
+        return <ChartDashboardBuilder tab={tab} />;
+      case "data_gen":
+        return <DataGenWizard tab={tab} />;
+      default:
+        return <ObjectsBrowser />;
+    }
+  };
+
+  return <Suspense fallback={<TabLoadingFallback />}>{renderLazyTab()}</Suspense>;
 };
 
 export function App() {
@@ -200,6 +297,9 @@ export function App() {
     closeUnsavedCloseModal,
     inputPromptModal,
     closeInputPromptModal,
+    connectionModalOpen,
+    executeRoutineModal,
+    updateModalOpen,
     openTab,
     connections,
     connectedIds,
@@ -1096,10 +1196,16 @@ export function App() {
         </DialogContent>
       </Dialog>
 
-      <ConnectionModal />
+      <Suspense fallback={null}>
+        {connectionModalOpen && <ConnectionModal />}
+        {executeRoutineModal && <ExecuteRoutineModal />}
+        {shortcutsOpen && (
+          <ShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
+        )}
+        {updateModalOpen && <UpdateModal />}
+      </Suspense>
       <CommandPalette />
       <SafetyConfirmModal />
-      <ExecuteRoutineModal />
       {inputPromptModal && (
         <InputPromptModal
           open={true}
@@ -1107,8 +1213,6 @@ export function App() {
           onClose={closeInputPromptModal}
         />
       )}
-      <ShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
-      <UpdateModal />
       <ToastContainer />
     </div>
   );

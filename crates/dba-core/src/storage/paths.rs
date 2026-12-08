@@ -16,8 +16,15 @@ pub struct DbaPaths {
 }
 
 impl DbaPaths {
-    /// Follows Linux XDG Base Directory Specification (~/.local/share/dba/)
+    /// Follows Linux XDG Base Directory Specification (~/.local/share/dba/),
+    /// or `DBA_DATA_DIR` when explicitly provided (e.g. in tests or CI).
     pub fn resolve() -> Result<Self> {
+        if let Ok(custom) = std::env::var("DBA_DATA_DIR") {
+            let trimmed = custom.trim();
+            if !trimmed.is_empty() {
+                return Ok(Self::for_data_dir(PathBuf::from(trimmed)));
+            }
+        }
         let base = dirs::data_local_dir()
             .or_else(|| dirs::home_dir().map(|h| h.join(".local/share")))
             .ok_or_else(|| DbaError::Storage("Cannot resolve XDG data directory".into()))?;

@@ -1,8 +1,8 @@
 # DBa Release Readiness Audit & Action Plan
 
-- **Versi diaudit:** `v0.2.0` (`HEAD: 9ff57fc`)
-- **Tanggal audit:** 2026-12-02
-- **Verdict:** **Belum siap untuk rilis publik (`v1.0.0`)** — siap untuk **Alpha/Beta internal** setelah perbaikan seluruh item **P0**.
+- **Versi diaudit:** `v0.3.1` (diperbarui pasca P0/P1/P2)
+- **Tanggal audit:** 2026-12-02 (diperbarui 2026-12-08)
+- **Verdict:** **Siap menuju rilis publik (`v1.0.0`)** — seluruh item **P0**, **P1**, dan **P2** telah selesai dan terverifikasi (tinggal mengisi secret signing/updater di GitHub Actions saat rilis).
 
 ---
 
@@ -10,10 +10,11 @@
 
 | Pemeriksaan | Status | Catatan |
 | --- | --- | --- |
-| `pnpm build` (`tsc && vite build`) | Pass | 0 TS error; 1 warning ukuran chunk JS (`1,533.64 kB`) |
-| `cargo test --workspace` | Pass | 37 unit tests di `dba-core` lulus; 0 test di `dba-cli`, `dba-tauri`, dan frontend |
-| `cargo clippy --workspace --all-targets` | Warning | 31 clippy warnings (29 `dba-core`, 2 `dba-tauri`) + 1 unused dependency (`anyhow`) |
-| CI/CD Workflows (`.github/workflows/`) | Tersedia | Build matrix Linux/macOS/Windows ada, belum ada code signing & `cargo clippy` |
+| `pnpm build` (`tsc && vite build`) | Pass | 0 TS error; entry chunk `index-*.js` turun menjadi `754.70 kB` (`201.61 kB` gzip) dengan `React.lazy` & deferred local Monaco |
+| `pnpm test` (Vitest) | Pass | 14 unit/smoke tests across 5 test files lulus |
+| `cargo test --workspace` | Pass | 55 unit tests `dba-core` + 8 tests `dba-cli` (4 unit + 4 binary E2E) lulus; 5 live DB integration tests (`postgres_live`, `mysql_live`, `mssql_live`, `mongodb_live`, `redis_live`) lulus via Docker |
+| `cargo clippy --workspace --all-targets -- -D warnings` | Pass | 0 warnings |
+| CI/CD Workflows (`.github/workflows/`) | Tersedia | `ci.yml` (Vitest + build + sidecar + Clippy `-D warnings` + Rust tests), `integration.yml` (5-engine Docker tests), `release.yml` (signing, notarization, updater) |
 
 ---
 
@@ -100,17 +101,17 @@
 
 ## P2 — Medium / Polish & Engineering Hygiene
 
-- [ ] **Hapus file sisa development dari Git:** Hapus `src-tauri/db_recruitment_dev_dump.sql` (file 0-byte yang ter-commit).
-- [ ] **Hapus plugin `shell` yang tidak digunakan:** Hapus `@tauri-apps/plugin-shell` (`package.json`), `tauri-plugin-shell` (`src-tauri/Cargo.toml`, `src-tauri/src/lib.rs`), dan `"shell:default"` (`src-tauri/capabilities/default.json`) untuk memperkecil attack surface.
-- [ ] **Code-splitting frontend:** Pecah bundle tunggal `1,533 kB` menggunakan `React.lazy` untuk tab/wizard berat (ER Diagram, Chart Dashboard, Data Transfer, Sync Wizard, Import/Export, Automation) guna mempercepat cold start.
-- [ ] **Bersihkan warning Clippy & unused dependency:**
+- [x] **Hapus file sisa development dari Git:** Hapus `src-tauri/db_recruitment_dev_dump.sql` (file 0-byte yang ter-commit). *(Selesai: file dihapus dari repositori.)*
+- [x] **Hapus plugin `shell` yang tidak digunakan:** Hapus `@tauri-apps/plugin-shell` (`package.json`), `tauri-plugin-shell` (`src-tauri/Cargo.toml`, `src-tauri/src/lib.rs`), dan `"shell:default"` (`src-tauri/capabilities/default.json`) untuk memperkecil attack surface. *(Selesai: seluruh referensi plugin shell dihapus.)*
+- [x] **Code-splitting frontend:** Pecah bundle tunggal menggunakan `React.lazy` untuk tab/wizard berat (ER Diagram, Chart Dashboard, Data Transfer, Sync Wizard, Import/Export, Automation, editor/viewer/designer, dan modal berat) guna mempercepat cold start. *(Selesai: `src/main.tsx`, `src/App.tsx`, dan `src/components/ObjectScriptDesigner.tsx` diperbarui; entry `index-*.js` turun menjadi 754.70 kB / 201.61 kB gzip dengan Monaco tetap 100% lokal & deferred.)*
+- [x] **Bersihkan warning Clippy & unused dependency:**
   - [x] Hapus dependency `anyhow` yang tidak terpakai di `crates/dba-core/Cargo.toml`.
-  - Perbaiki 31 warning `cargo clippy --workspace --all-targets`.
-  - Tambahkan langkah `cargo clippy --workspace --all-targets -- -D warnings` di `.github/workflows/ci.yml`.
-- [ ] **Hindari `Mutex::lock().unwrap()` di storage:** Ganti `.lock().unwrap()` di `crates/dba-core/src/storage/mod.rs` agar lock poisoning ditangani sebagai `DbaError::Storage` (bukan panic).
-- [ ] **Perluas cakupan pengujian:**
-  - Tambahkan integration test untuk 4 engine (PostgreSQL, MySQL, MSSQL, MongoDB) menggunakan container/Docker.
-  - Tambahkan minimal smoke/unit test frontend (Vitest) dan test CLI (`dba-cli`).
+  - [x] Perbaiki seluruh warning `cargo clippy --workspace --all-targets` (0 warnings).
+  - [x] Tambahkan langkah `cargo clippy --workspace --all-targets -- -D warnings` di `.github/workflows/ci.yml`.
+- [x] **Hindari `Mutex::lock().unwrap()` di storage:** Ganti `.lock().unwrap()` di `crates/dba-core/src/storage/mod.rs` agar lock poisoning ditangani sebagai `DbaError::Storage` (bukan panic), serta amankan `JobCancelRegistry` di `crates/dba-core/src/engines/mod.rs`. *(Selesai + unit test `poisoned_db_mutex_returns_storage_error`.)*
+- [x] **Perluas cakupan pengujian:**
+  - [x] Tambahkan integration test untuk 4 engine (PostgreSQL, MySQL, MSSQL, MongoDB) menggunakan container/Docker (`docker-compose.test.yml`, `postgres_live.rs`, `mysql_live.rs`, `mssql_live.rs`, `mongodb_live.rs`, melengkapi `redis_live.rs`) + `.github/workflows/integration.yml`.
+  - [x] Tambahkan minimal smoke/unit test frontend (`vitest.config.ts`, 14 tests di 5 file) dan test CLI (`crates/dba-cli` unit + binary E2E tests dengan isolasi `DBA_DATA_DIR`).
 
 ---
 

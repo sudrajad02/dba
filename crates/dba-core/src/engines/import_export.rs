@@ -263,10 +263,8 @@ pub async fn run_export(
                         writeln!(w, "{}", format_csv_row(&header_vals, delim))?;
                     }
                 }
-                DataFileFormat::Xlsx => {
-                    if req.include_headers {
-                        xlsx_headers = headers.clone();
-                    }
+                DataFileFormat::Xlsx if req.include_headers => {
+                    xlsx_headers = headers.clone();
                 }
                 _ => {}
             }
@@ -297,7 +295,7 @@ pub async fn run_export(
                 DataFileFormat::Json => {
                     if let Some(w) = writer.as_mut() {
                         let mut obj = serde_json::Map::new();
-                        for (h, v) in headers.iter().zip(projected.into_iter()) {
+                        for (h, v) in headers.iter().zip(projected) {
                             obj.insert(h.clone(), v);
                         }
                         if !first_json_item {
@@ -310,7 +308,7 @@ pub async fn run_export(
                 DataFileFormat::Jsonl => {
                     if let Some(w) = writer.as_mut() {
                         let mut obj = serde_json::Map::new();
-                        for (h, v) in headers.iter().zip(projected.into_iter()) {
+                        for (h, v) in headers.iter().zip(projected) {
                             obj.insert(h.clone(), v);
                         }
                         writeln!(w, "{}", serde_json::Value::Object(obj))?;
@@ -902,7 +900,7 @@ fn load_import_records(
             } else {
                 let hdrs: Vec<String> = (0..first.len()).map(|i| format!("col_{}", i + 1)).collect();
                 let mut map = HashMap::new();
-                for (h, v) in hdrs.iter().zip(first.into_iter()) {
+                for (h, v) in hdrs.iter().zip(first) {
                     map.insert(h.clone(), serde_json::Value::String(v));
                 }
                 records.push(map);

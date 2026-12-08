@@ -373,6 +373,7 @@ async fn drop_database(
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 async fn duplicate_table(
     state: State<'_, AppState>,
     connection_id: String,
@@ -385,15 +386,15 @@ async fn duplicate_table(
 ) -> CmdResult<()> {
     state
         .manager
-        .duplicate_table(
-            &connection_id,
-            database.as_deref(),
-            schema.as_deref(),
-            &source,
-            &target,
+        .duplicate_table(dba_core::manager::DuplicateTableRequest {
+            connection_id: &connection_id,
+            database: database.as_deref(),
+            schema: schema.as_deref(),
+            source: &source,
+            target: &target,
             with_data,
-            confirmed_production.unwrap_or(false),
-        )
+            confirmed_production: confirmed_production.unwrap_or(false),
+        })
         .await
         .map_err(Into::into)
 }
@@ -538,6 +539,7 @@ fn list_saved_queries(state: State<'_, AppState>) -> CmdResult<Vec<SavedQuery>> 
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 fn save_query_file(
     state: State<'_, AppState>,
     folder: String,
@@ -551,16 +553,16 @@ fn save_query_file(
 ) -> CmdResult<SavedQuery> {
     state
         .storage
-        .save_query_file(
-            &folder,
-            &name,
-            &sql,
-            connection_id.as_deref(),
-            database.as_deref(),
-            schema.as_deref(),
+        .save_query_file(dba_core::storage::workspace::SaveQueryFileInput {
+            folder: &folder,
+            name: &name,
+            sql: &sql,
+            connection_id: connection_id.as_deref(),
+            database: database.as_deref(),
+            schema: schema.as_deref(),
             engine,
-            overwrite_path.as_deref(),
-        )
+            overwrite_path: overwrite_path.as_deref(),
+        })
         .map_err(Into::into)
 }
 
@@ -1356,7 +1358,6 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_process::init())
-        .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(AppState { manager, storage })
         .setup(|app| {

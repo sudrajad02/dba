@@ -23,6 +23,22 @@ use std::time::Instant;
 use tokio::sync::RwLock;
 use uuid::Uuid;
 
+type ConnectedDriverTuple = (
+    Arc<dyn SqlDriver>,
+    Option<Arc<MongoDriver>>,
+    Option<Arc<RedisDriver>>,
+);
+
+pub struct DuplicateTableRequest<'a> {
+    pub connection_id: &'a str,
+    pub database: Option<&'a str>,
+    pub schema: Option<&'a str>,
+    pub source: &'a str,
+    pub target: &'a str,
+    pub with_data: bool,
+    pub confirmed_production: bool,
+}
+
 struct ActiveConnection {
     profile: ConnectionProfile,
     driver: Arc<dyn SqlDriver>,
@@ -390,11 +406,7 @@ impl ConnectionManager {
             (h, p, None)
         };
 
-        let (driver, mongo, redis): (
-            Arc<dyn SqlDriver>,
-            Option<Arc<MongoDriver>>,
-            Option<Arc<RedisDriver>>,
-        ) = match profile.engine {
+        let (driver, mongo, redis): ConnectedDriverTuple = match profile.engine {
             DbEngine::Postgres => (
                 Arc::new(
                     PostgresDriver::connect(
@@ -801,16 +813,16 @@ impl ConnectionManager {
         drv.drop_object(database, schema, name, kind).await
     }
 
-    pub async fn duplicate_table(
-        &self,
-        connection_id: &str,
-        database: Option<&str>,
-        schema: Option<&str>,
-        source: &str,
-        target: &str,
-        with_data: bool,
-        confirmed_production: bool,
-    ) -> Result<()> {
+    pub async fn duplicate_table(&self, req: DuplicateTableRequest<'_>) -> Result<()> {
+        let DuplicateTableRequest {
+            connection_id,
+            database,
+            schema,
+            source,
+            target,
+            with_data,
+            confirmed_production,
+        } = req;
         let (profile, drv) = self.get_active(connection_id).await?;
         if profile.read_only {
             return Err(DbaError::ReadOnlyBlocked("Read-only mode enabled".into()));
@@ -1673,10 +1685,12 @@ impl ConnectionManager {
             .unwrap_or_else(|| Uuid::new_v4().to_string());
         let cancel = self.job_cancels.register(&job_id);
         let res = native_cli::run_native_cli(
-            &profile,
-            &eff_host,
-            eff_port,
-            password.as_deref(),
+            native_cli::NativeCliTarget {
+                profile: &profile,
+                effective_host: &eff_host,
+                effective_port: eff_port,
+                password: password.as_deref(),
+            },
             req,
             job_id.clone(),
             cancel,

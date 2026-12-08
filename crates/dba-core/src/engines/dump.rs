@@ -609,7 +609,7 @@ pub async fn run_sql_dump(
 
                 // Stream INSERT batches directly into the 512 KB BufWriter (zero intermediate Vec<String>)
                 for batch in rs.rows.chunks(chunk_size) {
-                    write!(w, "INSERT INTO {} ({}) VALUES\n", dump_table, col_list)?;
+                    writeln!(w, "INSERT INTO {} ({}) VALUES", dump_table, col_list)?;
                     for (row_i, row) in batch.iter().enumerate() {
                         if row_i > 0 {
                             w.write_all(b",\n")?;

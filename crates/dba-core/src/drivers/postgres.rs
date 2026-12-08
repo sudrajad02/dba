@@ -448,9 +448,9 @@ fn map_pg_error(err: tokio_postgres::Error) -> DbaError {
             message: db_err.message().to_string(),
             code: Some(db_err.code().code().to_string()),
             detail: db_err.detail().map(|s| s.to_string()),
-            line: db_err.position().and_then(|p| match p {
-                tokio_postgres::error::ErrorPosition::Original(pos) => Some(*pos),
-                tokio_postgres::error::ErrorPosition::Internal { position, .. } => Some(*position),
+            line: db_err.position().map(|p| match p {
+                tokio_postgres::error::ErrorPosition::Original(pos) => *pos,
+                tokio_postgres::error::ErrorPosition::Internal { position, .. } => *position,
             }),
         }
     } else {
@@ -476,19 +476,19 @@ fn pg_cell_to_json(row: &Row, idx: usize) -> serde_json::Value {
             .try_get::<_, Option<i16>>(idx)
             .ok()
             .flatten()
-            .map(|v| serde_json::Value::from(v))
+            .map(serde_json::Value::from)
             .unwrap_or(serde_json::Value::Null),
         Type::INT4 => row
             .try_get::<_, Option<i32>>(idx)
             .ok()
             .flatten()
-            .map(|v| serde_json::Value::from(v))
+            .map(serde_json::Value::from)
             .unwrap_or(serde_json::Value::Null),
         Type::INT8 => row
             .try_get::<_, Option<i64>>(idx)
             .ok()
             .flatten()
-            .map(|v| serde_json::Value::from(v))
+            .map(serde_json::Value::from)
             .unwrap_or(serde_json::Value::Null),
         Type::FLOAT4 => row
             .try_get::<_, Option<f32>>(idx)
@@ -2106,10 +2106,10 @@ pub(crate) fn parse_pg_function_arguments(args_str: &str) -> Vec<RoutineParamete
         }
 
         // Now `rest` is either `"param_name" type...`, `param_name type...`, or just `type...`
-        let (name, data_type) = if rest.starts_with('"') {
-            if let Some(end_q) = rest[1..].find('"') {
-                let n = rest[1..1 + end_q].to_string();
-                let dt = rest[2 + end_q..].trim().to_string();
+        let (name, data_type) = if let Some(after_quote) = rest.strip_prefix('"') {
+            if let Some(end_q) = after_quote.find('"') {
+                let n = after_quote[..end_q].to_string();
+                let dt = after_quote[end_q + 1..].trim().to_string();
                 (n, dt)
             } else {
                 (format!("arg{}", idx + 1), rest.to_string())

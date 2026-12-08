@@ -3,12 +3,12 @@ pub mod paths;
 pub mod sqlite;
 pub mod workspace;
 
-use crate::error::Result;
+use crate::error::{DbaError, Result};
 use crate::models::{
     BatchJob, ChartDashboard, CodeSnippet, ConnectionProfile, DataJobProfile, ErModel,
     JobExecutionLog, QueryHistoryEntry, SavedQuery,
 };
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard};
 
 pub struct StorageManager {
     pub paths: paths::DbaPaths,
@@ -72,13 +72,19 @@ impl StorageManager {
         Ok(all.into_iter().find(|c| c.id == id))
     }
 
+    fn lock_db(&self) -> Result<MutexGuard<'_, sqlite::LocalDb>> {
+        self.db
+            .lock()
+            .map_err(|_| DbaError::Storage("Local SQLite database lock poisoned".into()))
+    }
+
     pub fn record_history(&self, entry: &QueryHistoryEntry) -> Result<()> {
-        let db = self.db.lock().unwrap();
+        let db = self.lock_db()?;
         db.insert_history(entry)
     }
 
     pub fn search_history(&self, query: Option<&str>, limit: usize) -> Result<Vec<QueryHistoryEntry>> {
-        let db = self.db.lock().unwrap();
+        let db = self.lock_db()?;
         db.search_history(query, limit)
     }
 
@@ -86,27 +92,8 @@ impl StorageManager {
         self.workspace.list_saved_queries()
     }
 
-    pub fn save_query_file(
-        &self,
-        folder: &str,
-        name: &str,
-        sql: &str,
-        connection_id: Option<&str>,
-        database: Option<&str>,
-        schema: Option<&str>,
-        engine: Option<crate::models::DbEngine>,
-        overwrite_path: Option<&str>,
-    ) -> Result<SavedQuery> {
-        self.workspace.save_query_file(
-            folder,
-            name,
-            sql,
-            connection_id,
-            database,
-            schema,
-            engine,
-            overwrite_path,
-        )
+    pub fn save_query_file(&self, input: workspace::SaveQueryFileInput<'_>) -> Result<SavedQuery> {
+        self.workspace.save_query_file(input)
     }
 
     pub fn rename_saved_query(&self, old_path: &str, new_name: &str) -> Result<SavedQuery> {
@@ -134,12 +121,12 @@ impl StorageManager {
     }
 
     pub fn save_recovery_state(&self, key: &str, payload: &str) -> Result<()> {
-        let db = self.db.lock().unwrap();
+        let db = self.lock_db()?;
         db.set_app_state(key, payload)
     }
 
     pub fn load_recovery_state(&self, key: &str) -> Result<Option<String>> {
-        let db = self.db.lock().unwrap();
+        let db = self.lock_db()?;
         db.get_app_state(key)
     }
 
@@ -196,7 +183,7 @@ impl StorageManager {
     }
 
     pub fn insert_job_log(&self, entry: &JobExecutionLog) -> Result<()> {
-        let db = self.db.lock().unwrap();
+        let db = self.lock_db()?;
         db.insert_job_log(entry)
     }
 
@@ -205,12 +192,47 @@ impl StorageManager {
         job_id: Option<&str>,
         limit: usize,
     ) -> Result<Vec<JobExecutionLog>> {
-        let db = self.db.lock().unwrap();
+        let db = self.lock_db()?;
         db.list_job_logs(job_id, limit)
     }
 
     pub fn clear_job_logs(&self, job_id: Option<&str>) -> Result<()> {
-        let db = self.db.lock().unwrap();
+        let db = self.lock_db()?;
         db.clear_job_logs(job_id)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+    use uuid::Uuid;
+
+    #[test]
+    fn poisoned_db_mutex_returns_storage_error() {
+        let root = std::env::temp_dir().join(format!("dba-storage-poison-{}", Uuid::new_v4()));
+        let storage = Arc::new(
+            StorageManager::initialize_at(paths::DbaPaths::for_data_dir(root.clone()))
+                .expect("init storage"),
+        );
+
+        let poison_ref = storage.clone();
+        let _ = std::thread::spawn(move || {
+            let _guard = poison_ref.db.lock().unwrap();
+            panic!("intentional panic to poison mutex");
+        })
+        .join();
+
+        let err = storage
+            .load_recovery_state("any")
+            .expect_err("should return Storage error instead of panicking");
+        assert!(matches!(err, DbaError::Storage(_)));
+
+        let err_search = storage
+            .search_history(None, 10)
+            .expect_err("search_history should return Storage error");
+        assert!(matches!(err_search, DbaError::Storage(_)));
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

@@ -17,7 +17,6 @@
     "dialog:default",
     "fs:default",
     "process:allow-restart",
-    "shell:default",
     "updater:default"
   ]
 }

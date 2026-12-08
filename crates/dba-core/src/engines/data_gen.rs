@@ -401,7 +401,7 @@ pub fn generate_value(
             let slug = rng.pick(LOREM_WORDS);
             json!(format!("https://{}/{}/{}", dom, slug, row_idx + 1))
         }
-        DataGenGeneratorKind::Boolean => json!(rng.next_u64() % 2 == 0),
+        DataGenGeneratorKind::Boolean => json!(rng.next_u64().is_multiple_of(2)),
         DataGenGeneratorKind::IntegerRange => {
             let lo = rule.min_num.unwrap_or(1.0) as i64;
             let hi = rule.max_num.unwrap_or(10_000.0) as i64;

@@ -8,6 +8,17 @@ use chrono::{DateTime, Utc};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
+pub struct SaveQueryFileInput<'a> {
+    pub folder: &'a str,
+    pub name: &'a str,
+    pub sql: &'a str,
+    pub connection_id: Option<&'a str>,
+    pub database: Option<&'a str>,
+    pub schema: Option<&'a str>,
+    pub engine: Option<DbEngine>,
+    pub overwrite_path: Option<&'a str>,
+}
+
 pub struct WorkspaceStore {
     paths: DbaPaths,
 }
@@ -229,17 +240,17 @@ impl WorkspaceStore {
         Ok(())
     }
 
-    pub fn save_query_file(
-        &self,
-        folder: &str,
-        name: &str,
-        sql: &str,
-        connection_id: Option<&str>,
-        database: Option<&str>,
-        schema: Option<&str>,
-        engine: Option<DbEngine>,
-        overwrite_path: Option<&str>,
-    ) -> Result<SavedQuery> {
+    pub fn save_query_file(&self, input: SaveQueryFileInput<'_>) -> Result<SavedQuery> {
+        let SaveQueryFileInput {
+            folder,
+            name,
+            sql,
+            connection_id,
+            database,
+            schema,
+            engine,
+            overwrite_path,
+        } = input;
         fs::create_dir_all(&self.paths.queries_dir)?;
 
         if let Some(existing_path) = overwrite_path.map(str::trim).filter(|s| !s.is_empty()) {
@@ -686,16 +697,16 @@ mod tests {
 
         // 1. Save structured SQL query under <conn_id>/<db>/
         let saved = store
-            .save_query_file(
-                "",
-                "monthly_report",
-                "SELECT 1;",
-                Some("conn-1"),
-                Some("sales_db"),
-                None,
-                Some(DbEngine::Mysql),
-                None,
-            )
+            .save_query_file(SaveQueryFileInput {
+                folder: "",
+                name: "monthly_report",
+                sql: "SELECT 1;",
+                connection_id: Some("conn-1"),
+                database: Some("sales_db"),
+                schema: None,
+                engine: Some(DbEngine::Mysql),
+                overwrite_path: None,
+            })
             .unwrap();
         assert_eq!(saved.name, "monthly_report");
         assert_eq!(saved.connection_id.as_deref(), Some("conn-1"));
@@ -704,32 +715,32 @@ mod tests {
 
         // 2. Overwrite directly via overwrite_path
         let updated = store
-            .save_query_file(
-                "",
-                "monthly_report",
-                "SELECT 2;",
-                Some("conn-1"),
-                Some("sales_db"),
-                None,
-                Some(DbEngine::Mysql),
-                Some(&saved.path),
-            )
+            .save_query_file(SaveQueryFileInput {
+                folder: "",
+                name: "monthly_report",
+                sql: "SELECT 2;",
+                connection_id: Some("conn-1"),
+                database: Some("sales_db"),
+                schema: None,
+                engine: Some(DbEngine::Mysql),
+                overwrite_path: Some(&saved.path),
+            })
             .unwrap();
         assert_eq!(updated.path, saved.path);
         assert_eq!(updated.sql, "SELECT 2;");
 
         // 3. Save MongoDB query (.mongodb.json)
         let mongo = store
-            .save_query_file(
-                "",
-                "active_users",
-                r#"{"mode":"mql"}"#,
-                Some("mongo-1"),
-                Some("app_db"),
-                None,
-                Some(DbEngine::Mongodb),
-                None,
-            )
+            .save_query_file(SaveQueryFileInput {
+                folder: "",
+                name: "active_users",
+                sql: r#"{"mode":"mql"}"#,
+                connection_id: Some("mongo-1"),
+                database: Some("app_db"),
+                schema: None,
+                engine: Some(DbEngine::Mongodb),
+                overwrite_path: None,
+            })
             .unwrap();
         assert_eq!(mongo.name, "active_users");
         assert_eq!(mongo.engine, Some(DbEngine::Mongodb));
@@ -737,16 +748,16 @@ mod tests {
 
         // 3b. Save Redis script (.redis)
         let redis_sq = store
-            .save_query_file(
-                "",
-                "inspect_sessions",
-                "PING\nSCAN 0 MATCH session:* COUNT 50",
-                Some("redis-1"),
-                Some("db0"),
-                None,
-                Some(DbEngine::Redis),
-                None,
-            )
+            .save_query_file(SaveQueryFileInput {
+                folder: "",
+                name: "inspect_sessions",
+                sql: "PING\nSCAN 0 MATCH session:* COUNT 50",
+                connection_id: Some("redis-1"),
+                database: Some("db0"),
+                schema: None,
+                engine: Some(DbEngine::Redis),
+                overwrite_path: None,
+            })
             .unwrap();
         assert_eq!(redis_sq.name, "inspect_sessions");
         assert_eq!(redis_sq.engine, Some(DbEngine::Redis));
@@ -775,7 +786,16 @@ mod tests {
 
         // 6. Path traversal must be rejected
         assert!(store
-            .save_query_file("", "../evil", "SELECT 1;", None, None, None, None, None)
+            .save_query_file(SaveQueryFileInput {
+                folder: "",
+                name: "../evil",
+                sql: "SELECT 1;",
+                connection_id: None,
+                database: None,
+                schema: None,
+                engine: None,
+                overwrite_path: None,
+            })
             .is_err());
         assert!(store.delete_saved_query("/etc/passwd").is_err());
 

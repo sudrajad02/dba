@@ -28,6 +28,8 @@ jobs:
 
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
 
       - name: Rust cache
         uses: swatinem/rust-cache@v2
@@ -48,14 +50,17 @@ jobs:
       - name: Install frontend dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Frontend unit tests (Vitest)
+        run: pnpm test
+
       - name: Build frontend (typecheck + bundle)
         run: pnpm build
 
       - name: Prepare dba-cli sidecar
         run: node scripts/prepare-sidecar.mjs
 
-      - name: Rust workspace check
-        run: cargo check --workspace
+      - name: Rust workspace clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
 
       - name: Rust workspace tests
         run: cargo test --workspace
