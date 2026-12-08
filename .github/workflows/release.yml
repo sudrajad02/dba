@@ -116,8 +116,10 @@ jobs:
         run: |
           SIGN_STATUS="unsigned"
           NOTARY_STATUS="skipped"
+          EXTRA_ARGS=""
           if [ -n "$APPLE_CERTIFICATE" ] && [ -n "$APPLE_SIGNING_IDENTITY" ]; then
             SIGN_STATUS="signed"
+            EXTRA_ARGS="--config src-tauri/tauri.macos-sign.conf.json"
             if [ -n "$APPLE_API_KEY" ] && [ -n "$APPLE_API_ISSUER" ] && [ -n "$APPLE_API_KEY_BASE64" ]; then
               KEY_PATH="${RUNNER_TEMP}/AuthKey_${APPLE_API_KEY}.p8"
               echo "$APPLE_API_KEY_BASE64" | base64 --decode > "$KEY_PATH"
@@ -134,6 +136,7 @@ jobs:
           fi
           echo "sign_status=${SIGN_STATUS}" >> "$GITHUB_OUTPUT"
           echo "notary_status=${NOTARY_STATUS}" >> "$GITHUB_OUTPUT"
+          echo "extra_args=${EXTRA_ARGS}" >> "$GITHUB_OUTPUT"
 
       - name: Prepare Windows Authenticode signing
         id: windows_signing
@@ -219,6 +222,18 @@ jobs:
           echo "enabled=${UPDATER_ENABLED}" >> "$GITHUB_OUTPUT"
           echo "extra_args=${UPDATER_ARGS}" >> "$GITHUB_OUTPUT"
 
+      - name: Assemble Tauri CLI args
+        id: build_args
+        shell: bash
+        run: |
+          ARGS=""
+          for part in "${{ matrix.args }}" "${{ steps.macos_signing.outputs.extra_args }}" "${{ steps.windows_signing.outputs.extra_args }}" "${{ steps.updater_prep.outputs.extra_args }}"; do
+            if [ -n "$part" ]; then
+              ARGS="${ARGS:+${ARGS} }${part}"
+            fi
+          done
+          echo "args=${ARGS}" >> "$GITHUB_OUTPUT"
+
       - name: Build and upload DBa installers
         uses: tauri-apps/tauri-action@v1
         env:
@@ -247,7 +262,7 @@ jobs:
           releaseDraft: true
           prerelease: false
           uploadUpdaterJson: ${{ steps.updater_prep.outputs.enabled == 'true' }}
-          args: ${{ matrix.args }} ${{ steps.windows_signing.outputs.extra_args }} ${{ steps.updater_prep.outputs.extra_args }}
+          args: ${{ steps.build_args.outputs.args }}
 
       - name: Cleanup temporary signing keys
         if: always() && matrix.platform == 'macos-latest'

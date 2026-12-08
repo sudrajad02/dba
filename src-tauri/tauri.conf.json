@@ -41,8 +41,7 @@
       "icons/icon.ico"
     ],
     "macOS": {
-      "hardenedRuntime": true,
-      "entitlements": "./Entitlements.plist",
+      "hardenedRuntime": false,
       "minimumSystemVersion": "10.15"
     },
     "windows": {
@@ -52,7 +51,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDlCNjYyMjkxNEY4NkEzRUYKUldUdm80WlBrU0ptbTlLeit3ZFNBRkp5Tk9ibUxRUmw4aGZHSEU4NWllYVVHeFZtamVpT0MwV2UK",
       "endpoints": [
         "https://github.com/sudrajad02/dba/releases/latest/download/latest.json"
       ]
