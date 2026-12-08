@@ -302,7 +302,7 @@ pub fn diff_table_metadata(
                                             fq, col_q, expr_type, null_sql
                                         ));
                                     }
-                                    DbEngine::Mongodb => {}
+                                    DbEngine::Mongodb | DbEngine::Redis => {}
                                 }
 
                                 col_diffs.push(ColumnDiff {

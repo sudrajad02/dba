@@ -1,4 +1,4 @@
-export type DbEngine = "postgres" | "mysql" | "mssql" | "mongodb";
+export type DbEngine = "postgres" | "mysql" | "mssql" | "mongodb" | "redis";
 export type EnvironmentTag = "local" | "dev" | "staging" | "production";
 export type SslMode = "disable" | "prefer" | "require" | "verify-ca" | "verify-full";
 export type SshAuthMethod = "password" | "privatekey";
@@ -33,6 +33,20 @@ export interface MongoConnectionOptions {
   uriSanitized?: string | null;
 }
 
+export type RedisConnectionMode = "standard" | "uri";
+export type RedisTopology = "standalone" | "sentinel" | "cluster";
+
+export interface RedisConnectionOptions {
+  mode: RedisConnectionMode;
+  topology: RedisTopology;
+  dbIndex: number;
+  uriSanitized?: string | null;
+  keySeparator: string;
+  scanCount: number;
+  connectTimeoutMs: number;
+  useTlsScheme: boolean;
+}
+
 export interface ConnectionProfile {
   id: string;
   name: string;
@@ -49,6 +63,7 @@ export interface ConnectionProfile {
   ssl: SslConfig;
   ssh: SshConfig;
   mongo?: MongoConnectionOptions | null;
+  redis?: RedisConnectionOptions | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -68,6 +83,7 @@ export interface ParsedConnectionUri {
   password?: string | null;
   sslMode?: SslMode | null;
   mongo?: MongoConnectionOptions | null;
+  redis?: RedisConnectionOptions | null;
 }
 
 export interface ConnectionTestResult {
@@ -1137,4 +1153,257 @@ export interface SystemdTimerStatus {
   active: boolean;
   nextTrigger?: string | null;
   message: string;
+}
+
+// ============================================================================
+// Phase 6 (v5): Redis Engine Types
+// ============================================================================
+
+export interface RedisDatabaseInfo {
+  dbIndex: number;
+  name: string;
+  keyCount?: number | null;
+  expiresCount?: number | null;
+  avgTtlMs?: number | null;
+}
+
+export interface RedisKeySummary {
+  key: string;
+  keyType: string;
+  ttlSeconds: number;
+  pttlMs: number;
+}
+
+export interface RedisScanRequest {
+  connectionId: string;
+  db: number;
+  cursor?: number;
+  pattern?: string | null;
+  count?: number | null;
+  keyType?: string | null;
+}
+
+export interface RedisScanResult {
+  nextCursor: number;
+  finished: boolean;
+  keys: RedisKeySummary[];
+  dbSize?: number | null;
+  scannedBatches: number;
+}
+
+export interface RedisHashEntry {
+  field: string;
+  value: string;
+}
+
+export interface RedisListItem {
+  index: number;
+  value: string;
+}
+
+export interface RedisZSetEntry {
+  score: number;
+  member: string;
+}
+
+export interface RedisStreamEntry {
+  id: string;
+  fields: RedisHashEntry[];
+}
+
+export interface RedisKeyDetailRequest {
+  connectionId: string;
+  db: number;
+  key: string;
+  cursor?: number | null;
+  offset?: number | null;
+  count?: number | null;
+  pattern?: string | null;
+  reverse?: boolean | null;
+}
+
+export interface RedisKeyDetail {
+  key: string;
+  db: number;
+  keyType: string;
+  ttlSeconds: number;
+  pttlMs: number;
+  encoding?: string | null;
+  memoryBytes?: number | null;
+  length?: number | null;
+  stringValue?: string | null;
+  isBinary: boolean;
+  rawBase64?: string | null;
+  hashEntries: RedisHashEntry[];
+  listItems: RedisListItem[];
+  setMembers: string[];
+  zsetEntries: RedisZSetEntry[];
+  streamEntries: RedisStreamEntry[];
+  nextCursor?: number | null;
+  hasMore: boolean;
+}
+
+export interface RedisCreateKeyRequest {
+  connectionId: string;
+  db: number;
+  key: string;
+  keyType: string;
+  ttlSeconds?: number | null;
+  stringValue?: string | null;
+  hashEntries?: RedisHashEntry[];
+  listItems?: string[];
+  setMembers?: string[];
+  zsetEntries?: RedisZSetEntry[];
+  streamId?: string | null;
+  streamFields?: RedisHashEntry[];
+  overwrite?: boolean;
+  confirmedProduction?: boolean;
+}
+
+export interface RedisStringSetRequest {
+  connectionId: string;
+  db: number;
+  key: string;
+  value: string;
+  keepTtl?: boolean;
+  ttlSeconds?: number | null;
+  confirmedProduction?: boolean;
+}
+
+export interface RedisSetTtlRequest {
+  connectionId: string;
+  db: number;
+  key: string;
+  ttlSeconds?: number | null;
+  confirmedProduction?: boolean;
+}
+
+export interface RedisRenameKeyRequest {
+  connectionId: string;
+  db: number;
+  oldKey: string;
+  newKey: string;
+  overwrite?: boolean;
+  confirmedProduction?: boolean;
+}
+
+export interface RedisDeleteKeysRequest {
+  connectionId: string;
+  db: number;
+  keys: string[];
+  confirmedProduction?: boolean;
+}
+
+export interface RedisFlushDbRequest {
+  connectionId: string;
+  db: number;
+  asyncMode?: boolean;
+  confirmedProduction?: boolean;
+}
+
+export type RedisCollectionMutation =
+  | { kind: "hash_set"; field: string; value: string; original_field?: string | null }
+  | { kind: "hash_del"; fields: string[] }
+  | { kind: "list_push"; value: string; head: boolean }
+  | { kind: "list_set"; index: number; value: string }
+  | { kind: "list_rem"; value: string; count: number }
+  | { kind: "set_add"; members: string[] }
+  | { kind: "set_rem"; members: string[] }
+  | { kind: "zset_add"; entries: RedisZSetEntry[]; original_member?: string | null }
+  | { kind: "zset_rem"; members: string[] }
+  | { kind: "stream_add"; id?: string | null; fields: RedisHashEntry[] }
+  | { kind: "stream_del"; ids: string[] };
+
+export interface RedisCollectionMutateRequest {
+  connectionId: string;
+  db: number;
+  key: string;
+  mutation: RedisCollectionMutation;
+  confirmedProduction?: boolean;
+}
+
+export interface RedisCommandRequest {
+  connectionId: string;
+  db: number;
+  commandLine: string;
+  confirmedProduction?: boolean;
+}
+
+export interface RedisCommandResponse {
+  command: string;
+  args: string[];
+  formatted: string;
+  rawResp: string;
+  valueKind: string;
+  jsonValue: unknown;
+  executionMs: number;
+  switchedDb?: number | null;
+  ok: boolean;
+}
+
+export interface RedisScriptRequest {
+  connectionId: string;
+  db: number;
+  script: string;
+  stopOnError?: boolean;
+  confirmedProduction?: boolean;
+}
+
+export interface RedisScriptItemResult {
+  lineNumber: number;
+  command: string;
+  ok: boolean;
+  formatted: string;
+  valueKind: string;
+  executionMs: number;
+  error?: string | null;
+}
+
+export interface RedisScriptResponse {
+  items: RedisScriptItemResult[];
+  totalExecutionMs: number;
+  finalDb: number;
+  succeeded: number;
+  failed: number;
+}
+
+export interface RedisKeyspaceEntry {
+  dbIndex: number;
+  name: string;
+  keys: number;
+  expires: number;
+  avgTtlMs: number;
+}
+
+export interface RedisInfoSectionEntry {
+  key: string;
+  value: string;
+}
+
+export interface RedisInfoSection {
+  name: string;
+  entries: RedisInfoSectionEntry[];
+}
+
+export interface RedisServerInfo {
+  version: string;
+  serverName: string;
+  mode: string;
+  os: string;
+  uptimeSeconds: number;
+  connectedClients: number;
+  blockedClients: number;
+  usedMemoryBytes: number;
+  usedMemoryHuman: string;
+  usedMemoryPeakHuman: string;
+  memFragmentationRatio: number;
+  instantaneousOpsPerSec: number;
+  keyspaceHits: number;
+  keyspaceMisses: number;
+  hitRatePercent: number;
+  totalCommandsProcessed: number;
+  role: string;
+  keyspaces: RedisKeyspaceEntry[];
+  sections: RedisInfoSection[];
+  rawInfo: string;
 }

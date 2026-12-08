@@ -1,5 +1,5 @@
 import React, { useLayoutEffect, useMemo, useState } from "react";
-import { CornerDownLeft, Database, FileCode2, Plus, Search, Table2 } from "lucide-react";
+import { CornerDownLeft, Database, FileCode2, KeyRound, Plus, Search, Table2 } from "lucide-react";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui";
 import { buildTabFromSavedQuery, formatSavedQueryFilename } from "../lib/savedQueries";
 import { useWorkbenchStore } from "../store/useWorkbenchStore";
@@ -8,7 +8,7 @@ interface PaletteItem {
   id: string;
   label: string;
   subtitle: string;
-  kind: "action" | "connection" | "object" | "saved_query";
+  kind: "action" | "connection" | "object" | "redis_db" | "saved_query";
   run: () => void;
 }
 
@@ -18,11 +18,13 @@ export const CommandPalette: React.FC = () => {
     setCommandPaletteOpen,
     connections,
     objectsByKey,
+    redisDatabasesByConn,
     savedQueries,
     connectTo,
     openTab,
     openConnectionModal,
     activeConnectionId,
+    browserContext,
   } = useWorkbenchStore();
 
   const [query, setQuery] = useState("");
@@ -36,138 +38,205 @@ export const CommandPalette: React.FC = () => {
   }, [commandPaletteOpen]);
 
   const items = useMemo<PaletteItem[]>(() => {
-    const list: PaletteItem[] = [
-      {
-        id: "act:new-query",
-        label: "New SQL Query Tab",
-        subtitle: "Ctrl+T",
-        kind: "action",
-        run: () =>
-          openTab({
-            kind: "query",
-            title: "New Query",
-            connectionId: activeConnectionId ?? undefined,
-            sql: "",
-          }),
-      },
-      {
-        id: "act:new-conn",
-        label: "New Database Connection",
-        subtitle: "Configure PostgreSQL / MySQL / SQL Server / MongoDB",
-        kind: "action",
-        run: () => openConnectionModal(null),
-      },
-      {
-        id: "act:import-export",
-        label: "Import / Export Wizard",
-        subtitle: "Stream CSV, JSON/JSONL, Excel (.xlsx), or SQL Insert/Upsert",
-        kind: "action",
-        run: () =>
-          openTab({
-            kind: "import_export",
-            title: "Import / Export",
-            connectionId: activeConnectionId ?? undefined,
-            wizardMode: "export",
-          }),
-      },
-      {
-        id: "act:dump-backup",
-        label: "SQL Dump, Execute SQL File & Native Backup",
-        subtitle: "Built-in streaming dump + pg_dump / mysqldump / mongodump",
-        kind: "action",
-        run: () =>
-          openTab({
-            kind: "dump_backup",
-            title: "Dump & Backup",
-            connectionId: activeConnectionId ?? undefined,
-            wizardMode: "dump",
-          }),
-      },
-      {
-        id: "act:data-transfer",
-        label: "Data Transfer Wizard",
-        subtitle: "Same-engine & cross-engine transfer with Type Mapping Matrix",
-        kind: "action",
-        run: () =>
-          openTab({
-            kind: "data_transfer",
-            title: "Data Transfer",
-            connectionId: activeConnectionId ?? undefined,
-          }),
-      },
-      {
-        id: "act:structure-sync",
-        label: "Structure & Data Synchronization",
-        subtitle: "Schema diff + DDL migration generator & streaming row-hash data sync",
-        kind: "action",
-        run: () =>
-          openTab({
-            kind: "sync",
-            title: "Structure & Data Sync",
-            connectionId: activeConnectionId ?? undefined,
-            wizardMode: "structure_sync",
-          }),
-      },
-      {
-        id: "act:er-model",
-        label: "Visual ER Diagram / Data Modeling",
-        subtitle: "Reverse engineer schema, Crow's Foot editor, Forward SQL, export SVG/PNG/PDF",
-        kind: "action",
-        run: () =>
-          openTab({
-            kind: "er_model",
-            title: "ER Diagram",
-            connectionId: activeConnectionId ?? undefined,
-          }),
-      },
-      {
-        id: "act:query-builder",
-        label: "Visual Query Builder",
-        subtitle: "Drag tables, auto-detect JOINs, aggregations & live SQL preview",
-        kind: "action",
-        run: () =>
-          openTab({
-            kind: "query_builder",
-            title: "Query Builder",
-            connectionId: activeConnectionId ?? undefined,
-          }),
-      },
-      {
-        id: "act:charts",
-        label: "Charts & BI Dashboard Builder",
-        subtitle: "Build interactive Bar, Line, Area, Pie & KPI dashboards from SQL",
-        kind: "action",
-        run: () =>
-          openTab({
-            kind: "charts",
-            title: "Charts Dashboard",
-            connectionId: activeConnectionId ?? undefined,
-          }),
-      },
-      {
-        id: "act:automation",
-        label: "Automation & Batch Jobs",
-        subtitle: "Chain SQL scripts, dumps, transfers, and schedule via systemd / cron",
-        kind: "action",
-        run: () =>
-          openTab({
-            kind: "automation",
-            title: "Automation",
-            connectionId: activeConnectionId ?? undefined,
-          }),
-      },
-      {
-        id: "act:data-gen",
-        label: "Data Generator",
-        subtitle: "Generate realistic synthetic test rows with FK sampling & regex patterns",
-        kind: "action",
-        run: () =>
-          openTab({
-            kind: "data_gen",
-            title: "Data Generator",
-            connectionId: activeConnectionId ?? undefined,
-          }),
-      },
+    const contextConnId = browserContext.connectionId ?? activeConnectionId;
+    const activeConn = connections.find((c) => c.id === contextConnId) ?? null;
+    const isRedisActive = activeConn?.engine === "redis";
+    const parsedRedisDb = Number.parseInt(
+      (browserContext.database ?? "").replace(/^db/i, ""),
+      10
+    );
+    const activeRedisDb = Number.isFinite(parsedRedisDb)
+      ? parsedRedisDb
+      : (activeConn?.redis?.dbIndex ?? 0);
+    const activeRedisDbName = `db${activeRedisDb}`;
+
+    const list: PaletteItem[] = isRedisActive && activeConn
+      ? [
+          {
+            id: "act:redis-browser",
+            label: "Open Redis Key Browser",
+            subtitle: `Browse & edit keys in ${activeConn.name} / ${activeRedisDbName}`,
+            kind: "action",
+            run: () =>
+              openTab({
+                kind: "redis_browser",
+                title: `${activeConn.name} / ${activeRedisDbName}`,
+                connectionId: activeConn.id,
+                database: activeRedisDbName,
+              }),
+          },
+          {
+            id: "act:redis-console",
+            label: "New Redis CLI / Script Tab",
+            subtitle: `Ctrl+T — ${activeConn.name} / ${activeRedisDbName}`,
+            kind: "action",
+            run: () =>
+              openTab({
+                kind: "redis_console",
+                title: `Redis CLI — ${activeConn.name}`,
+                connectionId: activeConn.id,
+                database: activeRedisDbName,
+                redisMode: "repl",
+              }),
+          },
+          {
+            id: "act:redis-info",
+            label: "Open Redis Server Info",
+            subtitle: `Overview, memory, clients & keyspace stats for ${activeConn.name}`,
+            kind: "action",
+            run: () =>
+              openTab({
+                kind: "redis_info",
+                title: `Server Info — ${activeConn.name}`,
+                connectionId: activeConn.id,
+                database: activeRedisDbName,
+              }),
+          },
+          {
+            id: "act:new-conn",
+            label: "New Database Connection",
+            subtitle: "Configure PostgreSQL / MySQL / SQL Server / MongoDB / Redis",
+            kind: "action",
+            run: () => openConnectionModal(null),
+          },
+        ]
+      : [
+          {
+            id: "act:new-query",
+            label: "New SQL Query Tab",
+            subtitle: "Ctrl+T",
+            kind: "action",
+            run: () =>
+              openTab({
+                kind: "query",
+                title: "New Query",
+                connectionId: activeConnectionId ?? undefined,
+                sql: "",
+              }),
+          },
+          {
+            id: "act:new-conn",
+            label: "New Database Connection",
+            subtitle: "Configure PostgreSQL / MySQL / SQL Server / MongoDB / Redis",
+            kind: "action",
+            run: () => openConnectionModal(null),
+          },
+      ...(isRedisActive
+        ? []
+        : [
+            {
+              id: "act:import-export",
+              label: "Import / Export Wizard",
+              subtitle: "Stream CSV, JSON/JSONL, Excel (.xlsx), or SQL Insert/Upsert",
+              kind: "action" as const,
+              run: () =>
+                openTab({
+                  kind: "import_export",
+                  title: "Import / Export",
+                  connectionId: activeConnectionId ?? undefined,
+                  wizardMode: "export",
+                }),
+            },
+            {
+              id: "act:dump-backup",
+              label: "SQL Dump, Execute SQL File & Native Backup",
+              subtitle: "Built-in streaming dump + pg_dump / mysqldump / mongodump",
+              kind: "action" as const,
+              run: () =>
+                openTab({
+                  kind: "dump_backup",
+                  title: "Dump & Backup",
+                  connectionId: activeConnectionId ?? undefined,
+                  wizardMode: "dump",
+                }),
+            },
+            {
+              id: "act:data-transfer",
+              label: "Data Transfer Wizard",
+              subtitle: "Same-engine & cross-engine transfer with Type Mapping Matrix",
+              kind: "action" as const,
+              run: () =>
+                openTab({
+                  kind: "data_transfer",
+                  title: "Data Transfer",
+                  connectionId: activeConnectionId ?? undefined,
+                }),
+            },
+            {
+              id: "act:structure-sync",
+              label: "Structure & Data Synchronization",
+              subtitle: "Schema diff + DDL migration generator & streaming row-hash data sync",
+              kind: "action" as const,
+              run: () =>
+                openTab({
+                  kind: "sync",
+                  title: "Structure & Data Sync",
+                  connectionId: activeConnectionId ?? undefined,
+                  wizardMode: "structure_sync",
+                }),
+            },
+            {
+              id: "act:er-model",
+              label: "Visual ER Diagram / Data Modeling",
+              subtitle:
+                "Reverse engineer schema, Crow's Foot editor, Forward SQL, export SVG/PNG/PDF",
+              kind: "action" as const,
+              run: () =>
+                openTab({
+                  kind: "er_model",
+                  title: "ER Diagram",
+                  connectionId: activeConnectionId ?? undefined,
+                }),
+            },
+            {
+              id: "act:query-builder",
+              label: "Visual Query Builder",
+              subtitle: "Drag tables, auto-detect JOINs, aggregations & live SQL preview",
+              kind: "action" as const,
+              run: () =>
+                openTab({
+                  kind: "query_builder",
+                  title: "Query Builder",
+                  connectionId: activeConnectionId ?? undefined,
+                }),
+            },
+            {
+              id: "act:charts",
+              label: "Charts & BI Dashboard Builder",
+              subtitle: "Build interactive Bar, Line, Area, Pie & KPI dashboards from SQL",
+              kind: "action" as const,
+              run: () =>
+                openTab({
+                  kind: "charts",
+                  title: "Charts Dashboard",
+                  connectionId: activeConnectionId ?? undefined,
+                }),
+            },
+            {
+              id: "act:automation",
+              label: "Automation & Batch Jobs",
+              subtitle: "Chain SQL scripts, dumps, transfers, and schedule via systemd / cron",
+              kind: "action" as const,
+              run: () =>
+                openTab({
+                  kind: "automation",
+                  title: "Automation",
+                  connectionId: activeConnectionId ?? undefined,
+                }),
+            },
+            {
+              id: "act:data-gen",
+              label: "Data Generator",
+              subtitle: "Generate realistic synthetic test rows with FK sampling & regex patterns",
+              kind: "action" as const,
+              run: () =>
+                openTab({
+                  kind: "data_gen",
+                  title: "Data Generator",
+                  connectionId: activeConnectionId ?? undefined,
+                }),
+            },
+          ]),
     ];
 
     for (const c of connections) {
@@ -212,6 +281,31 @@ export const CommandPalette: React.FC = () => {
       }
     }
 
+    for (const [connId, dbs] of Object.entries(redisDatabasesByConn)) {
+      const conn = connections.find((c) => c.id === connId);
+      if (!conn) continue;
+      for (const dbInfo of dbs) {
+        const dbName = dbInfo.name || `db${dbInfo.dbIndex}`;
+        const keyLabel =
+          typeof dbInfo.keyCount === "number"
+            ? `${dbInfo.keyCount.toLocaleString()} keys`
+            : "0 keys";
+        list.push({
+          id: `redisdb:${connId}:${dbInfo.dbIndex}`,
+          label: dbName,
+          subtitle: `${conn.name} — ${keyLabel} (Redis Key Browser)`,
+          kind: "redis_db",
+          run: () =>
+            openTab({
+              kind: "redis_browser",
+              title: `${conn.name} / ${dbName}`,
+              connectionId: connId,
+              database: dbName,
+            }),
+        });
+      }
+    }
+
     for (const sq of savedQueries) {
       const filename = formatSavedQueryFilename(sq);
       list.push({
@@ -240,8 +334,11 @@ export const CommandPalette: React.FC = () => {
     query,
     connections,
     objectsByKey,
+    redisDatabasesByConn,
     savedQueries,
     activeConnectionId,
+    browserContext.connectionId,
+    browserContext.database,
     connectTo,
     openTab,
     openConnectionModal,
@@ -314,6 +411,7 @@ export const CommandPalette: React.FC = () => {
                   >
                     {item.kind === "connection" && <Database className="w-4 h-4 shrink-0" />}
                     {item.kind === "object" && <Table2 className="w-4 h-4 shrink-0" />}
+                    {item.kind === "redis_db" && <KeyRound className="w-4 h-4 shrink-0 text-rose-500" />}
                     {item.kind === "saved_query" && <FileCode2 className="w-4 h-4 shrink-0" />}
                     {item.kind === "action" && <Plus className="w-4 h-4 shrink-0" />}
                   </span>

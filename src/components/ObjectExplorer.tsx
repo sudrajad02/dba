@@ -25,7 +25,9 @@ import {
   Plus,
   RefreshCw,
   Search,
+  Server,
   Table2,
+  Terminal,
   Trash2,
   Upload,
   Wrench,
@@ -37,6 +39,7 @@ import {
   buildTabFromSavedQuery,
   formatSavedQueryFilename,
   isMongoSavedQuery,
+  isRedisSavedQuery,
 } from "../lib/savedQueries";
 import {
   formatCopiedObjectsLabel,
@@ -248,6 +251,7 @@ export const ObjectExplorer: React.FC = () => {
     objKey: string;
   } | null>(null);
   const [selectedObjKeys, setSelectedObjKeys] = useState<Set<string>>(new Set());
+  const [redisHideEmptyByConn, setRedisHideEmptyByConn] = useState<Record<string, boolean>>({});
   const [anchorObjKey, setAnchorObjKey] = useState<string | null>(null);
   const sidebarDragRef = useRef<{
     catKey: string;
@@ -478,6 +482,15 @@ export const ObjectExplorer: React.FC = () => {
         database: database ?? conn.database ?? undefined,
         mongoMode: "mql",
       });
+    } else if (conn.engine === "redis") {
+      const dbName = database ?? conn.database ?? `db${conn.redis?.dbIndex ?? 0}`;
+      openTab({
+        kind: "redis_console",
+        title: `Redis CLI — ${conn.name} (${dbName})`,
+        connectionId: conn.id,
+        database: dbName,
+        redisMode: "repl",
+      });
     } else {
       openTab({
         kind: "query",
@@ -488,6 +501,63 @@ export const ObjectExplorer: React.FC = () => {
         sql: "",
       });
     }
+  };
+
+  const openRedisBrowserForDb = (conn: ConnectionProfile, dbName: string) => {
+    openTab({
+      kind: "redis_browser",
+      title: `${dbName} — ${conn.name}`,
+      connectionId: conn.id,
+      database: dbName,
+    });
+  };
+
+  const openRedisInfoTab = (conn: ConnectionProfile) => {
+    openTab({
+      kind: "redis_info",
+      title: `Info — ${conn.name}`,
+      connectionId: conn.id,
+    });
+  };
+
+  const handleFlushRedisDb = (conn: ConnectionProfile, dbName: string) => {
+    const dbIdx = Number(dbName.replace(/^db/i, "")) || 0;
+    if (conn.readOnly) {
+      addLog("warn", `Connection "${conn.name}" is in Read-Only Mode. FLUSHDB is blocked.`, undefined, true);
+      return;
+    }
+    openSafetyModal({
+      title: `Flush Redis Database ${dbName} (${conn.name})`,
+      warnings: [
+        `Permanently DELETE ALL KEYS in ${dbName} on "${conn.name}" (${conn.host}:${conn.port})!`,
+        "This operation cannot be undone.",
+        ...(conn.environment === "production"
+          ? [`Target connection "${conn.name}" is PRODUCTION!`]
+          : []),
+      ],
+      sqlPreview: `SELECT ${dbIdx}\nFLUSHDB ASYNC`,
+      onConfirm: async () => {
+        await runActivity(`Flushing ${dbName} on ${conn.name}...`, async () => {
+          try {
+            await api.redisFlushDb({
+              connectionId: conn.id,
+              db: dbIdx,
+              asyncMode: true,
+              confirmedProduction: true,
+            });
+            addLog("warn", `Flushed all keys in ${dbName} on ${conn.name}`, undefined, true);
+            await loadDatabases(conn.id);
+            window.dispatchEvent(
+              new CustomEvent("dba:redis-db-changed", {
+                detail: { connectionId: conn.id, db: dbIdx },
+              })
+            );
+          } catch (err) {
+            addLog("error", `FLUSHDB failed: ${formatApiError(err)}`);
+          }
+        });
+      },
+    });
   };
 
   const openNewObjectScript = (
@@ -670,6 +740,9 @@ export const ObjectExplorer: React.FC = () => {
   };
 
   const loadDatabaseChildren = async (conn: ConnectionProfile, dbName: string) => {
+    if (conn.engine === "redis") {
+      return dbName;
+    }
     const key = `db:${conn.id}:${dbName}`;
     if (conn.engine === "postgres" || conn.engine === "mssql") {
       const existingSchemas = schemasByConnDb[`${conn.id}::${dbName}`];
@@ -704,6 +777,19 @@ export const ObjectExplorer: React.FC = () => {
 
   const handleSelectDatabase = async (conn: ConnectionProfile, dbName: string) => {
     setSelectedNodeKey(`db:${conn.id}:${dbName}`);
+    if (conn.engine === "redis") {
+      setBrowserContext(
+        {
+          connectionId: conn.id,
+          database: dbName,
+          schema: dbName,
+          category: "table",
+        },
+        false
+      );
+      openRedisBrowserForDb(conn, dbName);
+      return;
+    }
     if (conn.engine === "postgres" || conn.engine === "mssql") {
       const cachedSchemas = schemasByConnDb[`${conn.id}::${dbName}`];
       const preferred = conn.engine === "mssql" ? "dbo" : "public";
@@ -742,6 +828,20 @@ export const ObjectExplorer: React.FC = () => {
   };
 
   const handleDoubleClickDatabase = async (conn: ConnectionProfile, dbName: string) => {
+    if (conn.engine === "redis") {
+      setSelectedNodeKey(`db:${conn.id}:${dbName}`);
+      setBrowserContext(
+        {
+          connectionId: conn.id,
+          database: dbName,
+          schema: dbName,
+          category: "table",
+        },
+        false
+      );
+      openRedisBrowserForDb(conn, dbName);
+      return;
+    }
     const key = `db:${conn.id}:${dbName}`;
     setExpanded((prev) => new Set(prev).add(key));
     await handleSelectDatabase(conn, dbName);
@@ -1193,10 +1293,11 @@ export const ObjectExplorer: React.FC = () => {
       ? allObjs.filter((o) => o.name.toLowerCase().includes(q))
       : allObjs;
     const isMongo = conn.engine === "mongodb";
+    const isRedis = conn.engine === "redis";
 
     return (
       <div className="ml-2.5 pl-2 border-l border-[var(--border-subtle)] space-y-0.5">
-        {OBJECT_CATEGORIES.map((cat) => {
+        {!isRedis && OBJECT_CATEGORIES.map((cat) => {
           const items = filtered.filter((o) => cat.kinds.includes(o.kind));
           const isCore = isMongo ? Boolean(cat.coreMongo) : Boolean(cat.coreSql);
           // Hide non-applicable engine categories and empty secondary categories
@@ -1572,6 +1673,7 @@ export const ObjectExplorer: React.FC = () => {
                   ) : (
                     dbQueries.map((sq) => {
                       const isMongoSq = isMongoSavedQuery(sq);
+                      const isRedisSq = isRedisSavedQuery(sq);
                       return (
                         <div
                           key={sq.id}
@@ -1599,6 +1701,8 @@ export const ObjectExplorer: React.FC = () => {
                         >
                           {isMongoSq ? (
                             <Braces className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                          ) : isRedisSq ? (
+                            <Terminal className="w-3.5 h-3.5 text-rose-500 dark:text-rose-400 shrink-0" />
                           ) : (
                             <FileCode2 className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
                           )}
@@ -1792,7 +1896,42 @@ export const ObjectExplorer: React.FC = () => {
 
                       {isConnected && isOpen && (
                         <div className="ml-2.5 pl-2 border-l border-[var(--border-subtle)] mt-0.5 space-y-0.5">
-                          {dbs.map((db) => {
+                          {conn.engine === "redis" && dbs.length > 1 && (
+                            <div className="flex items-center justify-between px-1 py-0.5 text-[0.68rem] text-[var(--text-muted)]">
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setRedisHideEmptyByConn((prev) => ({
+                                    ...prev,
+                                    [conn.id]: !prev[conn.id],
+                                  }));
+                                }}
+                                className="hover:text-[var(--text-primary)] cursor-pointer transition-colors"
+                              >
+                                {redisHideEmptyByConn[conn.id] ? "Show all DBs" : "Hide empty DBs"}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  openRedisInfoTab(conn);
+                                }}
+                                className="hover:text-[var(--accent-text)] cursor-pointer transition-colors"
+                              >
+                                Server Info
+                              </button>
+                            </div>
+                          )}
+                          {dbs
+                            .filter((db) => {
+                              if (conn.engine !== "redis" || !redisHideEmptyByConn[conn.id]) {
+                                return true;
+                              }
+                              const isSelected = browserContext.connectionId === conn.id && browserContext.database === db.name;
+                              return (db.sizeBytes ?? 0) > 0 || isSelected || db.name === "db0";
+                            })
+                            .map((db) => {
                             const dbKey = `db:${conn.id}:${db.name}`;
                             const dbOpen = expanded.has(dbKey);
                             const schemas =
@@ -1855,6 +1994,17 @@ export const ObjectExplorer: React.FC = () => {
                                   </button>
                                   <Database className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
                                   <span className="truncate ml-0.5">{db.name}</span>
+                                  {conn.engine === "redis" && db.sizeBytes !== null && db.sizeBytes !== undefined && (
+                                    <span
+                                      className={`ml-auto px-1.5 rounded text-[0.68rem] font-mono tabular-nums ${
+                                        db.sizeBytes > 0
+                                          ? "bg-[var(--accent-subtle)] text-[var(--accent-text)] font-semibold"
+                                          : "text-[var(--text-muted)]"
+                                      }`}
+                                    >
+                                      {db.sizeBytes.toLocaleString()}
+                                    </span>
+                                  )}
                                   {loadingKeys.has(dbKey) && (
                                     <RefreshCw className="w-3 h-3 ml-auto animate-spin text-indigo-400" />
                                   )}
@@ -1960,6 +2110,7 @@ export const ObjectExplorer: React.FC = () => {
             <div className="space-y-0.5">
               {globalSavedQueries.map((sq) => {
                 const isMongo = isMongoSavedQuery(sq);
+                const isRedis = isRedisSavedQuery(sq);
                 return (
                   <div
                     key={sq.id}
@@ -1978,6 +2129,8 @@ export const ObjectExplorer: React.FC = () => {
                   >
                     {isMongo ? (
                       <Braces className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                    ) : isRedis ? (
+                      <Terminal className="w-3.5 h-3.5 text-rose-500 dark:text-rose-400 shrink-0" />
                     ) : (
                       <FileCode2 className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
                     )}
@@ -2010,6 +2163,7 @@ export const ObjectExplorer: React.FC = () => {
                   { engine: "mysql", label: "MySQL / MariaDB..." },
                   { engine: "mssql", label: "SQL Server..." },
                   { engine: "mongodb", label: "MongoDB..." },
+                  { engine: "redis", label: "Redis..." },
                 ] as { engine: DbEngine; label: string }[]
               ).map((item) => (
                 <button
@@ -2154,27 +2308,69 @@ export const ObjectExplorer: React.FC = () => {
                     )}
                   </button>
                 )}
-                <button
-                  disabled={!isConnected}
-                  onClick={() => {
-                    openNewQueryForContext(ctxConn);
-                    setCtxMenu(null);
-                  }}
-                  className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-[var(--surface-hover)] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
-                >
-                  <FileCode2 className="w-3.5 h-3.5 text-indigo-400" />{" "}
-                  {ctxConn.engine === "mongodb" ? "New MQL Query" : "New Query"}
-                </button>
-                <button
-                  disabled={!isConnected}
-                  onClick={() => {
-                    openCreateDbModal(ctxConn);
-                    setCtxMenu(null);
-                  }}
-                  className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-[var(--surface-hover)] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
-                >
-                  <Plus className="w-3.5 h-3.5 text-emerald-400" /> New Database...
-                </button>
+                {ctxConn.engine === "redis" ? (
+                  <>
+                    <button
+                      disabled={!isConnected}
+                      onClick={() => {
+                        const defaultDb = `db${ctxConn.redis?.dbIndex ?? 0}`;
+                        setBrowserContext(
+                          { connectionId: ctxConn.id, database: defaultDb, schema: defaultDb, category: "table" },
+                          false
+                        );
+                        openRedisBrowserForDb(ctxConn, defaultDb);
+                        setCtxMenu(null);
+                      }}
+                      className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-[var(--surface-hover)] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                    >
+                      <KeyRound className="w-3.5 h-3.5 text-rose-500 dark:text-rose-400" /> Open Key Browser
+                    </button>
+                    <button
+                      disabled={!isConnected}
+                      onClick={() => {
+                        openNewQueryForContext(ctxConn);
+                        setCtxMenu(null);
+                      }}
+                      className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-[var(--surface-hover)] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                    >
+                      <Terminal className="w-3.5 h-3.5 text-indigo-400" /> Open Redis CLI
+                    </button>
+                    <button
+                      disabled={!isConnected}
+                      onClick={() => {
+                        openRedisInfoTab(ctxConn);
+                        setCtxMenu(null);
+                      }}
+                      className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-[var(--surface-hover)] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                    >
+                      <Server className="w-3.5 h-3.5 text-sky-400" /> Server Info &amp; Overview
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <button
+                      disabled={!isConnected}
+                      onClick={() => {
+                        openNewQueryForContext(ctxConn);
+                        setCtxMenu(null);
+                      }}
+                      className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-[var(--surface-hover)] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                    >
+                      <FileCode2 className="w-3.5 h-3.5 text-indigo-400" />{" "}
+                      {ctxConn.engine === "mongodb" ? "New MQL Query" : "New Query"}
+                    </button>
+                    <button
+                      disabled={!isConnected}
+                      onClick={() => {
+                        openCreateDbModal(ctxConn);
+                        setCtxMenu(null);
+                      }}
+                      className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-[var(--surface-hover)] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5 text-emerald-400" /> New Database...
+                    </button>
+                  </>
+                )}
                 <button
                   disabled={!isConnected}
                   onClick={() => {
@@ -2233,6 +2429,82 @@ export const ObjectExplorer: React.FC = () => {
             const db = ctxMenu.database!;
             const sc = ctxMenu.schema;
             const supportsSchema = ctxConn.engine === "postgres" || ctxConn.engine === "mssql";
+            if (ctxConn.engine === "redis") {
+              return (
+                <>
+                  <button
+                    onClick={() => {
+                      setBrowserContext(
+                        { connectionId: ctxConn.id, database: db, schema: db, category: "table" },
+                        false
+                      );
+                      openRedisBrowserForDb(ctxConn, db);
+                      setCtxMenu(null);
+                    }}
+                    className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-[var(--surface-hover)] cursor-pointer"
+                  >
+                    <KeyRound className="w-3.5 h-3.5 text-rose-500 dark:text-rose-400" /> Open Key Browser
+                  </button>
+                  <button
+                    onClick={() => {
+                      setBrowserContext(
+                        { connectionId: ctxConn.id, database: db, schema: db, category: "table" },
+                        false
+                      );
+                      openRedisBrowserForDb(ctxConn, db);
+                      window.setTimeout(() => {
+                        window.dispatchEvent(
+                          new CustomEvent("dba:redis-new-key", {
+                            detail: { connectionId: ctxConn.id, database: db },
+                          })
+                        );
+                      }, 50);
+                      setCtxMenu(null);
+                    }}
+                    className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-[var(--surface-hover)] cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5 text-emerald-400" /> New Key...
+                  </button>
+                  <button
+                    onClick={() => {
+                      openNewQueryForContext(ctxConn, db);
+                      setCtxMenu(null);
+                    }}
+                    className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-[var(--surface-hover)] cursor-pointer"
+                  >
+                    <Terminal className="w-3.5 h-3.5 text-indigo-400" /> Open Redis CLI ({db})
+                  </button>
+                  <button
+                    onClick={() => {
+                      openRedisInfoTab(ctxConn);
+                      setCtxMenu(null);
+                    }}
+                    className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-[var(--surface-hover)] cursor-pointer"
+                  >
+                    <Server className="w-3.5 h-3.5 text-sky-400" /> Server Info &amp; Overview
+                  </button>
+                  <button
+                    onClick={() => {
+                      loadDatabases(ctxConn.id);
+                      setCtxMenu(null);
+                    }}
+                    className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-[var(--surface-hover)] cursor-pointer"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" /> Refresh Key Counts
+                  </button>
+                  <div className="my-1 border-t border-[var(--border-subtle)]" />
+                  <button
+                    onClick={() => {
+                      handleFlushRedisDb(ctxConn, db);
+                      setCtxMenu(null);
+                    }}
+                    className="w-full px-3 py-1.5 text-left flex items-center gap-2 text-red-500 hover:bg-red-500/10 cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" /> Flush Database (FLUSHDB)...
+                  </button>
+                </>
+              );
+            }
             return (
               <>
                 <button
@@ -3380,7 +3652,13 @@ export const ObjectExplorer: React.FC = () => {
               ? `${queryModal.query.name}_copy`
               : queryModal.query.name
           }
-          extension={isMongoSavedQuery(queryModal.query) ? ".mongodb.json" : ".sql"}
+          extension={
+            isMongoSavedQuery(queryModal.query)
+              ? ".mongodb.json"
+              : isRedisSavedQuery(queryModal.query)
+              ? ".redis"
+              : ".sql"
+          }
           connectionName={
             connections.find((c) => c.id === queryModal.query.connectionId)?.name ?? null
           }

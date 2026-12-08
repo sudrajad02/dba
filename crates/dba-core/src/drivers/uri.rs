@@ -1,6 +1,7 @@
 use crate::error::{DbaError, Result};
 use crate::models::{
-    DbEngine, MongoConnectionMode, MongoConnectionOptions, ParsedConnectionUri, SslMode,
+    DbEngine, MongoConnectionMode, MongoConnectionOptions, ParsedConnectionUri,
+    RedisConnectionMode, RedisConnectionOptions, RedisTopology, SslMode,
 };
 use url::Url;
 
@@ -9,10 +10,14 @@ use url::Url;
 /// - `mysql://root:secret@127.0.0.1:3306/app`
 /// - `mongodb+srv://user:pass@cluster.mongodb.net/mydb?retryWrites=true&w=majority`
 /// - `mongodb://user:pass@h1:27017,h2:27017/mydb?replicaSet=rs0&authSource=admin`
+/// - `redis://:secret@127.0.0.1:6379/0` or `rediss://default:token@host:6379`
 pub fn parse_connection_uri(raw: &str) -> Result<ParsedConnectionUri> {
     let trimmed = raw.trim();
     if has_mongo_scheme(trimmed) {
         return parse_mongo_uri(trimmed);
+    }
+    if has_redis_scheme(trimmed) {
+        return parse_redis_uri(trimmed);
     }
 
     let parsed = Url::parse(trimmed)
@@ -23,6 +28,7 @@ pub fn parse_connection_uri(raw: &str) -> Result<ParsedConnectionUri> {
         "mysql" | "mariadb" => DbEngine::Mysql,
         "mssql" | "sqlserver" => DbEngine::Mssql,
         "mongodb" | "mongodb+srv" => DbEngine::Mongodb,
+        "redis" | "rediss" | "valkey" | "valkeys" => DbEngine::Redis,
         other => {
             return Err(DbaError::InvalidUri(format!(
                 "Unsupported URI scheme '{}'",
@@ -69,12 +75,21 @@ pub fn parse_connection_uri(raw: &str) -> Result<ParsedConnectionUri> {
         password,
         ssl_mode,
         mongo: None,
+        redis: None,
     })
 }
 
 pub fn has_mongo_scheme(raw: &str) -> bool {
     let lower = raw.trim_start().to_ascii_lowercase();
     lower.starts_with("mongodb://") || lower.starts_with("mongodb+srv://")
+}
+
+pub fn has_redis_scheme(raw: &str) -> bool {
+    let lower = raw.trim_start().to_ascii_lowercase();
+    lower.starts_with("redis://")
+        || lower.starts_with("rediss://")
+        || lower.starts_with("valkey://")
+        || lower.starts_with("valkeys://")
 }
 
 struct SplitMongoUri<'a> {
@@ -261,7 +276,242 @@ fn parse_mongo_uri(trimmed: &str) -> Result<ParsedConnectionUri> {
             direct_connection,
             uri_sanitized: Some(uri_sanitized),
         }),
+        redis: None,
     })
+}
+
+struct SplitRedisUri<'a> {
+    scheme: &'a str,
+    use_tls: bool,
+    userinfo: Option<&'a str>,
+    host_port: &'a str,
+    tail: &'a str,
+}
+
+fn split_redis_uri(raw: &str) -> Result<SplitRedisUri<'_>> {
+    let trimmed = raw.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    let (scheme, use_tls, rest) = if lower.starts_with("rediss://") {
+        ("rediss://", true, &trimmed["rediss://".len()..])
+    } else if lower.starts_with("redis://") {
+        ("redis://", false, &trimmed["redis://".len()..])
+    } else if lower.starts_with("valkeys://") {
+        ("valkeys://", true, &trimmed["valkeys://".len()..])
+    } else if lower.starts_with("valkey://") {
+        ("valkey://", false, &trimmed["valkey://".len()..])
+    } else {
+        return Err(DbaError::InvalidUri(
+            "Redis URI must start with redis://, rediss://, valkey://, or valkeys://".into(),
+        ));
+    };
+
+    let sep = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let authority = &rest[..sep];
+    let tail = &rest[sep..];
+
+    let (userinfo, host_port) = match authority.rsplit_once('@') {
+        Some((u, h)) => (Some(u), h),
+        None => (None, authority),
+    };
+
+    if host_port.trim().is_empty() {
+        return Err(DbaError::InvalidUri("Missing host in Redis URI".into()));
+    }
+
+    Ok(SplitRedisUri {
+        scheme,
+        use_tls,
+        userinfo,
+        host_port,
+        tail,
+    })
+}
+
+fn parse_redis_host_port(segment: &str) -> Result<(String, u16)> {
+    let s = segment.trim();
+    if s.is_empty() {
+        return Err(DbaError::InvalidUri("Empty host in Redis URI".into()));
+    }
+    if let Some(rest) = s.strip_prefix('[') {
+        let close = rest
+            .find(']')
+            .ok_or_else(|| DbaError::InvalidUri("Invalid IPv6 host in Redis URI".into()))?;
+        let addr = &rest[..close];
+        let after = &rest[close + 1..];
+        let port = if let Some(port_str) = after.strip_prefix(':') {
+            port_str
+                .parse::<u16>()
+                .map_err(|_| DbaError::InvalidUri(format!("Invalid port '{}'", port_str)))?
+        } else if after.is_empty() {
+            6379
+        } else {
+            return Err(DbaError::InvalidUri(format!("Invalid host segment '{}'", s)));
+        };
+        return Ok((addr.to_string(), port));
+    }
+
+    if let Some((host_only, port_str)) = s.rsplit_once(':') {
+        if !host_only.contains(':') && !port_str.is_empty() {
+            let port = port_str
+                .parse::<u16>()
+                .map_err(|_| DbaError::InvalidUri(format!("Invalid port '{}'", port_str)))?;
+            return Ok((host_only.to_string(), port));
+        }
+    }
+
+    Ok((s.to_string(), 6379))
+}
+
+fn parse_redis_uri(trimmed: &str) -> Result<ParsedConnectionUri> {
+    let parts = split_redis_uri(trimmed)?;
+    let (username, password) = match parts.userinfo {
+        Some(ui) => match ui.split_once(':') {
+            Some((u, p)) => (
+                percent_decode(u),
+                if p.is_empty() {
+                    None
+                } else {
+                    Some(percent_decode(p))
+                },
+            ),
+            None => (percent_decode(ui), None),
+        },
+        None => (String::new(), None),
+    };
+
+    let (host, port) = parse_redis_host_port(parts.host_port)?;
+
+    let (before_frag, frag) = match parts.tail.find('#') {
+        Some(idx) => (&parts.tail[..idx], &parts.tail[idx + 1..]),
+        None => (parts.tail, ""),
+    };
+    let (path_part, query_part) = match before_frag.find('?') {
+        Some(idx) => (&before_frag[..idx], &before_frag[idx + 1..]),
+        None => (before_frag, ""),
+    };
+
+    let mut db_index: u32 = 0;
+    if let Some(db_seg) = path_part
+        .trim_start_matches('/')
+        .split('/')
+        .next()
+        .filter(|s| !s.is_empty())
+    {
+        let cleaned = db_seg.strip_prefix("db").unwrap_or(db_seg);
+        db_index = cleaned.parse::<u32>().map_err(|_| {
+            DbaError::InvalidUri(format!("Invalid Redis logical DB index '{}'", db_seg))
+        })?;
+    }
+
+    let mut ssl_override: Option<SslMode> = None;
+    let mut tls_flag: Option<bool> = None;
+    let mut allow_invalid = frag.eq_ignore_ascii_case("insecure");
+    let mut connect_timeout_ms: u64 = 10_000;
+
+    if !query_part.is_empty() {
+        for (k, v) in url::form_urlencoded::parse(query_part.as_bytes()) {
+            let key_lower = k.to_ascii_lowercase();
+            let val = v.trim();
+            match key_lower.as_str() {
+                "db" if !val.is_empty() => {
+                    let cleaned = val.strip_prefix("db").unwrap_or(val);
+                    if let Ok(parsed_db) = cleaned.parse::<u32>() {
+                        db_index = parsed_db;
+                    }
+                }
+                "sslmode" | "ssl-mode" => {
+                    ssl_override = match val.to_ascii_lowercase().as_str() {
+                        "disable" | "disabled" => Some(SslMode::Disable),
+                        "prefer" | "preferred" => Some(SslMode::Prefer),
+                        "require" | "required" => Some(SslMode::Require),
+                        "verify-ca" | "verify_ca" => Some(SslMode::VerifyCa),
+                        "verify-full" | "verify_full" | "verify_identity" => {
+                            Some(SslMode::VerifyFull)
+                        }
+                        _ => None,
+                    };
+                }
+                "tls" | "ssl" => {
+                    if val.eq_ignore_ascii_case("true") || val == "1" {
+                        tls_flag = Some(true);
+                    } else if val.eq_ignore_ascii_case("false") || val == "0" {
+                        tls_flag = Some(false);
+                    }
+                }
+                "tlsallowinvalidcertificates" | "tlsinsecure" | "insecure" => {
+                    if val.eq_ignore_ascii_case("true") || val == "1" {
+                        allow_invalid = true;
+                    }
+                }
+                "timeout" | "connecttimeout" => {
+                    if let Ok(ms) = val.parse::<u64>() {
+                        if ms > 0 {
+                            connect_timeout_ms = if ms < 100 { ms * 1000 } else { ms };
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    let ssl_mode = if let Some(explicit) = ssl_override {
+        Some(explicit)
+    } else if tls_flag == Some(false) {
+        Some(SslMode::Disable)
+    } else if parts.use_tls || tls_flag == Some(true) {
+        if allow_invalid {
+            Some(SslMode::Require)
+        } else {
+            Some(SslMode::VerifyFull)
+        }
+    } else {
+        Some(SslMode::Disable)
+    };
+
+    let user_prefix = if !username.is_empty() {
+        format!("{}@", percent_encode_userinfo(&username))
+    } else {
+        String::new()
+    };
+    let uri_sanitized = format!(
+        "{}{}{}{}",
+        parts.scheme,
+        user_prefix,
+        parts.host_port.trim(),
+        parts.tail
+    );
+
+    Ok(ParsedConnectionUri {
+        engine: DbEngine::Redis,
+        host,
+        port,
+        database: Some(format!("db{}", db_index)),
+        username,
+        password,
+        ssl_mode,
+        mongo: None,
+        redis: Some(RedisConnectionOptions {
+            mode: RedisConnectionMode::Uri,
+            topology: RedisTopology::Standalone,
+            db_index,
+            uri_sanitized: Some(uri_sanitized),
+            key_separator: ":".to_string(),
+            scan_count: 200,
+            connect_timeout_ms,
+            use_tls_scheme: parts.use_tls || tls_flag == Some(true),
+        }),
+    })
+}
+
+/// Extracts and strips any embedded password from a Redis URI, returning `(sanitized_uri, password)`.
+pub fn sanitize_redis_uri(raw: &str) -> Result<(String, Option<String>)> {
+    let parsed = parse_redis_uri(raw.trim())?;
+    let sanitized = parsed
+        .redis
+        .and_then(|r| r.uri_sanitized)
+        .unwrap_or_else(|| raw.trim().to_string());
+    Ok((sanitized, parsed.password))
 }
 
 /// Extracts and strips any embedded password from a MongoDB URI, returning `(sanitized_uri, password)`.
@@ -462,5 +712,44 @@ mod tests {
         assert_eq!(pg.port, 5433);
         assert_eq!(pg.ssl_mode, Some(SslMode::Require));
         assert!(pg.mongo.is_none());
+        assert!(pg.redis.is_none());
+    }
+
+    #[test]
+    fn parses_redis_uris_and_sanitizes_passwords() {
+        let r1 = parse_connection_uri("redis://:s%40cret%231@127.0.0.1:6379/3").unwrap();
+        assert_eq!(r1.engine, DbEngine::Redis);
+        assert_eq!(r1.host, "127.0.0.1");
+        assert_eq!(r1.port, 6379);
+        assert_eq!(r1.username, "");
+        assert_eq!(r1.password.as_deref(), Some("s@cret#1"));
+        assert_eq!(r1.database.as_deref(), Some("db3"));
+        assert_eq!(r1.ssl_mode, Some(SslMode::Disable));
+        let opts1 = r1.redis.unwrap();
+        assert_eq!(opts1.db_index, 3);
+        assert!(!opts1.uri_sanitized.as_deref().unwrap().contains("cret"));
+
+        let r2 = parse_connection_uri(
+            "rediss://alice:p%40ss%231@cache.upstash.io:6380/0?tlsAllowInvalidCertificates=true",
+        )
+        .unwrap();
+        assert_eq!(r2.engine, DbEngine::Redis);
+        assert_eq!(r2.username, "alice");
+        assert_eq!(r2.password.as_deref(), Some("p@ss#1"));
+        assert_eq!(r2.port, 6380);
+        assert_eq!(r2.ssl_mode, Some(SslMode::Require));
+        let opts2 = r2.redis.unwrap();
+        assert!(opts2.use_tls_scheme);
+        assert_eq!(
+            opts2.uri_sanitized.as_deref(),
+            Some("rediss://alice@cache.upstash.io:6380/0?tlsAllowInvalidCertificates=true")
+        );
+
+        let r3 = parse_connection_uri("rediss://default:tok@redis.cloud:6379").unwrap();
+        assert_eq!(r3.ssl_mode, Some(SslMode::VerifyFull));
+        assert_eq!(r3.database.as_deref(), Some("db0"));
+
+        let r4 = parse_connection_uri("rediss://127.0.0.1:6379/#insecure").unwrap();
+        assert_eq!(r4.ssl_mode, Some(SslMode::Require));
     }
 }

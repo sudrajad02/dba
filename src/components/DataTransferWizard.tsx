@@ -161,7 +161,9 @@ export const DataTransferWizard: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => 
 
   const connectionOptions: ComboboxOption[] = useMemo(
     () =>
-      connections.map((c) => ({
+      connections
+        .filter((c) => c.engine !== "redis")
+        .map((c) => ({
         value: c.id,
         label: c.name,
         badge: c.engine.toUpperCase(),

@@ -40,15 +40,18 @@ import type {
   EnvironmentTag,
   MongoConnectionMode,
   ParsedConnectionUri,
+  RedisConnectionMode,
   SshAuthMethod,
   SslMode,
 } from "../types/dba";
+import { EngineIcon } from "./EngineIcon";
 
 const DEFAULT_PORTS: Record<DbEngine, number> = {
   postgres: 5432,
   mysql: 3306,
   mssql: 1433,
   mongodb: 27017,
+  redis: 6379,
 };
 
 export const ConnectionModal: React.FC = () => {
@@ -77,6 +80,8 @@ export const ConnectionModal: React.FC = () => {
   // SSL
   const [sslMode, setSslMode] = useState<SslMode>("prefer");
   const [caCertPath, setCaCertPath] = useState("");
+  const [clientCertPath, setClientCertPath] = useState("");
+  const [clientKeyPath, setClientKeyPath] = useState("");
 
   // MongoDB
   const [mongoMode, setMongoMode] = useState<MongoConnectionMode>("standard");
@@ -87,6 +92,15 @@ export const ConnectionModal: React.FC = () => {
   const [mongoDirectConnection, setMongoDirectConnection] = useState(false);
   const [mongoUri, setMongoUri] = useState("");
   const [showMongoUri, setShowMongoUri] = useState(true);
+
+  // Redis
+  const [redisMode, setRedisMode] = useState<RedisConnectionMode>("standard");
+  const [redisDbIndex, setRedisDbIndex] = useState(0);
+  const [redisKeySeparator, setRedisKeySeparator] = useState(":");
+  const [redisScanCount, setRedisScanCount] = useState(200);
+  const [redisUseTlsScheme, setRedisUseTlsScheme] = useState(false);
+  const [redisUri, setRedisUri] = useState("");
+  const [showRedisUri, setShowRedisUri] = useState(true);
 
   // SSH
   const [sshEnabled, setSshEnabled] = useState(false);
@@ -146,6 +160,8 @@ export const ConnectionModal: React.FC = () => {
       setReadOnly(editingConnection.readOnly);
       setSslMode(editingConnection.ssl?.mode ?? "prefer");
       setCaCertPath(editingConnection.ssl?.caCertPath ?? "");
+      setClientCertPath(editingConnection.ssl?.clientCertPath ?? "");
+      setClientKeyPath(editingConnection.ssl?.clientKeyPath ?? "");
       setMongoMode(editingConnection.mongo?.mode ?? "standard");
       setMongoUseSrv(editingConnection.mongo?.useSrv ?? false);
       setMongoAuthSource(editingConnection.mongo?.authSource ?? "");
@@ -154,6 +170,13 @@ export const ConnectionModal: React.FC = () => {
       setMongoDirectConnection(editingConnection.mongo?.directConnection ?? false);
       setMongoUri(editingConnection.mongo?.uriSanitized ?? "");
       setShowMongoUri(true);
+      setRedisMode(editingConnection.redis?.mode ?? "standard");
+      setRedisDbIndex(editingConnection.redis?.dbIndex ?? 0);
+      setRedisKeySeparator(editingConnection.redis?.keySeparator || ":");
+      setRedisScanCount(editingConnection.redis?.scanCount || 200);
+      setRedisUseTlsScheme(editingConnection.redis?.useTlsScheme ?? false);
+      setRedisUri(editingConnection.redis?.uriSanitized ?? "");
+      setShowRedisUri(true);
       setSshEnabled(editingConnection.ssh?.enabled ?? false);
       setSshHost(editingConnection.ssh?.host ?? "");
       setSshPort(editingConnection.ssh?.port || 22);
@@ -172,6 +195,8 @@ export const ConnectionModal: React.FC = () => {
           ? "postgres"
           : targetEngine === "mssql"
           ? "master"
+          : targetEngine === "redis"
+          ? "db0"
           : ""
       );
       setUsername(
@@ -186,8 +211,10 @@ export const ConnectionModal: React.FC = () => {
       setGroupPath("");
       setEnvironment("local");
       setReadOnly(false);
-      setSslMode("prefer");
+      setSslMode(targetEngine === "redis" ? "disable" : "prefer");
       setCaCertPath("");
+      setClientCertPath("");
+      setClientKeyPath("");
       setMongoMode("standard");
       setMongoUseSrv(false);
       setMongoAuthSource("");
@@ -196,6 +223,13 @@ export const ConnectionModal: React.FC = () => {
       setMongoDirectConnection(false);
       setMongoUri("");
       setShowMongoUri(true);
+      setRedisMode("standard");
+      setRedisDbIndex(0);
+      setRedisKeySeparator(":");
+      setRedisScanCount(200);
+      setRedisUseTlsScheme(false);
+      setRedisUri("");
+      setShowRedisUri(true);
       setSshEnabled(false);
       setSshHost("");
       setSshPort(22);
@@ -279,20 +313,81 @@ export const ConnectionModal: React.FC = () => {
     }
   };
 
+  const synthesizeRedisUri = (): string => {
+    const useTls =
+      redisUseTlsScheme ||
+      sslMode === "require" ||
+      sslMode === "verify-ca" ||
+      sslMode === "verify-full";
+    const scheme = useTls ? "rediss://" : "redis://";
+    const userPart = username.trim() ? `${encodeURIComponent(username.trim())}@` : "";
+    const rawHost = host.trim() || "127.0.0.1";
+    const effPort = Number(port) || 6379;
+    const dbIdx = Math.max(0, Number(redisDbIndex) || 0);
+    return `${scheme}${userPart}${rawHost}:${effPort}/${dbIdx}`;
+  };
+
+  const applyParsedRedisUri = (parsed: ParsedConnectionUri, fallbackRaw?: string) => {
+    setHost(parsed.host);
+    setPort(parsed.port);
+    setUsername(parsed.username);
+    if (parsed.password) {
+      setPassword(parsed.password);
+      setPasswordDirty(true);
+    }
+    if (parsed.sslMode) setSslMode(parsed.sslMode);
+    if (parsed.redis) {
+      setRedisDbIndex(parsed.redis.dbIndex ?? 0);
+      setDatabase(`db${parsed.redis.dbIndex ?? 0}`);
+      setRedisUseTlsScheme(parsed.redis.useTlsScheme);
+      setRedisUri(parsed.redis.uriSanitized ?? fallbackRaw ?? "");
+    } else {
+      setDatabase(parsed.database ?? "db0");
+      if (fallbackRaw) setRedisUri(fallbackRaw);
+    }
+  };
+
+  const handleSwitchRedisMode = async (nextMode: RedisConnectionMode) => {
+    if (nextMode === redisMode) return;
+    setError(null);
+    if (nextMode === "uri") {
+      if (!redisUri.trim()) {
+        setRedisUri(synthesizeRedisUri());
+      }
+      setRedisMode("uri");
+    } else {
+      if (redisUri.trim()) {
+        try {
+          const parsed = await api.parseUri(redisUri.trim());
+          applyParsedRedisUri(parsed, redisUri.trim());
+        } catch (err) {
+          setError(formatApiError(err));
+          return;
+        }
+      }
+      setRedisMode("standard");
+    }
+  };
+
   const buildProfile = (): ConnectionProfile => {
     const now = new Date().toISOString();
     const isMongo = engine === "mongodb";
+    const isRedis = engine === "redis";
     const defaultName =
       isMongo && mongoMode === "uri"
         ? `mongodb-${host.trim() || "cluster"}`
+        : isRedis && redisMode === "uri"
+        ? `redis-${host.trim() || "node"}`
         : `${engine}@${host}`;
+    const clampedDbIndex = Math.max(0, Math.floor(Number(redisDbIndex) || 0));
+    const clampedScanCount = Math.max(10, Math.min(5000, Math.floor(Number(redisScanCount) || 200)));
     return {
       id: editingConnection?.id ?? "",
       name: name.trim() || defaultName,
       engine,
       host: host.trim(),
       port: Number(port) || DEFAULT_PORTS[engine],
-      database: database.trim() || null,
+      database: isRedis ? `db${clampedDbIndex}` : database.trim() || null,
       username: username.trim(),
       keyringRef: editingConnection?.keyringRef ?? null,
       groupPath: groupPath.trim() || null,
@@ -302,8 +397,8 @@ export const ConnectionModal: React.FC = () => {
       ssl: {
         mode: sslMode,
         caCertPath: caCertPath.trim() || null,
-        clientCertPath: null,
-        clientKeyPath: null,
+        clientCertPath: clientCertPath.trim() || null,
+        clientKeyPath: clientKeyPath.trim() || null,
       },
       ssh: {
         enabled: sshEnabled,
@@ -326,6 +421,21 @@ export const ConnectionModal: React.FC = () => {
             uriSanitized: mongoMode === "uri" ? mongoUri.trim() || null : null,
           }
         : null,
+      redis: isRedis
+        ? {
+            mode: redisMode,
+            topology: editingConnection?.redis?.topology ?? "standalone",
+            dbIndex: clampedDbIndex,
+            uriSanitized: redisMode === "uri" ? redisUri.trim() || null : null,
+            keySeparator: redisKeySeparator || ":",
+            scanCount: clampedScanCount,
+            connectTimeoutMs: editingConnection?.redis?.connectTimeoutMs ?? 10000,
+            useTlsScheme:
+              redisMode === "uri"
+                ? redisUseTlsScheme || redisUri.trim().toLowerCase().startsWith("rediss://") || redisUri.trim().toLowerCase().startsWith("valkeys://")
+                : false,
+          }
+        : null,
       createdAt: editingConnection?.createdAt ?? now,
       updatedAt: now,
     };
@@ -340,6 +450,9 @@ export const ConnectionModal: React.FC = () => {
       if (parsed.engine === "mongodb") {
         applyParsedMongoUri(parsed, uriInput.trim());
         setMongoMode("uri");
+      } else if (parsed.engine === "redis") {
+        applyParsedRedisUri(parsed, uriInput.trim());
+        setRedisMode("uri");
       } else {
         setHost(parsed.host);
         setPort(parsed.port);
@@ -473,7 +586,7 @@ export const ConnectionModal: React.FC = () => {
             mono
             value={uriInput}
             onChange={(e) => setUriInput(e.target.value)}
-            placeholder="Quick URI Import: postgres://user:pass@host:5432/db or mongodb+srv://..."
+            placeholder="Quick URI Import: postgres://..., mongodb+srv://..., or rediss://..."
             className="flex-1"
           />
           <Button type="button" variant="secondary" size="sm" onClick={handleImportUri}>
@@ -482,13 +595,14 @@ export const ConnectionModal: React.FC = () => {
         </div>
 
         {/* Engine Selector */}
-        <div className="px-5 pt-3 flex items-center gap-2 shrink-0">
+        <div className="px-5 pt-3 grid grid-cols-5 gap-2 shrink-0">
           {(
             [
               { id: "postgres", label: "PostgreSQL" },
-              { id: "mysql", label: "MySQL / MariaDB" },
+              { id: "mysql", label: "MySQL" },
               { id: "mssql", label: "SQL Server" },
               { id: "mongodb", label: "MongoDB" },
+              { id: "redis", label: "Redis" },
             ] as const
           ).map((item) => (
             <button
@@ -500,19 +614,27 @@ export const ConnectionModal: React.FC = () => {
                 if (item.id === "postgres" && ["root", "sa", ""].includes(username)) setUsername("postgres");
                 if (item.id === "mysql" && ["postgres", "sa", ""].includes(username)) setUsername("root");
                 if (item.id === "mssql" && ["postgres", "root", ""].includes(username)) setUsername("sa");
-                if (item.id === "mongodb" && ["postgres", "root", "sa"].includes(username)) setUsername("");
-                if (item.id === "postgres" && ["", "master", "admin"].includes(database)) setDatabase("postgres");
-                if (item.id === "mysql" && ["postgres", "master", "admin"].includes(database)) setDatabase("");
-                if (item.id === "mssql" && ["postgres", "admin", ""].includes(database)) setDatabase("master");
-                if (item.id === "mongodb" && ["postgres", "master"].includes(database)) setDatabase("");
+                if ((item.id === "mongodb" || item.id === "redis") && ["postgres", "root", "sa"].includes(username)) {
+                  setUsername("");
+                }
+                if (item.id === "postgres" && ["", "master", "admin", "db0"].includes(database)) setDatabase("postgres");
+                if (item.id === "mysql" && ["postgres", "master", "admin", "db0"].includes(database)) setDatabase("");
+                if (item.id === "mssql" && ["postgres", "admin", "db0", ""].includes(database)) setDatabase("master");
+                if (item.id === "mongodb" && ["postgres", "master", "db0"].includes(database)) setDatabase("");
+                if (item.id === "redis") {
+                  setDatabase("db0");
+                  setRedisDbIndex(0);
+                  if (!editingConnection) setSslMode("disable");
+                }
               }}
-              className={`flex-1 py-2 px-2.5 rounded-[var(--radius-md)] border text-xs font-medium transition-colors cursor-pointer select-none ${
+              className={`py-2 px-2 rounded-[var(--radius-md)] border text-xs font-medium transition-colors cursor-pointer select-none flex items-center justify-center gap-1.5 ${
                 engine === item.id
                   ? "border-[var(--accent-border)] bg-[var(--accent-subtle)] text-[var(--accent-text)]"
                   : "border-[var(--border-subtle)] bg-[var(--surface-panel)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)]"
               }`}
             >
-              {item.label}
+              <EngineIcon engine={item.id} size="sm" />
+              <span className="truncate">{item.label}</span>
             </button>
           ))}
         </div>
@@ -566,6 +688,19 @@ export const ConnectionModal: React.FC = () => {
                 />
               )}
 
+              {engine === "redis" && (
+                <SegmentedControl
+                  size="sm"
+                  className="w-full grid grid-cols-2"
+                  value={redisMode}
+                  onValueChange={(v) => handleSwitchRedisMode(v as RedisConnectionMode)}
+                  options={[
+                    { value: "standard", label: "Standard (Host / Port)" },
+                    { value: "uri", label: "Connection URI (redis:// / rediss://)" },
+                  ]}
+                />
+              )}
+
               <div className="grid grid-cols-2 gap-3">
                 <div className="space-y-1">
                   <Label>Connection Name</Label>
@@ -573,7 +708,13 @@ export const ConnectionModal: React.FC = () => {
                     inputSize="md"
                     value={name}
                     onChange={(e) => setName(e.target.value)}
-                    placeholder={engine === "mongodb" ? "e.g. Local MongoDB / Atlas" : "e.g. Local Postgres"}
+                    placeholder={
+                      engine === "mongodb"
+                        ? "e.g. Local MongoDB / Atlas"
+                        : engine === "redis"
+                        ? "e.g. Local Redis / Valkey Cache"
+                        : "e.g. Local Postgres"
+                    }
                   />
                 </div>
                 <div className="space-y-1">
@@ -587,7 +728,94 @@ export const ConnectionModal: React.FC = () => {
                 </div>
               </div>
 
-              {engine === "mongodb" && mongoMode === "uri" ? (
+              {engine === "redis" && redisMode === "uri" ? (
+                <>
+                  <div className="space-y-1">
+                    <Label>Redis Connection URI</Label>
+                    <div className="relative">
+                      <Input
+                        inputSize="md"
+                        mono
+                        type={showRedisUri ? "text" : "password"}
+                        value={redisUri}
+                        onChange={(e) => setRedisUri(e.target.value)}
+                        placeholder="rediss://default:password@redis.example.com:6379/0"
+                        className="pr-8"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowRedisUri((v) => !v)}
+                        aria-label={showRedisUri ? "Hide URI" : "Show URI"}
+                        title={showRedisUri ? "Hide URI" : "Show URI"}
+                        className="absolute right-1.5 top-1/2 -translate-y-1/2 p-1 rounded-[var(--radius-xs)] text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)] cursor-pointer"
+                      >
+                        {showRedisUri ? (
+                          <EyeOff className="w-3.5 h-3.5" />
+                        ) : (
+                          <Eye className="w-3.5 h-3.5" />
+                        )}
+                      </button>
+                    </div>
+                    <p className="text-[0.72rem] text-[var(--status-success-text)]">
+                      Supports redis://, rediss://, valkey://, valkeys://. Password is stored securely in OS Keyring.
+                    </p>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="space-y-1">
+                      <Label>
+                        Password Override {editingConnection?.keyringRef ? "(saved in Keyring)" : "(optional if in URI)"}
+                      </Label>
+                      <div className="relative">
+                        <Input
+                          inputSize="md"
+                          type={showPassword ? "text" : "password"}
+                          value={password}
+                          onChange={(e) => {
+                            setPassword(e.target.value);
+                            setPasswordDirty(true);
+                          }}
+                          placeholder={editingConnection?.keyringRef ? "•••••••• (stored in Keyring)" : "Extracted automatically from URI"}
+                          className="pr-8"
+                        />
+                        <button
+                          type="button"
+                          onClick={handleToggleShowPassword}
+                          disabled={loadingPassword}
+                          aria-label={showPassword ? "Hide password" : "Show password"}
+                          title={showPassword ? "Hide password" : "Show password"}
+                          className="absolute right-1.5 top-1/2 -translate-y-1/2 p-1 rounded-[var(--radius-xs)] text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)] disabled:opacity-50 cursor-pointer"
+                        >
+                          {loadingPassword ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : showPassword ? (
+                            <EyeOff className="w-3.5 h-3.5" />
+                          ) : (
+                            <Eye className="w-3.5 h-3.5" />
+                          )}
+                        </button>
+                      </div>
+                    </div>
+                    <div className="space-y-1">
+                      <Label>Environment Tag</Label>
+                      <Select
+                        value={environment}
+                        onValueChange={(v) => setEnvironment(v as EnvironmentTag)}
+                      >
+                        <SelectTrigger size="md">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="local">Local (Green)</SelectItem>
+                          <SelectItem value="dev">Development (Green)</SelectItem>
+                          <SelectItem value="staging">Staging (Amber)</SelectItem>
+                          <SelectItem value="production">Production (Red + Safety Guard)</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  </div>
+                </>
+              ) : engine === "mongodb" && mongoMode === "uri" ? (
                 <>
                   <div className="space-y-1">
                     <Label>MongoDB Connection URI</Label>
@@ -719,7 +947,13 @@ export const ConnectionModal: React.FC = () => {
                         mono
                         value={username}
                         onChange={(e) => setUsername(e.target.value)}
-                        placeholder={engine === "mongodb" ? "Optional" : ""}
+                        placeholder={
+                          engine === "mongodb"
+                            ? "Optional"
+                            : engine === "redis"
+                            ? "Optional (Redis 6+ ACL user)"
+                            : ""
+                        }
                       />
                     </div>
                     <div className="space-y-1">
@@ -760,14 +994,33 @@ export const ConnectionModal: React.FC = () => {
 
                   <div className="grid grid-cols-2 gap-3">
                     <div className="space-y-1">
-                      <Label>Default Database</Label>
-                      <Input
-                        inputSize="md"
-                        mono
-                        value={database}
-                        onChange={(e) => setDatabase(e.target.value)}
-                        placeholder={engine === "mongodb" ? "Optional (defaults to admin)" : "Optional"}
-                      />
+                      <Label>
+                        {engine === "redis" ? "Default Logical DB Index (0–15)" : "Default Database"}
+                      </Label>
+                      {engine === "redis" ? (
+                        <Input
+                          inputSize="md"
+                          mono
+                          type="number"
+                          min={0}
+                          max={63}
+                          value={redisDbIndex}
+                          onChange={(e) => {
+                            const val = Math.max(0, Math.floor(Number(e.target.value) || 0));
+                            setRedisDbIndex(val);
+                            setDatabase(`db${val}`);
+                          }}
+                          placeholder="0"
+                        />
+                      ) : (
+                        <Input
+                          inputSize="md"
+                          mono
+                          value={database}
+                          onChange={(e) => setDatabase(e.target.value)}
+                          placeholder={engine === "mongodb" ? "Optional (defaults to admin)" : "Optional"}
+                        />
+                      )}
                     </div>
                     <div className="space-y-1">
                       <Label>Environment Tag</Label>
@@ -787,6 +1040,47 @@ export const ConnectionModal: React.FC = () => {
                       </Select>
                     </div>
                   </div>
+
+                  {engine === "redis" && (
+                    <div className="p-3 rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--surface-panel)] space-y-2.5">
+                      <div className="flex items-center justify-between">
+                        <div className="text-[0.74rem] font-semibold text-[var(--text-primary)]">
+                          Redis Browser Options
+                        </div>
+                        <span className="text-[11px] text-[var(--text-muted)]">
+                          Standalone · Redis / Valkey / KeyDB / Upstash
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-2 gap-2.5">
+                        <div className="space-y-1">
+                          <Label>Tree Delimiter</Label>
+                          <Input
+                            inputSize="sm"
+                            mono
+                            value={redisKeySeparator}
+                            onChange={(e) => setRedisKeySeparator(e.target.value)}
+                            placeholder=":"
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <Label>SCAN Batch Size</Label>
+                          <Input
+                            inputSize="sm"
+                            mono
+                            type="number"
+                            min={10}
+                            max={5000}
+                            value={redisScanCount}
+                            onChange={(e) =>
+                              setRedisScanCount(
+                                Math.max(10, Math.min(5000, Number(e.target.value) || 200))
+                              )
+                            }
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  )}
 
                   {engine === "mongodb" && (
                     <div className="p-3 rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--surface-panel)] space-y-2.5">
@@ -874,7 +1168,9 @@ export const ConnectionModal: React.FC = () => {
                   <div className="min-w-0">
                     <div className="font-medium text-[var(--text-primary)]">Read-Only Mode</div>
                     <div className="text-[11px] text-[var(--text-muted)]">
-                      Blocks all INSERT, UPDATE, DELETE, and DDL statements
+                      {engine === "redis"
+                        ? "Blocks all Redis write, TTL, rename, delete, flush, and admin commands"
+                        : "Blocks all INSERT, UPDATE, DELETE, and DDL statements"}
                     </div>
                   </div>
                 </div>
@@ -1042,6 +1338,28 @@ export const ConnectionModal: React.FC = () => {
                   onChange={(e) => setCaCertPath(e.target.value)}
                   placeholder="/path/to/ca-cert.pem"
                 />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <Label>Client Certificate Path (mTLS PEM, optional)</Label>
+                  <Input
+                    inputSize="md"
+                    mono
+                    value={clientCertPath}
+                    onChange={(e) => setClientCertPath(e.target.value)}
+                    placeholder="/path/to/client-cert.pem"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label>Client Key Path (mTLS PEM, optional)</Label>
+                  <Input
+                    inputSize="md"
+                    mono
+                    value={clientKeyPath}
+                    onChange={(e) => setClientKeyPath(e.target.value)}
+                    placeholder="/path/to/client-key.pem"
+                  />
+                </div>
               </div>
             </div>
           )}

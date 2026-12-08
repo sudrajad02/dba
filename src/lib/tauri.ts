@@ -54,6 +54,23 @@ import type {
   QueryExecutionResponse,
   QueryHistoryEntry,
   QueryResultSet,
+  RedisCollectionMutateRequest,
+  RedisCommandRequest,
+  RedisCommandResponse,
+  RedisCreateKeyRequest,
+  RedisDatabaseInfo,
+  RedisDeleteKeysRequest,
+  RedisFlushDbRequest,
+  RedisKeyDetail,
+  RedisKeyDetailRequest,
+  RedisRenameKeyRequest,
+  RedisScanRequest,
+  RedisScanResult,
+  RedisScriptRequest,
+  RedisScriptResponse,
+  RedisServerInfo,
+  RedisSetTtlRequest,
+  RedisStringSetRequest,
   ReverseEngineerRequest,
   RoutineSignature,
   SafetyCheckResult,
@@ -497,4 +514,37 @@ export const api = {
     invoke<SystemdTimerStatus>("sync_batch_job_timer", { job }),
   removeBatchJobTimer: (jobId: string) =>
     invoke<SystemdTimerStatus>("remove_batch_job_timer", { jobId }),
+
+  // Phase 6 (v5): Redis Native Commands
+  redisListDatabases: (connectionId: string) =>
+    invoke<RedisDatabaseInfo[]>("redis_list_databases", { connectionId }),
+  redisScanKeys: (request: RedisScanRequest) =>
+    invoke<RedisScanResult>("redis_scan_keys", { request }),
+  redisGetKeyDetail: (request: RedisKeyDetailRequest) =>
+    invoke<RedisKeyDetail>("redis_get_key_detail", { request }),
+  redisCreateKey: (request: RedisCreateKeyRequest) =>
+    invoke<void>("redis_create_key", { request }),
+  redisSetString: (request: RedisStringSetRequest) =>
+    invoke<void>("redis_set_string", { request }),
+  redisSetTtl: (request: RedisSetTtlRequest) =>
+    invoke<void>("redis_set_ttl", { request }),
+  redisRenameKey: (request: RedisRenameKeyRequest) =>
+    invoke<void>("redis_rename_key", { request }),
+  redisDeleteKeys: (request: RedisDeleteKeysRequest) =>
+    invoke<number>("redis_delete_keys", { request }),
+  redisFlushDb: (request: RedisFlushDbRequest) =>
+    invoke<void>("redis_flush_db", { request }),
+  redisMutateCollection: (request: RedisCollectionMutateRequest) =>
+    invoke<void>("redis_mutate_collection", { request }),
+  redisCheckCommandSafety: (connectionId: string, commandLine: string) =>
+    invoke<SafetyCheckResult>("redis_check_command_safety", {
+      connectionId,
+      commandLine,
+    }),
+  redisExecuteCommand: (request: RedisCommandRequest) =>
+    invoke<RedisCommandResponse>("redis_execute_command", { request }),
+  redisExecuteScript: (request: RedisScriptRequest) =>
+    invoke<RedisScriptResponse>("redis_execute_script", { request }),
+  redisGetServerInfo: (connectionId: string) =>
+    invoke<RedisServerInfo>("redis_get_server_info", { connectionId }),
 };

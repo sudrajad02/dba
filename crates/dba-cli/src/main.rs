@@ -1,5 +1,5 @@
 use clap::{Parser, Subcommand};
-use dba_core::{ConnectionManager, StorageManager};
+use dba_core::{ConnectionManager, DbEngine, RedisCommandRequest, StorageManager};
 use std::sync::Arc;
 
 #[derive(Parser)]
@@ -23,6 +23,17 @@ enum Commands {
         database: Option<String>,
         #[arg(short, long)]
         sql: String,
+        #[arg(long, default_value_t = false)]
+        confirm_safety: bool,
+    },
+    /// Execute a Redis command against a saved Redis connection ID
+    RunRedis {
+        #[arg(short, long)]
+        connection_id: String,
+        #[arg(long, default_value_t = 0)]
+        db: u32,
+        #[arg(short = 'x', long)]
+        command: String,
         #[arg(long, default_value_t = false)]
         confirm_safety: bool,
     },
@@ -56,15 +67,53 @@ async fn main() -> anyhow::Result<()> {
             sql,
             confirm_safety,
         } => {
+            let profile = storage
+                .get_connection(&connection_id)?
+                .ok_or_else(|| anyhow::anyhow!("Connection '{}' not found", connection_id))?;
+            manager.connect(&connection_id).await?;
+            if profile.engine == DbEngine::Redis {
+                let db = database
+                    .as_deref()
+                    .and_then(|s| s.trim().strip_prefix("db").unwrap_or(s.trim()).parse::<u32>().ok())
+                    .or_else(|| profile.redis.as_ref().map(|r| r.db_index))
+                    .unwrap_or(0);
+                let resp = manager
+                    .redis_execute_command(&RedisCommandRequest {
+                        connection_id: connection_id.clone(),
+                        db,
+                        command_line: sql,
+                        confirmed_production: confirm_safety,
+                    })
+                    .await?;
+                println!("{}", serde_json::to_string_pretty(&resp)?);
+            } else {
+                let resp = manager
+                    .execute_query(
+                        &connection_id,
+                        database.as_deref(),
+                        &sql,
+                        None,
+                        confirm_safety,
+                    )
+                    .await?;
+                println!("{}", serde_json::to_string_pretty(&resp)?);
+            }
+            manager.disconnect(&connection_id).await?;
+        }
+        Commands::RunRedis {
+            connection_id,
+            db,
+            command,
+            confirm_safety,
+        } => {
             manager.connect(&connection_id).await?;
             let resp = manager
-                .execute_query(
-                    &connection_id,
-                    database.as_deref(),
-                    &sql,
-                    None,
-                    confirm_safety,
-                )
+                .redis_execute_command(&RedisCommandRequest {
+                    connection_id: connection_id.clone(),
+                    db,
+                    command_line: command,
+                    confirmed_production: confirm_safety,
+                })
                 .await?;
             println!("{}", serde_json::to_string_pretty(&resp)?);
             manager.disconnect(&connection_id).await?;

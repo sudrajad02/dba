@@ -51,7 +51,7 @@ impl WorkspaceStore {
             return true;
         }
         path.extension()
-            .map(|e| e == "sql" || e == "js")
+            .map(|e| e == "sql" || e == "js" || e == "redis")
             .unwrap_or(false)
     }
 
@@ -62,6 +62,9 @@ impl WorkspaceStore {
             .unwrap_or_default();
         if let Some(stem) = file_name.strip_suffix(".mongodb.json") {
             return (stem.to_string(), Some(DbEngine::Mongodb));
+        }
+        if let Some(stem) = file_name.strip_suffix(".redis") {
+            return (stem.to_string(), Some(DbEngine::Redis));
         }
         let name = path
             .file_stem()
@@ -252,9 +255,13 @@ impl WorkspaceStore {
 
         let is_mongo = engine == Some(DbEngine::Mongodb)
             || name.trim().to_lowercase().ends_with(".mongodb.json");
+        let is_redis = !is_mongo
+            && (engine == Some(DbEngine::Redis)
+                || name.trim().to_lowercase().ends_with(".redis"));
         let stripped_name = name
             .trim()
             .trim_end_matches(".mongodb.json")
+            .trim_end_matches(".redis")
             .trim_end_matches(".sql");
         let clean_name = Self::sanitize_segment(stripped_name)?;
 
@@ -279,14 +286,26 @@ impl WorkspaceStore {
             ));
         }
 
-        let ext = if is_mongo { "mongodb.json" } else { "sql" };
+        let ext = if is_mongo {
+            "mongodb.json"
+        } else if is_redis {
+            "redis"
+        } else {
+            "sql"
+        };
         let file_path = dir_canon.join(format!("{}.{}", clean_name, ext));
         fs::write(&file_path, sql)?;
         self.build_saved_query_from_path(
             &file_path,
             sql.to_string(),
             schema.map(|s| s.to_string()),
-            engine.or(if is_mongo { Some(DbEngine::Mongodb) } else { None }),
+            engine.or(if is_mongo {
+                Some(DbEngine::Mongodb)
+            } else if is_redis {
+                Some(DbEngine::Redis)
+            } else {
+                None
+            }),
         )
     }
 
@@ -299,6 +318,7 @@ impl WorkspaceStore {
         let stripped = new_name
             .trim()
             .trim_end_matches(".mongodb.json")
+            .trim_end_matches(".redis")
             .trim_end_matches(".sql");
         let clean_name = Self::sanitize_segment(stripped)?;
         let ext = if is_mongo {
@@ -334,6 +354,7 @@ impl WorkspaceStore {
         let stripped = new_name
             .trim()
             .trim_end_matches(".mongodb.json")
+            .trim_end_matches(".redis")
             .trim_end_matches(".sql");
         let clean_name = Self::sanitize_segment(stripped)?;
         let ext = if is_mongo {
@@ -714,10 +735,27 @@ mod tests {
         assert_eq!(mongo.engine, Some(DbEngine::Mongodb));
         assert!(mongo.path.ends_with("active_users.mongodb.json"));
 
+        // 3b. Save Redis script (.redis)
+        let redis_sq = store
+            .save_query_file(
+                "",
+                "inspect_sessions",
+                "PING\nSCAN 0 MATCH session:* COUNT 50",
+                Some("redis-1"),
+                Some("db0"),
+                None,
+                Some(DbEngine::Redis),
+                None,
+            )
+            .unwrap();
+        assert_eq!(redis_sq.name, "inspect_sessions");
+        assert_eq!(redis_sq.engine, Some(DbEngine::Redis));
+        assert!(redis_sq.path.ends_with("inspect_sessions.redis"));
+
         // 4. Legacy root query remains readable
         fs::write(store.paths.queries_dir.join("legacy.sql"), "SELECT 42;").unwrap();
         let all = store.list_saved_queries().unwrap();
-        assert_eq!(all.len(), 3);
+        assert_eq!(all.len(), 4);
         let legacy = all.iter().find(|q| q.name == "legacy").unwrap();
         assert_eq!(legacy.connection_id, None);
         assert_eq!(legacy.database, None);

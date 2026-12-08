@@ -4,6 +4,7 @@ import postgresLogo from "../assets/engines/postgres.svg";
 import mysqlLogo from "../assets/engines/mysql.svg";
 import mssqlLogo from "../assets/engines/mssql.svg";
 import mongodbLogo from "../assets/engines/mongodb.svg";
+import redisLogo from "../assets/engines/redis.svg";
 
 interface EngineIconProps {
   engine: DbEngine;
@@ -27,6 +28,8 @@ const ACTIVE_CONTAINER: Record<DbEngine, string> = {
     "bg-[#CC2927]/10 dark:bg-[#CC2927]/20 border-[#CC2927]/25 dark:border-red-400/30",
   mongodb:
     "bg-[#00684A]/10 dark:bg-[#00ED64]/12 border-[#00684A]/25 dark:border-emerald-400/30",
+  redis:
+    "bg-[#DC382D]/10 dark:bg-[#DC382D]/20 border-[#DC382D]/25 dark:border-rose-400/30",
 };
 
 const INACTIVE_CONTAINER =
@@ -37,6 +40,7 @@ const ENGINE_META: Record<DbEngine, { label: string; src: string }> = {
   mysql: { label: "MySQL", src: mysqlLogo },
   mssql: { label: "SQL Server", src: mssqlLogo },
   mongodb: { label: "MongoDB", src: mongodbLogo },
+  redis: { label: "Redis", src: redisLogo },
 };
 
 export const EngineIcon: React.FC<EngineIconProps> = ({

@@ -24,7 +24,9 @@ import {
   Plus,
   RefreshCw,
   Search,
+  Server,
   Table2,
+  Terminal,
   Trash2,
   Upload,
   Wrench,
@@ -36,6 +38,7 @@ import {
   buildTabFromSavedQuery,
   formatSavedQueryFilename,
   isMongoSavedQuery,
+  isRedisSavedQuery,
 } from "../lib/savedQueries";
 import { formatCopiedObjectsLabel, useWorkbenchStore } from "../store/useWorkbenchStore";
 import { ContextMenu } from "./ContextMenu";
@@ -260,6 +263,14 @@ export const ObjectsBrowser: React.FC = () => {
         connectionId: conn.id,
         database: browserContext.database,
         mongoMode: "mql",
+      });
+    } else if (conn.engine === "redis") {
+      openTab({
+        kind: "redis_console",
+        title: `Redis CLI — ${conn.name} (${browserContext.database})`,
+        connectionId: conn.id,
+        database: browserContext.database,
+        redisMode: "repl",
       });
     } else {
       openTab({
@@ -1074,7 +1085,7 @@ export const ObjectsBrowser: React.FC = () => {
             <EmptyState
               icon={<Database className="w-6 h-6" />}
               title="No Connections Configured"
-              description="Add a PostgreSQL, MySQL/MariaDB, SQL Server, or MongoDB server to start exploring and querying your databases."
+              description="Add a PostgreSQL, MySQL/MariaDB, SQL Server, MongoDB, or Redis server to start exploring and querying your databases."
               action={
                 <Button size="md" onClick={() => openConnectionModal(null)}>
                   <Plus className="w-4 h-4" /> New Connection
@@ -1286,6 +1297,7 @@ export const ObjectsBrowser: React.FC = () => {
                     { engine: "mysql", label: "New MySQL / MariaDB..." },
                     { engine: "mssql", label: "New SQL Server..." },
                     { engine: "mongodb", label: "New MongoDB..." },
+                    { engine: "redis", label: "New Redis..." },
                   ] as { engine: DbEngine; label: string }[]
                 ).map((item) => (
                   <button
@@ -1599,6 +1611,7 @@ export const ObjectsBrowser: React.FC = () => {
               {dbSavedQueries.map((sq) => {
                 const filename = formatSavedQueryFilename(sq);
                 const isMongo = isMongoSavedQuery(sq);
+                const isRedis = isRedisSavedQuery(sq);
                 const isSel = selectedQueryPath === sq.path;
                 return (
                   <div
@@ -1620,6 +1633,8 @@ export const ObjectsBrowser: React.FC = () => {
                     <div className="flex items-center gap-2 min-w-0">
                       {isMongo ? (
                         <Braces className="w-4 h-4 text-emerald-400 shrink-0" />
+                      ) : isRedis ? (
+                        <Terminal className="w-4 h-4 text-rose-500 dark:text-rose-400 shrink-0" />
                       ) : (
                         <FileCode2 className="w-4 h-4 text-indigo-400 shrink-0" />
                       )}
@@ -1681,6 +1696,57 @@ export const ObjectsBrowser: React.FC = () => {
               })}
             </div>
           )
+        ) : conn.engine === "redis" ? (
+          <EmptyState
+            icon={<KeyRound className="w-6 h-6 text-rose-500 dark:text-rose-400" />}
+            title={`${conn.name} — ${browserContext.database}`}
+            description="Redis uses logical keyspace databases rather than SQL tables. Launch Key Browser, Redis CLI Console, or Server Info."
+            action={
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                <Button
+                  size="sm"
+                  onClick={() =>
+                    openTab({
+                      kind: "redis_browser",
+                      title: `${browserContext.database} — ${conn.name}`,
+                      connectionId: conn.id,
+                      database: browserContext.database ?? "db0",
+                    })
+                  }
+                >
+                  <KeyRound className="w-3.5 h-3.5" /> Open Key Browser
+                </Button>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() =>
+                    openTab({
+                      kind: "redis_console",
+                      title: `Redis CLI — ${conn.name} (${browserContext.database ?? "db0"})`,
+                      connectionId: conn.id,
+                      database: browserContext.database ?? "db0",
+                      redisMode: "repl",
+                    })
+                  }
+                >
+                  <Terminal className="w-3.5 h-3.5" /> Open Redis CLI
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() =>
+                    openTab({
+                      kind: "redis_info",
+                      title: `Info — ${conn.name}`,
+                      connectionId: conn.id,
+                    })
+                  }
+                >
+                  <Server className="w-3.5 h-3.5" /> Server Info
+                </Button>
+              </div>
+            }
+          />
         ) : objects.length === 0 ? (
           <div className="h-full flex flex-col items-center justify-center text-zinc-500 gap-2 p-6 text-center">
             {cat === "trigger" ? (
@@ -2414,7 +2480,13 @@ export const ObjectsBrowser: React.FC = () => {
               ? `${queryModal.query.name}_copy`
               : queryModal.query.name
           }
-          extension={isMongoSavedQuery(queryModal.query) ? ".mongodb.json" : ".sql"}
+          extension={
+            isMongoSavedQuery(queryModal.query)
+              ? ".mongodb.json"
+              : isRedisSavedQuery(queryModal.query)
+              ? ".redis"
+              : ".sql"
+          }
           connectionName={conn.name}
           databaseName={browserContext.database}
           existingNames={dbSavedQueries

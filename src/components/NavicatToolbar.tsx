@@ -15,6 +15,7 @@ import {
   FunctionSquare,
   GitCompare,
   HardDriveDownload,
+  KeyRound,
   Layers,
   Minus,
   Monitor,
@@ -33,6 +34,7 @@ import {
   Square,
   Sun,
   Table2,
+  Terminal,
   Wand2,
   Wrench,
   X,
@@ -40,6 +42,7 @@ import {
 } from "lucide-react";
 import { hasActiveDbContext, useWorkbenchStore } from "../store/useWorkbenchStore";
 import { ContextMenu } from "./ContextMenu";
+import { EngineIcon } from "./EngineIcon";
 import { Popover, PopoverContent, PopoverTrigger, Button } from "@/components/ui";
 import type { DbEngine } from "../types/dba";
 
@@ -90,6 +93,7 @@ const ENGINE_OPTIONS: { id: DbEngine; label: string; color: string }[] = [
   { id: "mysql", label: "MySQL / MariaDB", color: "text-teal-600 dark:text-teal-400" },
   { id: "mssql", label: "SQL Server", color: "text-rose-600 dark:text-rose-400" },
   { id: "mongodb", label: "MongoDB", color: "text-emerald-600 dark:text-emerald-400" },
+  { id: "redis", label: "Redis", color: "text-rose-600 dark:text-rose-400" },
 ];
 
 export const NavicatToolbar: React.FC = () => {
@@ -125,7 +129,9 @@ export const NavicatToolbar: React.FC = () => {
     connections.find((c) => c.id === browserContext.connectionId) ?? activeConn;
   const hasActiveDb = hasActiveDbContext(browserContext, connectedIds);
   const isMongoContext = contextConn?.engine === "mongodb";
+  const isRedisContext = contextConn?.engine === "redis";
   const dbGateTooltip = "Connect to a server and select a database first";
+  const redisGateTooltip = "Not supported for Redis connections";
   const isProd = activeConn?.environment === "production";
   const [isMaximized, setIsMaximized] = useState(false);
   const [openMenu, setOpenMenu] = useState<{
@@ -225,6 +231,17 @@ export const NavicatToolbar: React.FC = () => {
       });
       return;
     }
+    if (contextConn?.engine === "redis") {
+      const dbName = browserContext.database ?? contextConn.database ?? "db0";
+      openTab({
+        kind: "redis_console",
+        title: `Redis CLI — ${contextConn.name} (${dbName})`,
+        connectionId: contextConn.id,
+        database: dbName,
+        redisMode: "repl",
+      });
+      return;
+    }
     openTab({
       kind: "query",
       title: contextConn ? `Query — ${contextConn.name}` : "New Query",
@@ -298,9 +315,16 @@ export const NavicatToolbar: React.FC = () => {
   const activeTab = tabs.find((t) => t.id === activeTabId);
   const hasActiveEditorTab = Boolean(
     activeTab &&
-      ["query", "mongo_query", "table", "designer", "object_designer", "mongo_designer"].includes(
-        activeTab.kind
-      )
+      [
+        "query",
+        "mongo_query",
+        "redis_console",
+        "redis_browser",
+        "table",
+        "designer",
+        "object_designer",
+        "mongo_designer",
+      ].includes(activeTab.kind)
   );
 
   return (
@@ -609,10 +633,22 @@ export const NavicatToolbar: React.FC = () => {
           onClick={(e) => openDropdownFromButton("connection", e)}
         />
         <RibbonButton
-          icon={<FileCode2 className="w-4 h-4 text-[var(--accent-text)]" />}
-          label="New Query"
+          icon={
+            isRedisContext ? (
+              <Terminal className="w-4 h-4 text-rose-600 dark:text-rose-400" />
+            ) : (
+              <FileCode2 className="w-4 h-4 text-[var(--accent-text)]" />
+            )
+          }
+          label={isRedisContext ? "Redis CLI" : "New Query"}
           disabled={!hasActiveDb}
-          title={hasActiveDb ? "New SQL / MQL Query (Ctrl+T)" : dbGateTooltip}
+          title={
+            !hasActiveDb
+              ? dbGateTooltip
+              : isRedisContext
+              ? "Open Redis CLI Console (Ctrl+T)"
+              : "New SQL / MQL Query (Ctrl+T)"
+          }
           onClick={() => hasActiveDb && handleNewQuery()}
         />
 
@@ -620,28 +656,87 @@ export const NavicatToolbar: React.FC = () => {
 
         {/* Group 2: Object Categories */}
         <RibbonButton
-          icon={<Table2 className="w-4 h-4 text-sky-600 dark:text-sky-400" />}
-          label="Table"
+          icon={
+            isRedisContext ? (
+              <KeyRound className="w-4 h-4 text-rose-600 dark:text-rose-400" />
+            ) : (
+              <Table2 className="w-4 h-4 text-sky-600 dark:text-sky-400" />
+            )
+          }
+          label={isRedisContext ? "Key Browser" : "Table"}
           disabled={!hasActiveDb}
-          active={hasActiveDb && isObjectsActive && browserContext.category === "table"}
-          title={hasActiveDb ? "Show Tables in Objects Pane" : dbGateTooltip}
-          onClick={() => hasActiveDb && setBrowserContext({ category: "table" }, true)}
+          active={
+            hasActiveDb &&
+            (isRedisContext
+              ? activeTab?.kind === "redis_browser"
+              : isObjectsActive && browserContext.category === "table")
+          }
+          title={
+            !hasActiveDb
+              ? dbGateTooltip
+              : isRedisContext
+              ? "Open Redis Key Browser"
+              : "Show Tables in Objects Pane"
+          }
+          onClick={() => {
+            if (!hasActiveDb) return;
+            if (isRedisContext && contextConn) {
+              const dbName = browserContext.database ?? "db0";
+              openTab({
+                kind: "redis_browser",
+                title: `${dbName} — ${contextConn.name}`,
+                connectionId: contextConn.id,
+                database: dbName,
+              });
+            } else {
+              setBrowserContext({ category: "table" }, true);
+            }
+          }}
         />
         <RibbonButton
-          icon={<Eye className="w-4 h-4 text-cyan-600 dark:text-cyan-400" />}
-          label="View"
+          icon={
+            isRedisContext ? (
+              <Server className="w-4 h-4 text-sky-600 dark:text-sky-400" />
+            ) : (
+              <Eye className="w-4 h-4 text-cyan-600 dark:text-cyan-400" />
+            )
+          }
+          label={isRedisContext ? "Server Info" : "View"}
           disabled={!hasActiveDb}
-          active={hasActiveDb && isObjectsActive && browserContext.category === "view"}
-          title={hasActiveDb ? "Show Views in Objects Pane" : dbGateTooltip}
-          onClick={() => hasActiveDb && setBrowserContext({ category: "view" }, true)}
+          active={
+            hasActiveDb &&
+            (isRedisContext
+              ? activeTab?.kind === "redis_info"
+              : isObjectsActive && browserContext.category === "view")
+          }
+          title={
+            !hasActiveDb
+              ? dbGateTooltip
+              : isRedisContext
+              ? "Open Redis Server Info & Overview"
+              : "Show Views in Objects Pane"
+          }
+          onClick={() => {
+            if (!hasActiveDb) return;
+            if (isRedisContext && contextConn) {
+              openTab({
+                kind: "redis_info",
+                title: `Info — ${contextConn.name}`,
+                connectionId: contextConn.id,
+              });
+            } else {
+              setBrowserContext({ category: "view" }, true);
+            }
+          }}
         />
         <RibbonButton
           icon={<FunctionSquare className="w-4 h-4 text-violet-600 dark:text-violet-400" />}
           label="Function"
-          disabled={!hasActiveDb || isMongoContext}
+          disabled={!hasActiveDb || isMongoContext || isRedisContext}
           active={
             hasActiveDb &&
             !isMongoContext &&
+            !isRedisContext &&
             isObjectsActive &&
             browserContext.category === "function"
           }
@@ -650,19 +745,25 @@ export const NavicatToolbar: React.FC = () => {
               ? dbGateTooltip
               : isMongoContext
               ? "Not applicable for MongoDB"
+              : isRedisContext
+              ? redisGateTooltip
               : "Show Functions & Procedures"
           }
           onClick={() =>
-            hasActiveDb && !isMongoContext && setBrowserContext({ category: "function" }, true)
+            hasActiveDb &&
+            !isMongoContext &&
+            !isRedisContext &&
+            setBrowserContext({ category: "function" }, true)
           }
         />
         <RibbonButton
           icon={<Zap className="w-4 h-4 text-amber-600 dark:text-amber-400" />}
           label="Trigger"
-          disabled={!hasActiveDb || isMongoContext}
+          disabled={!hasActiveDb || isMongoContext || isRedisContext}
           active={
             hasActiveDb &&
             !isMongoContext &&
+            !isRedisContext &&
             isObjectsActive &&
             browserContext.category === "trigger"
           }
@@ -671,10 +772,15 @@ export const NavicatToolbar: React.FC = () => {
               ? dbGateTooltip
               : isMongoContext
               ? "Not applicable for MongoDB"
+              : isRedisContext
+              ? redisGateTooltip
               : "Show Triggers in Objects Pane"
           }
           onClick={() =>
-            hasActiveDb && !isMongoContext && setBrowserContext({ category: "trigger" }, true)
+            hasActiveDb &&
+            !isMongoContext &&
+            !isRedisContext &&
+            setBrowserContext({ category: "trigger" }, true)
           }
         />
         <RibbonButton
@@ -692,47 +798,67 @@ export const NavicatToolbar: React.FC = () => {
         <RibbonButton
           icon={<Network className="w-4 h-4 text-purple-600 dark:text-purple-400" />}
           label="Model"
-          disabled={!hasActiveDb}
-          title={hasActiveDb ? "Visual ER Diagram & Data Modeling" : dbGateTooltip}
-          onClick={() => hasActiveDb && openToolTab("er_model")}
+          disabled={!hasActiveDb || isRedisContext}
+          title={
+            !hasActiveDb
+              ? dbGateTooltip
+              : isRedisContext
+              ? redisGateTooltip
+              : "Visual ER Diagram & Data Modeling"
+          }
+          onClick={() => hasActiveDb && !isRedisContext && openToolTab("er_model")}
         />
         <RibbonButton
           icon={<HardDriveDownload className="w-4 h-4 text-teal-600 dark:text-teal-400" />}
           label="Backup"
-          disabled={!hasActiveDb}
+          disabled={!hasActiveDb || isRedisContext}
           title={
-            hasActiveDb
-              ? "SQL Dump, Execute SQL File & Native CLI Backup/Restore"
-              : dbGateTooltip
+            !hasActiveDb
+              ? dbGateTooltip
+              : isRedisContext
+              ? redisGateTooltip
+              : "SQL Dump, Execute SQL File & Native CLI Backup/Restore"
           }
-          onClick={() => hasActiveDb && openToolTab("dump_backup")}
+          onClick={() => hasActiveDb && !isRedisContext && openToolTab("dump_backup")}
         />
         <RibbonButton
           icon={<GitCompare className="w-4 h-4 text-blue-600 dark:text-blue-400" />}
           label="Sync"
-          disabled={!hasActiveDb}
-          title={hasActiveDb ? "Structure & Data Synchronization" : dbGateTooltip}
-          onClick={() => hasActiveDb && openToolTab("sync")}
+          disabled={!hasActiveDb || isRedisContext}
+          title={
+            !hasActiveDb
+              ? dbGateTooltip
+              : isRedisContext
+              ? redisGateTooltip
+              : "Structure & Data Synchronization"
+          }
+          onClick={() => hasActiveDb && !isRedisContext && openToolTab("sync")}
         />
         <RibbonButton
           icon={<ArrowLeftRight className="w-4 h-4 text-orange-600 dark:text-orange-400" />}
           label="Transfer"
-          disabled={!hasActiveDb}
+          disabled={!hasActiveDb || isRedisContext}
           title={
-            hasActiveDb ? "Same-Engine & Cross-Engine Data Transfer Wizard" : dbGateTooltip
+            !hasActiveDb
+              ? dbGateTooltip
+              : isRedisContext
+              ? redisGateTooltip
+              : "Same-Engine & Cross-Engine Data Transfer Wizard"
           }
-          onClick={() => hasActiveDb && openToolTab("data_transfer")}
+          onClick={() => hasActiveDb && !isRedisContext && openToolTab("data_transfer")}
         />
         <RibbonButton
           icon={<Download className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />}
           label="Import/Export"
-          disabled={!hasActiveDb}
+          disabled={!hasActiveDb || isRedisContext}
           title={
-            hasActiveDb
-              ? "Import / Export Wizard (CSV, JSON, Excel .xlsx, SQL)"
-              : dbGateTooltip
+            !hasActiveDb
+              ? dbGateTooltip
+              : isRedisContext
+              ? redisGateTooltip
+              : "Import / Export Wizard (CSV, JSON, Excel .xlsx, SQL)"
           }
-          onClick={() => hasActiveDb && openToolTab("import_export")}
+          onClick={() => hasActiveDb && !isRedisContext && openToolTab("import_export")}
         />
         <RibbonButton
           icon={<Wrench className="w-4 h-4 text-rose-600 dark:text-rose-400" />}
@@ -772,13 +898,7 @@ export const NavicatToolbar: React.FC = () => {
                   }}
                   className="w-full px-2.5 py-1.5 text-left hover:bg-[var(--surface-hover)] flex items-center gap-2 cursor-pointer"
                 >
-                  {eng.id === "mongodb" ? (
-                    <Layers className={`w-3.5 h-3.5 ${eng.color}`} />
-                  ) : eng.id === "mssql" ? (
-                    <Server className={`w-3.5 h-3.5 ${eng.color}`} />
-                  ) : (
-                    <Database className={`w-3.5 h-3.5 ${eng.color}`} />
-                  )}
+                  <EngineIcon engine={eng.id} size="sm" />
                   <span>{eng.label}</span>
                 </button>
               ))}
@@ -787,12 +907,67 @@ export const NavicatToolbar: React.FC = () => {
 
           {openMenu.key === "ribbon_tools" && (
             <>
+              {isRedisContext && contextConn && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const dbName = browserContext.database ?? "db0";
+                      openTab({
+                        kind: "redis_browser",
+                        title: `${dbName} — ${contextConn.name}`,
+                        connectionId: contextConn.id,
+                        database: dbName,
+                      });
+                      setOpenMenu(null);
+                    }}
+                    className="w-full px-2.5 py-1.5 text-left hover:bg-[var(--surface-hover)] flex items-center gap-2 cursor-pointer"
+                  >
+                    <KeyRound className="w-3.5 h-3.5 text-rose-500 dark:text-rose-400" />
+                    <span>Redis Key Browser</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const dbName = browserContext.database ?? "db0";
+                      openTab({
+                        kind: "redis_console",
+                        title: `Redis CLI — ${contextConn.name} (${dbName})`,
+                        connectionId: contextConn.id,
+                        database: dbName,
+                        redisMode: "repl",
+                      });
+                      setOpenMenu(null);
+                    }}
+                    className="w-full px-2.5 py-1.5 text-left hover:bg-[var(--surface-hover)] flex items-center gap-2 cursor-pointer"
+                  >
+                    <Terminal className="w-3.5 h-3.5 text-indigo-400" />
+                    <span>Redis CLI Console</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      openTab({
+                        kind: "redis_info",
+                        title: `Info — ${contextConn.name}`,
+                        connectionId: contextConn.id,
+                      });
+                      setOpenMenu(null);
+                    }}
+                    className="w-full px-2.5 py-1.5 text-left hover:bg-[var(--surface-hover)] flex items-center gap-2 cursor-pointer"
+                  >
+                    <Server className="w-3.5 h-3.5 text-sky-400" />
+                    <span>Redis Server Info</span>
+                  </button>
+                  <div className="my-1 border-t border-[var(--border-subtle)]" />
+                </>
+              )}
               <button
                 type="button"
-                disabled={!hasActiveDb}
-                title={!hasActiveDb ? dbGateTooltip : undefined}
+                disabled={!hasActiveDb || isRedisContext}
+                title={!hasActiveDb ? dbGateTooltip : isRedisContext ? redisGateTooltip : undefined}
                 onClick={() => {
-                  if (!hasActiveDb) return;
+                  if (!hasActiveDb || isRedisContext) return;
                   openToolTab("query_builder");
                   setOpenMenu(null);
                 }}
@@ -803,10 +978,10 @@ export const NavicatToolbar: React.FC = () => {
               </button>
               <button
                 type="button"
-                disabled={!hasActiveDb}
-                title={!hasActiveDb ? dbGateTooltip : undefined}
+                disabled={!hasActiveDb || isRedisContext}
+                title={!hasActiveDb ? dbGateTooltip : isRedisContext ? redisGateTooltip : undefined}
                 onClick={() => {
-                  if (!hasActiveDb) return;
+                  if (!hasActiveDb || isRedisContext) return;
                   openToolTab("charts");
                   setOpenMenu(null);
                 }}
@@ -817,10 +992,10 @@ export const NavicatToolbar: React.FC = () => {
               </button>
               <button
                 type="button"
-                disabled={!hasActiveDb}
-                title={!hasActiveDb ? dbGateTooltip : undefined}
+                disabled={!hasActiveDb || isRedisContext}
+                title={!hasActiveDb ? dbGateTooltip : isRedisContext ? redisGateTooltip : undefined}
                 onClick={() => {
-                  if (!hasActiveDb) return;
+                  if (!hasActiveDb || isRedisContext) return;
                   openToolTab("automation");
                   setOpenMenu(null);
                 }}
@@ -831,10 +1006,10 @@ export const NavicatToolbar: React.FC = () => {
               </button>
               <button
                 type="button"
-                disabled={!hasActiveDb}
-                title={!hasActiveDb ? dbGateTooltip : undefined}
+                disabled={!hasActiveDb || isRedisContext}
+                title={!hasActiveDb ? dbGateTooltip : isRedisContext ? redisGateTooltip : undefined}
                 onClick={() => {
-                  if (!hasActiveDb) return;
+                  if (!hasActiveDb || isRedisContext) return;
                   openToolTab("data_gen");
                   setOpenMenu(null);
                 }}
@@ -861,7 +1036,7 @@ export const NavicatToolbar: React.FC = () => {
                   }}
                   className="w-full pl-4 pr-2.5 py-1 text-left hover:bg-[var(--surface-hover)] flex items-center gap-2 cursor-pointer"
                 >
-                  <Database className={`w-3.5 h-3.5 ${eng.color}`} />
+                  <EngineIcon engine={eng.id} size="sm" />
                   <span>{eng.label}</span>
                 </button>
               ))}
@@ -877,7 +1052,7 @@ export const NavicatToolbar: React.FC = () => {
                 }}
                 className="w-full px-2.5 py-1.5 text-left hover:bg-[var(--surface-hover)] disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-between cursor-pointer"
               >
-                <span>New Query</span>
+                <span>{isRedisContext ? "New Redis CLI" : "New Query"}</span>
                 <span className="text-[0.68rem] text-[var(--text-muted)] font-mono">Ctrl+T</span>
               </button>
               <button
@@ -998,10 +1173,10 @@ export const NavicatToolbar: React.FC = () => {
               <div className="my-1 border-t border-[var(--border-subtle)]" />
               <button
                 type="button"
-                disabled={!hasActiveDb}
-                title={!hasActiveDb ? dbGateTooltip : undefined}
+                disabled={!hasActiveDb || isRedisContext}
+                title={!hasActiveDb ? dbGateTooltip : isRedisContext ? redisGateTooltip : undefined}
                 onClick={() => {
-                  if (!hasActiveDb) return;
+                  if (!hasActiveDb || isRedisContext) return;
                   dispatchMenuAction("format_sql");
                   setOpenMenu(null);
                 }}
@@ -1162,12 +1337,67 @@ export const NavicatToolbar: React.FC = () => {
                   Connect and select a database first
                 </div>
               )}
+              {isRedisContext && contextConn && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const dbName = browserContext.database ?? "db0";
+                      openTab({
+                        kind: "redis_browser",
+                        title: `${dbName} — ${contextConn.name}`,
+                        connectionId: contextConn.id,
+                        database: dbName,
+                      });
+                      setOpenMenu(null);
+                    }}
+                    className="w-full px-2.5 py-1.5 text-left hover:bg-[var(--surface-hover)] flex items-center gap-2 cursor-pointer"
+                  >
+                    <KeyRound className="w-3.5 h-3.5 text-rose-500 dark:text-rose-400" />
+                    <span>Redis Key Browser</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const dbName = browserContext.database ?? "db0";
+                      openTab({
+                        kind: "redis_console",
+                        title: `Redis CLI — ${contextConn.name} (${dbName})`,
+                        connectionId: contextConn.id,
+                        database: dbName,
+                        redisMode: "repl",
+                      });
+                      setOpenMenu(null);
+                    }}
+                    className="w-full px-2.5 py-1.5 text-left hover:bg-[var(--surface-hover)] flex items-center gap-2 cursor-pointer"
+                  >
+                    <Terminal className="w-3.5 h-3.5 text-indigo-400" />
+                    <span>Redis CLI Console</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      openTab({
+                        kind: "redis_info",
+                        title: `Info — ${contextConn.name}`,
+                        connectionId: contextConn.id,
+                      });
+                      setOpenMenu(null);
+                    }}
+                    className="w-full px-2.5 py-1.5 text-left hover:bg-[var(--surface-hover)] flex items-center gap-2 cursor-pointer"
+                  >
+                    <Server className="w-3.5 h-3.5 text-sky-400" />
+                    <span>Redis Server Info</span>
+                  </button>
+                  <div className="my-1 border-t border-[var(--border-subtle)]" />
+                </>
+              )}
               <button
                 type="button"
-                disabled={!hasActiveDb}
-                title={!hasActiveDb ? dbGateTooltip : undefined}
+                disabled={!hasActiveDb || isRedisContext}
+                title={!hasActiveDb ? dbGateTooltip : isRedisContext ? redisGateTooltip : undefined}
                 onClick={() => {
-                  if (!hasActiveDb) return;
+                  if (!hasActiveDb || isRedisContext) return;
                   openToolTab("data_transfer");
                   setOpenMenu(null);
                 }}
@@ -1178,10 +1408,10 @@ export const NavicatToolbar: React.FC = () => {
               </button>
               <button
                 type="button"
-                disabled={!hasActiveDb}
-                title={!hasActiveDb ? dbGateTooltip : undefined}
+                disabled={!hasActiveDb || isRedisContext}
+                title={!hasActiveDb ? dbGateTooltip : isRedisContext ? redisGateTooltip : undefined}
                 onClick={() => {
-                  if (!hasActiveDb) return;
+                  if (!hasActiveDb || isRedisContext) return;
                   openToolTab("sync");
                   setOpenMenu(null);
                 }}
@@ -1192,10 +1422,10 @@ export const NavicatToolbar: React.FC = () => {
               </button>
               <button
                 type="button"
-                disabled={!hasActiveDb}
-                title={!hasActiveDb ? dbGateTooltip : undefined}
+                disabled={!hasActiveDb || isRedisContext}
+                title={!hasActiveDb ? dbGateTooltip : isRedisContext ? redisGateTooltip : undefined}
                 onClick={() => {
-                  if (!hasActiveDb) return;
+                  if (!hasActiveDb || isRedisContext) return;
                   openToolTab("dump_backup");
                   setOpenMenu(null);
                 }}
@@ -1206,10 +1436,10 @@ export const NavicatToolbar: React.FC = () => {
               </button>
               <button
                 type="button"
-                disabled={!hasActiveDb}
-                title={!hasActiveDb ? dbGateTooltip : undefined}
+                disabled={!hasActiveDb || isRedisContext}
+                title={!hasActiveDb ? dbGateTooltip : isRedisContext ? redisGateTooltip : undefined}
                 onClick={() => {
-                  if (!hasActiveDb) return;
+                  if (!hasActiveDb || isRedisContext) return;
                   openToolTab("import_export");
                   setOpenMenu(null);
                 }}
@@ -1220,10 +1450,10 @@ export const NavicatToolbar: React.FC = () => {
               </button>
               <button
                 type="button"
-                disabled={!hasActiveDb}
-                title={!hasActiveDb ? dbGateTooltip : undefined}
+                disabled={!hasActiveDb || isRedisContext}
+                title={!hasActiveDb ? dbGateTooltip : isRedisContext ? redisGateTooltip : undefined}
                 onClick={() => {
-                  if (!hasActiveDb) return;
+                  if (!hasActiveDb || isRedisContext) return;
                   openToolTab("er_model");
                   setOpenMenu(null);
                 }}
@@ -1235,10 +1465,10 @@ export const NavicatToolbar: React.FC = () => {
               <div className="my-1 border-t border-[var(--border-subtle)]" />
               <button
                 type="button"
-                disabled={!hasActiveDb}
-                title={!hasActiveDb ? dbGateTooltip : undefined}
+                disabled={!hasActiveDb || isRedisContext}
+                title={!hasActiveDb ? dbGateTooltip : isRedisContext ? redisGateTooltip : undefined}
                 onClick={() => {
-                  if (!hasActiveDb) return;
+                  if (!hasActiveDb || isRedisContext) return;
                   openToolTab("query_builder");
                   setOpenMenu(null);
                 }}
@@ -1249,10 +1479,10 @@ export const NavicatToolbar: React.FC = () => {
               </button>
               <button
                 type="button"
-                disabled={!hasActiveDb}
-                title={!hasActiveDb ? dbGateTooltip : undefined}
+                disabled={!hasActiveDb || isRedisContext}
+                title={!hasActiveDb ? dbGateTooltip : isRedisContext ? redisGateTooltip : undefined}
                 onClick={() => {
-                  if (!hasActiveDb) return;
+                  if (!hasActiveDb || isRedisContext) return;
                   openToolTab("charts");
                   setOpenMenu(null);
                 }}
@@ -1263,10 +1493,10 @@ export const NavicatToolbar: React.FC = () => {
               </button>
               <button
                 type="button"
-                disabled={!hasActiveDb}
-                title={!hasActiveDb ? dbGateTooltip : undefined}
+                disabled={!hasActiveDb || isRedisContext}
+                title={!hasActiveDb ? dbGateTooltip : isRedisContext ? redisGateTooltip : undefined}
                 onClick={() => {
-                  if (!hasActiveDb) return;
+                  if (!hasActiveDb || isRedisContext) return;
                   openToolTab("automation");
                   setOpenMenu(null);
                 }}
@@ -1277,10 +1507,10 @@ export const NavicatToolbar: React.FC = () => {
               </button>
               <button
                 type="button"
-                disabled={!hasActiveDb}
-                title={!hasActiveDb ? dbGateTooltip : undefined}
+                disabled={!hasActiveDb || isRedisContext}
+                title={!hasActiveDb ? dbGateTooltip : isRedisContext ? redisGateTooltip : undefined}
                 onClick={() => {
-                  if (!hasActiveDb) return;
+                  if (!hasActiveDb || isRedisContext) return;
                   openToolTab("data_gen");
                   setOpenMenu(null);
                 }}

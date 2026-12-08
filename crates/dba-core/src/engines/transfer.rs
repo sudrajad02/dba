@@ -92,7 +92,7 @@ pub fn default_type_mappings(source: DbEngine, target: DbEngine) -> Vec<TypeMapp
             rule("blob", "VARBINARY(MAX)"),
             rule("bson", "NVARCHAR(MAX)"),
         ],
-        (_, DbEngine::Mongodb) => Vec::new(),
+        (_, DbEngine::Mongodb | DbEngine::Redis) => Vec::new(),
     }
 }
 
@@ -175,7 +175,7 @@ pub fn map_column_type(
                 "NVARCHAR(MAX)".into()
             }
         }
-        DbEngine::Mongodb => "String".into(),
+        DbEngine::Mongodb | DbEngine::Redis => "String".into(),
     }
 }
 

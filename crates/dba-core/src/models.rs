@@ -9,6 +9,7 @@ pub enum DbEngine {
     Mysql,
     Mssql,
     Mongodb,
+    Redis,
 }
 
 impl DbEngine {
@@ -18,6 +19,7 @@ impl DbEngine {
             DbEngine::Mysql => 3306,
             DbEngine::Mssql => 1433,
             DbEngine::Mongodb => 27017,
+            DbEngine::Redis => 6379,
         }
     }
 }
@@ -112,6 +114,71 @@ pub struct MongoConnectionOptions {
     pub uri_sanitized: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum RedisConnectionMode {
+    #[default]
+    Standard,
+    Uri,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum RedisTopology {
+    #[default]
+    Standalone,
+    Sentinel,
+    Cluster,
+}
+
+fn default_redis_key_separator() -> String {
+    ":".to_string()
+}
+
+fn default_redis_scan_count() -> u32 {
+    200
+}
+
+fn default_redis_timeout_ms() -> u64 {
+    10_000
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct RedisConnectionOptions {
+    #[serde(default)]
+    pub mode: RedisConnectionMode,
+    #[serde(default)]
+    pub topology: RedisTopology,
+    #[serde(default)]
+    pub db_index: u32,
+    /// Sanitized Redis URI without plaintext password (password stored exclusively in OS Keyring).
+    pub uri_sanitized: Option<String>,
+    #[serde(default = "default_redis_key_separator")]
+    pub key_separator: String,
+    #[serde(default = "default_redis_scan_count")]
+    pub scan_count: u32,
+    #[serde(default = "default_redis_timeout_ms")]
+    pub connect_timeout_ms: u64,
+    #[serde(default)]
+    pub use_tls_scheme: bool,
+}
+
+impl Default for RedisConnectionOptions {
+    fn default() -> Self {
+        Self {
+            mode: RedisConnectionMode::Standard,
+            topology: RedisTopology::Standalone,
+            db_index: 0,
+            uri_sanitized: None,
+            key_separator: default_redis_key_separator(),
+            scan_count: default_redis_scan_count(),
+            connect_timeout_ms: default_redis_timeout_ms(),
+            use_tls_scheme: false,
+        }
+    }
+}
+
 /// Stored in `connections.json` (zero plaintext secrets).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -134,6 +201,8 @@ pub struct ConnectionProfile {
     pub ssh: SshConfig,
     #[serde(default)]
     pub mongo: Option<MongoConnectionOptions>,
+    #[serde(default)]
+    pub redis: Option<RedisConnectionOptions>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -159,6 +228,8 @@ pub struct ParsedConnectionUri {
     pub ssl_mode: Option<SslMode>,
     #[serde(default)]
     pub mongo: Option<MongoConnectionOptions>,
+    #[serde(default)]
+    pub redis: Option<RedisConnectionOptions>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1704,4 +1775,361 @@ pub struct SystemdTimerStatus {
     pub active: bool,
     pub next_trigger: Option<String>,
     pub message: String,
+}
+
+// ============================================================================
+// Phase 6 (v5): Redis Engine Support & Core Redis Workbench
+// ============================================================================
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RedisDatabaseInfo {
+    pub db_index: u32,
+    pub name: String,
+    pub key_count: Option<u64>,
+    pub expires_count: Option<u64>,
+    pub avg_ttl_ms: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RedisKeySummary {
+    pub key: String,
+    pub key_type: String,
+    pub ttl_seconds: i64,
+    pub pttl_ms: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RedisScanRequest {
+    pub connection_id: String,
+    pub db: u32,
+    #[serde(default)]
+    pub cursor: u64,
+    pub pattern: Option<String>,
+    pub count: Option<u32>,
+    pub key_type: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RedisScanResult {
+    pub next_cursor: u64,
+    pub finished: bool,
+    pub keys: Vec<RedisKeySummary>,
+    pub db_size: Option<u64>,
+    pub scanned_batches: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RedisHashEntry {
+    pub field: String,
+    pub value: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RedisListItem {
+    pub index: i64,
+    pub value: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RedisZSetEntry {
+    pub score: f64,
+    pub member: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RedisStreamEntry {
+    pub id: String,
+    pub fields: Vec<RedisHashEntry>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RedisKeyDetailRequest {
+    pub connection_id: String,
+    pub db: u32,
+    pub key: String,
+    pub cursor: Option<u64>,
+    pub offset: Option<i64>,
+    pub count: Option<u32>,
+    pub pattern: Option<String>,
+    pub reverse: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RedisKeyDetail {
+    pub key: String,
+    pub db: u32,
+    pub key_type: String,
+    pub ttl_seconds: i64,
+    pub pttl_ms: i64,
+    pub encoding: Option<String>,
+    pub memory_bytes: Option<u64>,
+    pub length: Option<u64>,
+    pub string_value: Option<String>,
+    pub is_binary: bool,
+    pub raw_base64: Option<String>,
+    pub hash_entries: Vec<RedisHashEntry>,
+    pub list_items: Vec<RedisListItem>,
+    pub set_members: Vec<String>,
+    pub zset_entries: Vec<RedisZSetEntry>,
+    pub stream_entries: Vec<RedisStreamEntry>,
+    pub next_cursor: Option<u64>,
+    pub has_more: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RedisCreateKeyRequest {
+    pub connection_id: String,
+    pub db: u32,
+    pub key: String,
+    pub key_type: String,
+    pub ttl_seconds: Option<i64>,
+    pub string_value: Option<String>,
+    #[serde(default)]
+    pub hash_entries: Vec<RedisHashEntry>,
+    #[serde(default)]
+    pub list_items: Vec<String>,
+    #[serde(default)]
+    pub set_members: Vec<String>,
+    #[serde(default)]
+    pub zset_entries: Vec<RedisZSetEntry>,
+    pub stream_id: Option<String>,
+    #[serde(default)]
+    pub stream_fields: Vec<RedisHashEntry>,
+    #[serde(default)]
+    pub overwrite: bool,
+    #[serde(default)]
+    pub confirmed_production: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RedisStringSetRequest {
+    pub connection_id: String,
+    pub db: u32,
+    pub key: String,
+    pub value: String,
+    #[serde(default = "default_true")]
+    pub keep_ttl: bool,
+    pub ttl_seconds: Option<i64>,
+    #[serde(default)]
+    pub confirmed_production: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RedisSetTtlRequest {
+    pub connection_id: String,
+    pub db: u32,
+    pub key: String,
+    pub ttl_seconds: Option<i64>,
+    #[serde(default)]
+    pub confirmed_production: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RedisRenameKeyRequest {
+    pub connection_id: String,
+    pub db: u32,
+    pub old_key: String,
+    pub new_key: String,
+    #[serde(default)]
+    pub overwrite: bool,
+    #[serde(default)]
+    pub confirmed_production: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RedisDeleteKeysRequest {
+    pub connection_id: String,
+    pub db: u32,
+    pub keys: Vec<String>,
+    #[serde(default)]
+    pub confirmed_production: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RedisFlushDbRequest {
+    pub connection_id: String,
+    pub db: u32,
+    #[serde(default = "default_true")]
+    pub async_mode: bool,
+    #[serde(default)]
+    pub confirmed_production: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum RedisCollectionMutation {
+    HashSet {
+        field: String,
+        value: String,
+        original_field: Option<String>,
+    },
+    HashDel {
+        fields: Vec<String>,
+    },
+    ListPush {
+        value: String,
+        head: bool,
+    },
+    ListSet {
+        index: i64,
+        value: String,
+    },
+    ListRem {
+        value: String,
+        count: i64,
+    },
+    SetAdd {
+        members: Vec<String>,
+    },
+    SetRem {
+        members: Vec<String>,
+    },
+    ZsetAdd {
+        entries: Vec<RedisZSetEntry>,
+        original_member: Option<String>,
+    },
+    ZsetRem {
+        members: Vec<String>,
+    },
+    StreamAdd {
+        id: Option<String>,
+        fields: Vec<RedisHashEntry>,
+    },
+    StreamDel {
+        ids: Vec<String>,
+    },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RedisCollectionMutateRequest {
+    pub connection_id: String,
+    pub db: u32,
+    pub key: String,
+    pub mutation: RedisCollectionMutation,
+    #[serde(default)]
+    pub confirmed_production: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RedisCommandRequest {
+    pub connection_id: String,
+    pub db: u32,
+    pub command_line: String,
+    #[serde(default)]
+    pub confirmed_production: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RedisCommandResponse {
+    pub command: String,
+    pub args: Vec<String>,
+    pub formatted: String,
+    pub raw_resp: String,
+    pub value_kind: String,
+    pub json_value: serde_json::Value,
+    pub execution_ms: u64,
+    pub switched_db: Option<u32>,
+    pub ok: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RedisScriptRequest {
+    pub connection_id: String,
+    pub db: u32,
+    pub script: String,
+    #[serde(default = "default_true")]
+    pub stop_on_error: bool,
+    #[serde(default)]
+    pub confirmed_production: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RedisScriptItemResult {
+    pub line_number: usize,
+    pub command: String,
+    pub ok: bool,
+    pub formatted: String,
+    pub value_kind: String,
+    pub execution_ms: u64,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RedisScriptResponse {
+    pub items: Vec<RedisScriptItemResult>,
+    pub total_execution_ms: u64,
+    pub final_db: u32,
+    pub succeeded: usize,
+    pub failed: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RedisKeyspaceEntry {
+    pub db_index: u32,
+    pub name: String,
+    pub keys: u64,
+    pub expires: u64,
+    pub avg_ttl_ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RedisInfoSectionEntry {
+    pub key: String,
+    pub value: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RedisInfoSection {
+    pub name: String,
+    pub entries: Vec<RedisInfoSectionEntry>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RedisServerInfo {
+    pub version: String,
+    pub server_name: String,
+    pub mode: String,
+    pub os: String,
+    pub uptime_seconds: u64,
+    pub connected_clients: u64,
+    pub blocked_clients: u64,
+    pub used_memory_bytes: u64,
+    pub used_memory_human: String,
+    pub used_memory_peak_human: String,
+    pub mem_fragmentation_ratio: f64,
+    pub instantaneous_ops_per_sec: u64,
+    pub keyspace_hits: u64,
+    pub keyspace_misses: u64,
+    pub hit_rate_percent: f64,
+    pub total_commands_processed: u64,
+    pub role: String,
+    pub keyspaces: Vec<RedisKeyspaceEntry>,
+    pub sections: Vec<RedisInfoSection>,
+    pub raw_info: String,
 }

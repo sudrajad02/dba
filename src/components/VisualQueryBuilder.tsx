@@ -66,7 +66,7 @@ export const VisualQueryBuilder: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => 
     addLog,
   } = useWorkbenchStore();
 
-  const sqlConns = connections.filter((c) => c.engine !== "mongodb");
+  const sqlConns = connections.filter((c) => c.engine !== "mongodb" && c.engine !== "redis");
   const [connId, setConnId] = useState(tab.connectionId ?? sqlConns[0]?.id ?? "");
   const [database, setDatabase] = useState(tab.database ?? "");
   const [schema, setSchema] = useState(tab.schema ?? "");

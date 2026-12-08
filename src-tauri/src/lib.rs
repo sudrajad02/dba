@@ -748,6 +748,176 @@ async fn mongo_explain_mql(
 }
 
 // ============================================================================
+// Phase 6 (v5): Redis Native Commands
+// ============================================================================
+
+#[tauri::command]
+async fn redis_list_databases(
+    state: State<'_, AppState>,
+    connection_id: String,
+) -> CmdResult<Vec<RedisDatabaseInfo>> {
+    state
+        .manager
+        .redis_list_databases(&connection_id)
+        .await
+        .map_err(Into::into)
+}
+
+#[tauri::command]
+async fn redis_scan_keys(
+    state: State<'_, AppState>,
+    request: RedisScanRequest,
+) -> CmdResult<RedisScanResult> {
+    state
+        .manager
+        .redis_scan_keys(&request)
+        .await
+        .map_err(Into::into)
+}
+
+#[tauri::command]
+async fn redis_get_key_detail(
+    state: State<'_, AppState>,
+    request: RedisKeyDetailRequest,
+) -> CmdResult<RedisKeyDetail> {
+    state
+        .manager
+        .redis_get_key_detail(&request)
+        .await
+        .map_err(Into::into)
+}
+
+#[tauri::command]
+async fn redis_create_key(
+    state: State<'_, AppState>,
+    request: RedisCreateKeyRequest,
+) -> CmdResult<()> {
+    state
+        .manager
+        .redis_create_key(&request)
+        .await
+        .map_err(Into::into)
+}
+
+#[tauri::command]
+async fn redis_set_string(
+    state: State<'_, AppState>,
+    request: RedisStringSetRequest,
+) -> CmdResult<()> {
+    state
+        .manager
+        .redis_set_string(&request)
+        .await
+        .map_err(Into::into)
+}
+
+#[tauri::command]
+async fn redis_set_ttl(state: State<'_, AppState>, request: RedisSetTtlRequest) -> CmdResult<()> {
+    state
+        .manager
+        .redis_set_ttl(&request)
+        .await
+        .map_err(Into::into)
+}
+
+#[tauri::command]
+async fn redis_rename_key(
+    state: State<'_, AppState>,
+    request: RedisRenameKeyRequest,
+) -> CmdResult<()> {
+    state
+        .manager
+        .redis_rename_key(&request)
+        .await
+        .map_err(Into::into)
+}
+
+#[tauri::command]
+async fn redis_delete_keys(
+    state: State<'_, AppState>,
+    request: RedisDeleteKeysRequest,
+) -> CmdResult<u64> {
+    state
+        .manager
+        .redis_delete_keys(&request)
+        .await
+        .map_err(Into::into)
+}
+
+#[tauri::command]
+async fn redis_flush_db(
+    state: State<'_, AppState>,
+    request: RedisFlushDbRequest,
+) -> CmdResult<()> {
+    state
+        .manager
+        .redis_flush_db(&request)
+        .await
+        .map_err(Into::into)
+}
+
+#[tauri::command]
+async fn redis_mutate_collection(
+    state: State<'_, AppState>,
+    request: RedisCollectionMutateRequest,
+) -> CmdResult<()> {
+    state
+        .manager
+        .redis_mutate_collection(&request)
+        .await
+        .map_err(Into::into)
+}
+
+#[tauri::command]
+async fn redis_check_command_safety(
+    state: State<'_, AppState>,
+    connection_id: String,
+    command_line: String,
+) -> CmdResult<SafetyCheckResult> {
+    state
+        .manager
+        .redis_check_command_safety(&connection_id, &command_line)
+        .await
+        .map_err(Into::into)
+}
+
+#[tauri::command]
+async fn redis_execute_command(
+    state: State<'_, AppState>,
+    request: RedisCommandRequest,
+) -> CmdResult<RedisCommandResponse> {
+    state
+        .manager
+        .redis_execute_command(&request)
+        .await
+        .map_err(Into::into)
+}
+
+#[tauri::command]
+async fn redis_execute_script(
+    state: State<'_, AppState>,
+    request: RedisScriptRequest,
+) -> CmdResult<RedisScriptResponse> {
+    state
+        .manager
+        .redis_execute_script(&request)
+        .await
+        .map_err(Into::into)
+}
+
+#[tauri::command]
+async fn redis_get_server_info(
+    state: State<'_, AppState>,
+    connection_id: String,
+) -> CmdResult<RedisServerInfo> {
+    state
+        .manager
+        .redis_get_server_info(&connection_id)
+        .await
+        .map_err(Into::into)
+}
+
+// ============================================================================
 // Phase 3: Data Mobility Commands
 // ============================================================================
 
@@ -1254,6 +1424,20 @@ pub fn run() {
             mongo_drop_index,
             mongo_update_validation,
             mongo_explain_mql,
+            redis_list_databases,
+            redis_scan_keys,
+            redis_get_key_detail,
+            redis_create_key,
+            redis_set_string,
+            redis_set_ttl,
+            redis_rename_key,
+            redis_delete_keys,
+            redis_flush_db,
+            redis_mutate_collection,
+            redis_check_command_safety,
+            redis_execute_command,
+            redis_execute_script,
+            redis_get_server_info,
             cancel_data_job,
             export_table_data,
             preview_import_file,

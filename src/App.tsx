@@ -13,10 +13,13 @@ import {
   FileCode2,
   GitCompare,
   HardDriveDownload,
+  KeyRound,
   Layers,
   Network,
+  Server,
   Sparkles,
   Table2,
+  Terminal,
   Wand2,
   Wrench,
   X,
@@ -42,6 +45,9 @@ import { ObjectExplorer } from "./components/ObjectExplorer";
 import { ObjectScriptDesigner } from "./components/ObjectScriptDesigner";
 import { ObjectsBrowser } from "./components/ObjectsBrowser";
 import { QueryEditor } from "./components/QueryEditor";
+import { RedisConsole } from "./components/RedisConsole";
+import { RedisKeyBrowser } from "./components/RedisKeyBrowser";
+import { RedisServerInfo } from "./components/RedisServerInfo";
 import { RightInspector } from "./components/RightInspector";
 import { SafetyConfirmModal } from "./components/SafetyConfirmModal";
 import { ShortcutsModal } from "./components/ShortcutsModal";
@@ -87,6 +93,12 @@ const renderTabIcon = (kind: WorkbenchTab["kind"]) => {
       return <Braces className="w-3.5 h-3.5 text-[var(--status-success-text)] shrink-0" />;
     case "mongo_designer":
       return <Wrench className="w-3.5 h-3.5 text-[var(--status-success-text)] shrink-0" />;
+    case "redis_browser":
+      return <KeyRound className="w-3.5 h-3.5 text-rose-500 shrink-0" />;
+    case "redis_console":
+      return <Terminal className="w-3.5 h-3.5 text-rose-500 shrink-0" />;
+    case "redis_info":
+      return <Server className="w-3.5 h-3.5 text-rose-500 shrink-0" />;
     case "import_export":
       return <Download className="w-3.5 h-3.5 text-[var(--text-secondary)] shrink-0" />;
     case "dump_backup":
@@ -124,6 +136,12 @@ const TabContent: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
       return <MongoQueryEditor tab={tab} />;
     case "mongo_designer":
       return <MongoCollectionDesigner tab={tab} />;
+    case "redis_browser":
+      return <RedisKeyBrowser tab={tab} />;
+    case "redis_console":
+      return <RedisConsole tab={tab} />;
+    case "redis_info":
+      return <RedisServerInfo tab={tab} />;
     case "import_export":
       return <ImportExportWizard tab={tab} />;
     case "dump_backup":
@@ -514,6 +532,19 @@ export function App() {
             connectionId: activeConn.id,
             database: browserContext.database ?? activeConn.database ?? undefined,
             mongoMode: "mql",
+          });
+        } else if (activeConn?.engine === "redis") {
+          const parsedDb = Number.parseInt(
+            (browserContext.database ?? "").replace(/^db/i, ""),
+            10
+          );
+          const dbIndex = Number.isFinite(parsedDb) ? parsedDb : (activeConn.redis?.dbIndex ?? 0);
+          openTab({
+            kind: "redis_console",
+            title: `Redis CLI — ${activeConn.name}`,
+            connectionId: activeConn.id,
+            database: `db${dbIndex}`,
+            redisMode: "repl",
           });
         } else {
           openTab({

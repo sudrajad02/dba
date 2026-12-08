@@ -83,6 +83,8 @@ export const RightInspector: React.FC = () => {
     inspectedCell,
     inspectedTableMeta,
     inspectedObject,
+    inspectedRedisKey,
+    connections,
     snippets,
     refreshSnippets,
     tabs,
@@ -242,6 +244,76 @@ export const RightInspector: React.FC = () => {
   };
 
   const renderInfoPane = () => {
+    const activeTab = tabs.find((t) => t.id === activeTabId);
+    if (activeTab?.kind === "redis_browser" && inspectedRedisKey) {
+      const kd = inspectedRedisKey.detail;
+      const rConn = connections.find((c) => c.id === inspectedRedisKey.connectionId);
+      return (
+        <div className="p-2.5 space-y-2.5 text-xs">
+          <InfoSection
+            title="Redis Key Metadata"
+            icon={<KeyRound className="w-3.5 h-3.5 text-rose-500 dark:text-rose-400 shrink-0" />}
+            defaultOpen={true}
+          >
+            <div className="space-y-1.5 text-[0.75rem]">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[var(--text-muted)]">Connection</span>
+                <span className="font-medium text-[var(--text-primary)] truncate">
+                  {rConn?.name ?? inspectedRedisKey.connectionId}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[var(--text-muted)]">Logical DB</span>
+                <span className="font-mono text-[var(--accent-text)]">db{kd.db}</span>
+              </div>
+              <div className="flex items-start justify-between gap-2">
+                <span className="text-[var(--text-muted)] shrink-0">Key</span>
+                <span className="font-mono font-semibold text-[var(--text-primary)] break-all text-right">
+                  {kd.key}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[var(--text-muted)]">Type</span>
+                <Badge variant="accent" className="uppercase font-mono text-[0.65rem]">
+                  {kd.keyType}
+                </Badge>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[var(--text-muted)]">TTL</span>
+                <span className="font-mono tabular-nums text-[var(--text-secondary)]">
+                  {kd.ttlSeconds < 0 ? "Persistent (-1)" : `${kd.ttlSeconds.toLocaleString()}s`}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[var(--text-muted)]">Encoding</span>
+                <span className="font-mono text-[var(--text-secondary)]">
+                  {kd.encoding ?? "—"}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[var(--text-muted)]">Memory</span>
+                <span className="font-mono tabular-nums text-[var(--text-secondary)]">
+                  {kd.memoryBytes !== null && kd.memoryBytes !== undefined
+                    ? `${kd.memoryBytes.toLocaleString()} B`
+                    : "—"}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[var(--text-muted)]">
+                  {kd.keyType === "string" ? "Bytes" : "Items"}
+                </span>
+                <span className="font-mono tabular-nums text-[var(--text-secondary)]">
+                  {kd.length !== null && kd.length !== undefined
+                    ? kd.length.toLocaleString()
+                    : "—"}
+                </span>
+              </div>
+            </div>
+          </InfoSection>
+        </div>
+      );
+    }
+
     const meta = inspectedObject?.tableMeta ?? inspectedTableMeta;
     const obj = inspectedObject?.object ?? null;
     const ddl = inspectedObject?.ddl ?? meta?.ddl ?? null;

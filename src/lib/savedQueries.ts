@@ -30,8 +30,14 @@ export function isMongoSavedQuery(sq: Pick<SavedQuery, "path" | "engine">): bool
   );
 }
 
+export function isRedisSavedQuery(sq: Pick<SavedQuery, "path" | "engine">): boolean {
+  return sq.engine === "redis" || sq.path.toLowerCase().endsWith(".redis");
+}
+
 export function formatSavedQueryFilename(sq: Pick<SavedQuery, "name" | "path" | "engine">): string {
-  return isMongoSavedQuery(sq) ? `${sq.name}.mongodb.json` : `${sq.name}.sql`;
+  if (isMongoSavedQuery(sq)) return `${sq.name}.mongodb.json`;
+  if (isRedisSavedQuery(sq)) return `${sq.name}.redis`;
+  return `${sq.name}.sql`;
 }
 
 export function parseMongoSavedQueryPayload(raw?: string | null): MongoSavedQueryPayload | null {
@@ -70,6 +76,19 @@ export function buildTabFromSavedQuery(
     };
   }
 
+  if (isRedisSavedQuery(sq)) {
+    return {
+      kind: "redis_console",
+      title: formatSavedQueryFilename(sq),
+      connectionId,
+      database: database ?? "db0",
+      redisMode: "script",
+      sql: sq.sql,
+      savedQueryPath: sq.path,
+      dirty: false,
+    };
+  }
+
   return {
     kind: "query",
     title: formatSavedQueryFilename(sq),
@@ -86,6 +105,7 @@ export function validateQueryName(raw: string): string | null {
   const trimmed = raw
     .trim()
     .replace(/\.mongodb\.json$/i, "")
+    .replace(/\.redis$/i, "")
     .replace(/\.sql$/i, "")
     .trim();
   if (!trimmed) return "Query name is required.";

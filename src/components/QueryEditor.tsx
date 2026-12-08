@@ -300,7 +300,7 @@ export const QueryEditor: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
   const monacoTheme = useMonacoTheme(theme);
 
   const sqlConnections = useMemo(
-    () => connections.filter((c) => c.engine !== "mongodb"),
+    () => connections.filter((c) => c.engine !== "mongodb" && c.engine !== "redis"),
     [connections]
   );
   const selectedConn = sqlConnections.find((c) => c.id === connId) ?? connections.find((c) => c.id === connId);

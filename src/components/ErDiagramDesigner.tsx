@@ -502,7 +502,7 @@ export const ErDiagramDesigner: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
   } = useWorkbenchStore();
 
   const sqlConns = useMemo(
-    () => connections.filter((c) => c.engine !== "mongodb"),
+    () => connections.filter((c) => c.engine !== "mongodb" && c.engine !== "redis"),
     [connections]
   );
 

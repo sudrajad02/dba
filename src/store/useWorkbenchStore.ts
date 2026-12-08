@@ -8,6 +8,8 @@ import type {
   DbEngine,
   FilterCondition,
   QueryHistoryEntry,
+  RedisDatabaseInfo,
+  RedisKeyDetail,
   SavedQuery,
   SchemaInfo,
   TableMetadata,
@@ -24,6 +26,9 @@ export type TabKind =
   | "mongo_collection"
   | "mongo_query"
   | "mongo_designer"
+  | "redis_browser"
+  | "redis_console"
+  | "redis_info"
   | "import_export"
   | "dump_backup"
   | "data_transfer"
@@ -82,6 +87,8 @@ export interface WorkbenchTab {
   sql?: string;
   savedQueryPath?: string;
   mongoMode?: "mql" | "pipeline";
+  redisMode?: "repl" | "script";
+  redisInitialKey?: string;
   wizardMode?:
     | "export"
     | "import"
@@ -173,6 +180,7 @@ interface WorkbenchStore {
   connectedIds: Set<string>;
   connectingIds: Set<string>;
   databasesByConn: Record<string, DatabaseInfo[]>;
+  redisDatabasesByConn: Record<string, RedisDatabaseInfo[]>;
   schemasByConnDb: Record<string, SchemaInfo[]>;
   objectsByKey: Record<string, DatabaseObject[]>;
   activeConnectionId: string | null;
@@ -211,6 +219,10 @@ interface WorkbenchStore {
   setInspectedCell: (cell: InspectedCell | null) => void;
   inspectedTableMeta: TableMetadata | null;
   setInspectedTableMeta: (meta: TableMetadata | null) => void;
+  inspectedRedisKey: { connectionId: string; detail: RedisKeyDetail } | null;
+  setInspectedRedisKey: (
+    info: { connectionId: string; detail: RedisKeyDetail } | null
+  ) => void;
   inspectedObject: InspectedObjectInfo | null;
   setInspectedObject: (info: InspectedObjectInfo | null) => void;
   inspectDatabaseObject: (
@@ -367,6 +379,7 @@ export const useWorkbenchStore = create<WorkbenchStore>((set, get) => ({
   connectedIds: new Set(),
   connectingIds: new Set(),
   databasesByConn: {},
+  redisDatabasesByConn: {},
   schemasByConnDb: {},
   objectsByKey: {},
   activeConnectionId: null,
@@ -598,7 +611,9 @@ export const useWorkbenchStore = create<WorkbenchStore>((set, get) => ({
       tabInput.kind === "table" ||
       tabInput.kind === "designer" ||
       tabInput.kind === "mongo_collection" ||
-      tabInput.kind === "mongo_designer"
+      tabInput.kind === "mongo_designer" ||
+      tabInput.kind === "redis_browser" ||
+      tabInput.kind === "redis_info"
     ) {
       const existing = state.tabs.find(
         (t) =>
@@ -611,7 +626,18 @@ export const useWorkbenchStore = create<WorkbenchStore>((set, get) => ({
           !tabInput.initialFilters?.length
       );
       if (existing) {
-        set({ activeTabId: existing.id });
+        if (tabInput.redisInitialKey) {
+          set((s) => ({
+            activeTabId: existing.id,
+            tabs: s.tabs.map((t) =>
+              t.id === existing.id
+                ? { ...t, redisInitialKey: tabInput.redisInitialKey }
+                : t
+            ),
+          }));
+        } else {
+          set({ activeTabId: existing.id });
+        }
         return existing.id;
       }
     }
@@ -831,6 +857,8 @@ export const useWorkbenchStore = create<WorkbenchStore>((set, get) => ({
   setInspectedCell: (cell) => set({ inspectedCell: cell }),
   inspectedTableMeta: null,
   setInspectedTableMeta: (meta) => set({ inspectedTableMeta: meta }),
+  inspectedRedisKey: null,
+  setInspectedRedisKey: (info) => set({ inspectedRedisKey: info }),
   inspectedObject: null,
   setInspectedObject: (info) => set({ inspectedObject: info }),
   inspectDatabaseObject: async (connectionId, database, schema, object) => {
@@ -1160,6 +1188,8 @@ export const useWorkbenchStore = create<WorkbenchStore>((set, get) => ({
         // Clear cached databases, schemas, and objects for this connection
         const nextDatabasesByConn = { ...s.databasesByConn };
         delete nextDatabasesByConn[connectionId];
+        const nextRedisDbs = { ...s.redisDatabasesByConn };
+        delete nextRedisDbs[connectionId];
 
         const prefix = `${connectionId}::`;
         const nextSchemasByConnDb: Record<string, SchemaInfo[]> = {};
@@ -1173,6 +1203,7 @@ export const useWorkbenchStore = create<WorkbenchStore>((set, get) => ({
 
         // Clear inspector / clipboard if referencing this connection
         const clearInspector = s.inspectedObject?.connectionId === connectionId;
+        const clearRedisInspector = s.inspectedRedisKey?.connectionId === connectionId;
         const clearCopied = s.copiedObject?.connectionId === connectionId;
 
         return {
@@ -1185,9 +1216,11 @@ export const useWorkbenchStore = create<WorkbenchStore>((set, get) => ({
           activeConnectionId: nextActiveConnId,
           commandPaletteOpen: nextHasActiveDb ? s.commandPaletteOpen : false,
           databasesByConn: nextDatabasesByConn,
+          redisDatabasesByConn: nextRedisDbs,
           schemasByConnDb: nextSchemasByConnDb,
           objectsByKey: nextObjectsByKey,
           ...(clearInspector ? { inspectedObject: null, inspectedTableMeta: null } : {}),
+          ...(clearRedisInspector ? { inspectedRedisKey: null } : {}),
           ...(clearCopied ? { copiedObject: null } : {}),
         };
       });
@@ -1200,6 +1233,19 @@ export const useWorkbenchStore = create<WorkbenchStore>((set, get) => ({
 
   loadDatabases: async (connectionId) => {
     try {
+      const profile = get().connections.find((c) => c.id === connectionId);
+      if (profile?.engine === "redis") {
+        const rdbs = await api.redisListDatabases(connectionId);
+        const dbs: DatabaseInfo[] = rdbs.map((r) => ({
+          name: r.name,
+          sizeBytes: r.keyCount ?? null,
+        }));
+        set((s) => ({
+          databasesByConn: { ...s.databasesByConn, [connectionId]: dbs },
+          redisDatabasesByConn: { ...s.redisDatabasesByConn, [connectionId]: rdbs },
+        }));
+        return dbs;
+      }
       const dbs = await api.listDatabases(connectionId);
       set((s) => ({
         databasesByConn: { ...s.databasesByConn, [connectionId]: dbs },

@@ -157,7 +157,7 @@ export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
   } = useWorkbenchStore();
 
   const sqlConnections = useMemo(
-    () => connections.filter((c) => c.engine !== "mongodb"),
+    () => connections.filter((c) => c.engine !== "mongodb" && c.engine !== "redis"),
     [connections]
   );
   const conn = connections.find((c) => c.id === tab.connectionId);

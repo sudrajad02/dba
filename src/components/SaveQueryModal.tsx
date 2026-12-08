@@ -17,7 +17,7 @@ export interface SaveQueryModalProps {
   open: boolean;
   mode: "save" | "save_as" | "rename" | "duplicate";
   initialName: string;
-  extension: ".sql" | ".mongodb.json";
+  extension: ".sql" | ".mongodb.json" | ".redis";
   connectionName?: string | null;
   databaseName?: string | null;
   existingNames: string[];
@@ -48,6 +48,7 @@ export const SaveQueryModal: React.FC<SaveQueryModalProps> = ({
     if (!open) return;
     const stripped = initialName
       .replace(/\.mongodb\.json$/i, "")
+      .replace(/\.redis$/i, "")
       .replace(/\.sql$/i, "");
     setName(stripped);
     setError(null);
@@ -64,6 +65,7 @@ export const SaveQueryModal: React.FC<SaveQueryModalProps> = ({
       name
         .trim()
         .replace(/\.mongodb\.json$/i, "")
+        .replace(/\.redis$/i, "")
         .replace(/\.sql$/i, "")
         .trim(),
     [name]

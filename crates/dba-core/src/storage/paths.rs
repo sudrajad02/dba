@@ -21,9 +21,12 @@ impl DbaPaths {
         let base = dirs::data_local_dir()
             .or_else(|| dirs::home_dir().map(|h| h.join(".local/share")))
             .ok_or_else(|| DbaError::Storage("Cannot resolve XDG data directory".into()))?;
-        let data_dir = base.join("dba");
+        Ok(Self::for_data_dir(base.join("dba")))
+    }
+
+    pub fn for_data_dir(data_dir: PathBuf) -> Self {
         let workspace_dir = data_dir.join("workspace");
-        Ok(Self {
+        Self {
             sqlite_db: data_dir.join("dba.db"),
             connections_file: workspace_dir.join("connections.json"),
             queries_dir: workspace_dir.join("queries"),
@@ -33,7 +36,7 @@ impl DbaPaths {
             jobs_dir: workspace_dir.join("jobs"),
             workspace_dir,
             data_dir,
-        })
+        }
     }
 
     pub fn ensure_dirs(&self) -> Result<()> {

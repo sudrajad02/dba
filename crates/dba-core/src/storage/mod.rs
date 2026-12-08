@@ -20,6 +20,10 @@ pub struct StorageManager {
 impl StorageManager {
     pub fn initialize() -> Result<Self> {
         let paths = paths::DbaPaths::resolve()?;
+        Self::initialize_at(paths)
+    }
+
+    pub fn initialize_at(paths: paths::DbaPaths) -> Result<Self> {
         paths.ensure_dirs()?;
         let db = sqlite::LocalDb::open(&paths.sqlite_db)?;
         let workspace = workspace::WorkspaceStore::new(paths.clone());
