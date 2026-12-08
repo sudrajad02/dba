@@ -20,7 +20,7 @@
 ## P0 — Release Blockers (Wajib Diperbaiki Sebelum Rilis)
 
 ### 1. Bundle Monaco Editor Secara Lokal (Hapus Ketergantungan CDN)
-- [ ] Install package `monaco-editor` dan konfigurasi `@monaco-editor/react` agar memuat asset & worker secara lokal (tidak dari `cdn.jsdelivr.net`).
+- [x] Install package `monaco-editor` dan konfigurasi `@monaco-editor/react` agar memuat asset & worker secara lokal (tidak dari `cdn.jsdelivr.net`). *(Selesai: `monaco-editor` terpasang dan dikonfigurasi di `src/lib/monacoSetup.ts` + `src/lib/monacoTheme.ts` dengan local Vite workers.)*
 - **Lokasi:**
   - `package.json` (hanya ada `@monaco-editor/react`, tidak ada `monaco-editor`)
   - `src/lib/monacoTheme.ts` (`loader.init()` memakai default CDN)
@@ -31,7 +31,7 @@
   3. Verifikasi aplikasi berjalan normal dalam kondisi tanpa koneksi internet.
 
 ### 2. Aktifkan Content Security Policy (CSP) yang Ketat
-- [ ] Ganti `"csp": null` dengan policy CSP yang ketat setelah Monaco di-bundle lokal.
+- [x] Ganti `"csp": null` dengan policy CSP yang ketat setelah Monaco di-bundle lokal. *(Selesai: inline theme script dipindah ke `public/theme-init.js` dan CSP ketat diaktifkan di `src-tauri/tauri.conf.json`.)*
 - **Lokasi:** `src-tauri/tauri.conf.json` (`app.security.csp`)
 - **Dampak:** `csp: null` menonaktifkan proteksi CSP sepenuhnya. Jika terjadi celah XSS (mis. melalui `dangerouslySetInnerHTML`), skrip dapat mengakses seluruh Tauri IPC termasuk `get_connection_secret` (`src-tauri/src/lib.rs`) yang mengembalikan kredensial plaintext.
 - **Rekomendasi Perbaikan:**
@@ -40,7 +40,7 @@
   2. Uji seluruh fitur (Monaco Editor, Chart SVG/PNG export, ER Diagram, Radix modals) agar tidak ada resource yang terblokir CSP.
 
 ### 3. Perbaiki Command Injection / Metakarakter pada SSH Askpass di Windows
-- [ ] Perbaiki generasi helper script `SSH_ASKPASS` untuk target `#[cfg(windows)]`.
+- [x] Perbaiki generasi helper script `SSH_ASKPASS` untuk target `#[cfg(windows)]`. *(Selesai: Windows askpass memakai file `.secret` terpisah + `type "%~dp0..."` tanpa `echo` interpolation, validasi kontrol/flag, dan `--` sebelum `&target` di `crates/dba-core/src/drivers/ssh.rs`.)*
 - **Lokasi:** `crates/dba-core/src/drivers/ssh.rs` (`create_askpass_script`, blok `#[cfg(windows)]`)
 - **Dampak:** Saat ini hanya `%` yang di-escape (`%%`), lalu ditulis ke `echo <secret>` di file `.cmd`. Password/passphrase SSH yang berisi `&`, `|`, `>`, `<`, `^`, `(`, `)`, atau `!` akan gagal autentikasi atau mengeksekusi perintah shell tak terduga di Windows.
 - **Rekomendasi Perbaikan:**
@@ -48,7 +48,7 @@
   2. Tambahkan `--` sebelum argumen `&target` saat memanggil `ssh` agar hostname/username yang diawali `-` tidak ditafsirkan sebagai flag.
 
 ### 4. Enkripsi Fallback Credential Vault (`.vault.local`)
-- [ ] Enkripsi isi `.vault.local` dan gunakan atomic temp file yang unik.
+- [x] Enkripsi isi `.vault.local` dan gunakan atomic temp file yang unik. *(Selesai: payload dienkripsi dengan `XChaCha20-Poly1305` + key `.vault.key` (`0600` di Unix, DPAPI di Windows), migrasi otomatis vault plaintext lama, dan atomic write berbasis UUID.)*
 - **Lokasi:** `crates/dba-core/src/storage/keyring.rs` (`load_fallback_map`, `save_fallback_map`)
 - **Dampak:** Jika OS Keyring tidak tersedia (umum di Linux WM minimal/headless), semua password DB dan passphrase SSH disimpan sebagai JSON plaintext di `.vault.local`, dan di Windows file dibuat tanpa restriksi ACL. Selain itu, nama file sementara `.vault.local.tmp` bersifat statis sehingga rawan race condition.
 - **Rekomendasi Perbaikan:**
@@ -56,7 +56,7 @@
   2. Gunakan suffix UUID untuk nama temp file sebelum `fs::rename`.
 
 ### 5. Bundle `dba-cli` di Installer Rilis
-- [ ] Sertakan `dba-cli` sebagai sidecar (`externalBin`) atau artefak rilis resmi.
+- [x] Sertakan `dba-cli` sebagai sidecar (`externalBin`) atau artefak rilis resmi. *(Selesai: `bundle.externalBin` dikonfigurasi di `src-tauri/tauri.conf.json`, `scripts/prepare-sidecar.mjs` + sinkronisasi AppImage di `automation.rs`, serta terintegrasi di `ci.yml` & `release.yml`.)*
 - **Lokasi:**
   - `src-tauri/tauri.conf.json` (belum ada `bundle.externalBin`)
   - `.github/workflows/release.yml` (belum mem-build / mengemas `dba-cli`)
@@ -84,7 +84,7 @@
 - **Dampak:** `window.prompt()` sering gagal atau langsung mengembalikan `null` pada WebKitGTK (Linux) dan WKWebView (macOS).
 
 ### 9. Tambahkan File `LICENSE`
-- [ ] Buat file `LICENSE` di root repositori (tentukan lisensi: MIT / Apache-2.0 / GPL / Proprietary).
+- [x] Buat file `LICENSE` di root repositori (tentukan lisensi: MIT / Apache-2.0 / GPL / Proprietary). *(Selesai: `LICENSE` MIT tersedia di root.)*
 - **Dampak:** Wajib ada untuk kejelasan hukum distribusi aplikasi open-source maupun komersial.
 
 ### 10. Tambahkan Mekanisme Auto-Update (`tauri-plugin-updater`)
@@ -104,7 +104,7 @@
 - [ ] **Hapus plugin `shell` yang tidak digunakan:** Hapus `@tauri-apps/plugin-shell` (`package.json`), `tauri-plugin-shell` (`src-tauri/Cargo.toml`, `src-tauri/src/lib.rs`), dan `"shell:default"` (`src-tauri/capabilities/default.json`) untuk memperkecil attack surface.
 - [ ] **Code-splitting frontend:** Pecah bundle tunggal `1,533 kB` menggunakan `React.lazy` untuk tab/wizard berat (ER Diagram, Chart Dashboard, Data Transfer, Sync Wizard, Import/Export, Automation) guna mempercepat cold start.
 - [ ] **Bersihkan warning Clippy & unused dependency:**
-  - Hapus dependency `anyhow` yang tidak terpakai di `crates/dba-core/Cargo.toml`.
+  - [x] Hapus dependency `anyhow` yang tidak terpakai di `crates/dba-core/Cargo.toml`.
   - Perbaiki 31 warning `cargo clippy --workspace --all-targets`.
   - Tambahkan langkah `cargo clippy --workspace --all-targets -- -D warnings` di `.github/workflows/ci.yml`.
 - [ ] **Hindari `Mutex::lock().unwrap()` di storage:** Ganti `.lock().unwrap()` di `crates/dba-core/src/storage/mod.rs` agar lock poisoning ditangani sebagai `DbaError::Storage` (bukan panic).

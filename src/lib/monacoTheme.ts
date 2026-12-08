@@ -1,11 +1,11 @@
 import { useEffect, useState } from "react";
-import { loader, type Monaco } from "@monaco-editor/react";
+import type { Monaco } from "@monaco-editor/react";
+import { monaco as localMonaco } from "./monacoSetup";
 import type { ThemeMode } from "../store/useWorkbenchStore";
 
 export type DbaMonacoTheme = "dba-light" | "dba-dark";
 
 let themesRegistered = false;
-let registrationPromise: Promise<void> | null = null;
 
 export function registerDbaMonacoThemes(monaco: Monaco): void {
   if (themesRegistered) return;
@@ -83,20 +83,7 @@ export function registerDbaMonacoThemes(monaco: Monaco): void {
   themesRegistered = true;
 }
 
-function ensureMonacoThemesRegistered(): Promise<void> {
-  if (themesRegistered) return Promise.resolve();
-  if (!registrationPromise) {
-    registrationPromise = loader
-      .init()
-      .then((monaco) => {
-        registerDbaMonacoThemes(monaco);
-      })
-      .catch(() => {
-        registrationPromise = null;
-      });
-  }
-  return registrationPromise;
-}
+registerDbaMonacoThemes(localMonaco);
 
 function isDarkMode(theme: ThemeMode): boolean {
   if (theme === "dark") return true;
@@ -125,27 +112,13 @@ export function resolveMonacoTheme(
 export function useMonacoTheme(
   theme: ThemeMode
 ): "light" | "vs-dark" | DbaMonacoTheme {
-  const [ready, setReady] = useState<boolean>(themesRegistered);
   const [resolved, setResolved] = useState<
     "light" | "vs-dark" | DbaMonacoTheme
-  >(() => resolveMonacoTheme(theme, themesRegistered));
+  >(() => resolveMonacoTheme(theme, true));
 
   useEffect(() => {
-    let active = true;
-    if (!themesRegistered) {
-      ensureMonacoThemesRegistered().then(() => {
-        if (active && themesRegistered) {
-          setReady(true);
-        }
-      });
-    }
-    return () => {
-      active = false;
-    };
-  }, []);
-
-  useEffect(() => {
-    setResolved(resolveMonacoTheme(theme, ready));
+    registerDbaMonacoThemes(localMonaco);
+    setResolved(resolveMonacoTheme(theme, true));
     if (
       theme !== "system" ||
       typeof window === "undefined" ||
@@ -155,19 +128,11 @@ export function useMonacoTheme(
     }
     const mq = window.matchMedia("(prefers-color-scheme: dark)");
     const onChange = (e: MediaQueryListEvent) => {
-      setResolved(
-        ready
-          ? e.matches
-            ? "dba-dark"
-            : "dba-light"
-          : e.matches
-            ? "vs-dark"
-            : "light"
-      );
+      setResolved(e.matches ? "dba-dark" : "dba-light");
     };
     mq.addEventListener("change", onChange);
     return () => mq.removeEventListener("change", onChange);
-  }, [theme, ready]);
+  }, [theme]);
 
   return resolved;
 }

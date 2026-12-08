@@ -38,7 +38,47 @@ pub fn systemd_user_dir() -> Result<PathBuf> {
     Ok(base.join("systemd").join("user"))
 }
 
-/// Locates the dba-cli executable (beside current binary, in PATH, or fallback name).
+#[cfg(any(target_os = "linux", test))]
+fn is_appimage_runtime(exe_path: &std::path::Path, has_appimage_env: bool) -> bool {
+    if has_appimage_env {
+        return true;
+    }
+    exe_path
+        .to_str()
+        .is_some_and(|s| s.starts_with("/tmp/.mount_"))
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn sync_appimage_cli_binary(
+    sibling: &std::path::Path,
+    data_dir: &std::path::Path,
+) -> std::io::Result<PathBuf> {
+    let bin_dir = data_dir.join("bin");
+    fs::create_dir_all(&bin_dir)?;
+    let dest = bin_dir.join("dba-cli");
+    let src_meta = fs::metadata(sibling)?;
+    let needs_copy = match fs::metadata(&dest) {
+        Ok(dst_meta) => {
+            let src_mtime = src_meta.modified().ok();
+            let dst_mtime = dst_meta.modified().ok();
+            dst_meta.len() != src_meta.len() || src_mtime != dst_mtime
+        }
+        Err(_) => true,
+    };
+    if needs_copy {
+        let tmp = bin_dir.join(format!(".dba-cli.{}.tmp", Uuid::new_v4()));
+        fs::copy(sibling, &tmp)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&tmp, fs::Permissions::from_mode(0o755))?;
+        }
+        fs::rename(&tmp, &dest)?;
+    }
+    Ok(dest)
+}
+
+/// Locates the dba-cli executable (beside current binary, synced out of AppImage, in PATH, or fallback name).
 pub fn resolve_cli_binary() -> String {
     let bin_name = if cfg!(windows) {
         "dba-cli.exe"
@@ -49,6 +89,17 @@ pub fn resolve_cli_binary() -> String {
         if let Some(dir) = exe.parent() {
             let sibling = dir.join(bin_name);
             if sibling.exists() {
+                #[cfg(target_os = "linux")]
+                {
+                    let has_env = std::env::var_os("APPIMAGE").is_some();
+                    if is_appimage_runtime(&exe, has_env) {
+                        if let Ok(paths) = crate::storage::paths::DbaPaths::resolve() {
+                            if let Ok(persistent) = sync_appimage_cli_binary(&sibling, &paths.data_dir) {
+                                return persistent.to_string_lossy().to_string();
+                            }
+                        }
+                    }
+                }
                 return sibling.to_string_lossy().to_string();
             }
         }
@@ -600,5 +651,38 @@ mod tests {
         assert_eq!(safe_unit_suffix("abc-123_4"), "abc-123_4");
         assert_eq!(safe_unit_suffix("my/job:1"), "my-job-1");
         assert_eq!(safe_unit_suffix(""), "unnamed");
+    }
+
+    #[test]
+    fn detects_appimage_and_syncs_cli_binary() {
+        assert!(is_appimage_runtime(
+            std::path::Path::new("/tmp/.mount_DBa123/usr/bin/dba"),
+            false
+        ));
+        assert!(is_appimage_runtime(
+            std::path::Path::new("/usr/bin/dba"),
+            true
+        ));
+        assert!(!is_appimage_runtime(
+            std::path::Path::new("/usr/bin/dba"),
+            false
+        ));
+
+        let temp_root = std::env::temp_dir().join(format!("dba-appimage-test-{}", Uuid::new_v4()));
+        let mount_bin = temp_root.join("mount");
+        let data_dir = temp_root.join("data");
+        fs::create_dir_all(&mount_bin).unwrap();
+        let src = mount_bin.join("dba-cli");
+        fs::write(&src, b"fake-cli-binary-v1").unwrap();
+
+        let dest = sync_appimage_cli_binary(&src, &data_dir).expect("sync cli");
+        assert_eq!(dest, data_dir.join("bin").join("dba-cli"));
+        assert_eq!(fs::read(&dest).unwrap(), b"fake-cli-binary-v1");
+
+        // Second sync with identical content should succeed without leftover temp files
+        let dest2 = sync_appimage_cli_binary(&src, &data_dir).expect("re-sync cli");
+        assert_eq!(dest2, dest);
+
+        let _ = fs::remove_dir_all(&temp_root);
     }
 }

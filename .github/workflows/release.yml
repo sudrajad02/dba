@@ -90,11 +90,21 @@ jobs:
             fs.writeFileSync("Cargo.toml", cargo);
           ' "$VERSION"
 
+      - name: Build dba-cli sidecar
+        shell: bash
+        run: |
+          if [ -n "${{ matrix.rust_target }}" ]; then
+            node scripts/prepare-sidecar.mjs --release --target "${{ matrix.rust_target }}"
+          else
+            node scripts/prepare-sidecar.mjs --release
+          fi
+
       - name: Build and upload DBa installers
         uses: tauri-apps/tauri-action@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           APPIMAGE_EXTRACT_AND_RUN: "1"
+          DBA_SKIP_SIDECAR_BUILD: "1"
         with:
           tagName: v__VERSION__
           releaseName: "DBa v__VERSION__"

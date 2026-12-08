@@ -51,6 +51,9 @@ jobs:
       - name: Build frontend (typecheck + bundle)
         run: pnpm build
 
+      - name: Prepare dba-cli sidecar
+        run: node scripts/prepare-sidecar.mjs
+
       - name: Rust workspace check
         run: cargo check --workspace
 
