@@ -70,17 +70,17 @@
 ## P1 — High Priority (Sangat Disarankan Sebelum Rilis Publik)
 
 ### 6. Code Signing & Notarization (macOS & Windows)
-- [ ] Konfigurasikan Apple Developer Signing + Notarization dan Windows Authenticode Signing di `.github/workflows/release.yml`.
+- [x] Konfigurasikan Apple Developer Signing + Notarization dan Windows Authenticode Signing di `.github/workflows/release.yml`. *(Selesai: `src-tauri/Entitlements.plist`, konfigurasi `bundle.macOS`/`bundle.windows` di `src-tauri/tauri.conf.json`, workflow kondisional di `.github/workflows/release.yml`, dan panduan setup secrets di `doc/release-signing-setup.md`.)*
 - **Dampak:** Tanpa signing, macOS Gatekeeper memblokir aplikasi ("damaged / cannot be verified") dan Windows SmartScreen memunculkan peringatan berbahaya.
 
 ### 7. Tambahkan React `ErrorBoundary`
-- [ ] Bungkus root `<App />` (dan idealnya per-tab content) dengan `ErrorBoundary` yang menyediakan fallback UI & tombol reload/recovery.
-- **Lokasi:** `src/main.tsx`, `src/App.tsx`
+- [x] Bungkus root `<App />` (dan idealnya per-tab content) dengan `ErrorBoundary` yang menyediakan fallback UI & tombol reload/recovery. *(Selesai: `src/components/ErrorBoundary.tsx` membungkus root `<App />` di `src/main.tsx` serta setiap tab & split pane di `src/App.tsx` dengan opsi Retry, Reload, Close Tab, dan Copy Error Details.)*
+- **Lokasi:** `src/main.tsx`, `src/App.tsx`, `src/components/ErrorBoundary.tsx`
 - **Dampak:** Saat ini satu error render di komponen mana pun akan menjatuhkan seluruh aplikasi ke layar kosong.
 
 ### 8. Ganti `window.prompt()` dengan Modal Custom
-- [ ] Ganti panggilan `window.prompt(...)` dengan `InputPromptModal` yang sudah tersedia.
-- **Lokasi:** `src/store/useWorkbenchStore.ts` (sekitar baris 393, aksi paste/duplicate tabel)
+- [x] Ganti panggilan `window.prompt(...)` dengan `InputPromptModal` yang sudah tersedia. *(Selesai: `InputPromptModalState` global di `src/store/useWorkbenchStore.ts` + render di `src/App.tsx`, menggantikan `window.prompt` pada aksi paste/duplicate tabel.)*
+- **Lokasi:** `src/store/useWorkbenchStore.ts` (`pasteCopiedObject`), `src/App.tsx`
 - **Dampak:** `window.prompt()` sering gagal atau langsung mengembalikan `null` pada WebKitGTK (Linux) dan WKWebView (macOS).
 
 ### 9. Tambahkan File `LICENSE`
@@ -88,12 +88,12 @@
 - **Dampak:** Wajib ada untuk kejelasan hukum distribusi aplikasi open-source maupun komersial.
 
 ### 10. Tambahkan Mekanisme Auto-Update (`tauri-plugin-updater`)
-- [ ] Integrasikan `tauri-plugin-updater` + publikasi `latest.json` pada workflow rilis.
+- [x] Integrasikan `tauri-plugin-updater` + publikasi `latest.json` pada workflow rilis. *(Selesai: `tauri-plugin-updater` & `tauri-plugin-process` di `src-tauri/`, `src/lib/updater.ts`, `src/components/UpdateModal.tsx`, menu `Help -> Check for Updates...` + silent check startup, overlay `src-tauri/tauri.updater.conf.json`, serta `uploadUpdaterJson` di `.github/workflows/release.yml` — tinggal mengisi `pubkey` & secret `TAURI_SIGNING_PRIVATE_KEY` saat rilis.)*
 - **Dampak:** Memudahkan pengguna menerima perbaikan bug & security patch tanpa download manual setiap rilis.
 
 ### 11. Tutup Edge Case `EXPLAIN ANALYZE` pada Production Safety Guard
-- [ ] Deteksi `EXPLAIN ANALYZE` yang membungkus operasi write (`INSERT`/`UPDATE`/`DELETE`/`MERGE`) sebagai operasi write/destructive.
-- **Lokasi:** `crates/dba-core/src/drivers/safety.rs` (`evaluate_sql_safety`, sekitar baris 120–132)
+- [x] Deteksi `EXPLAIN ANALYZE` yang membungkus operasi write (`INSERT`/`UPDATE`/`DELETE`/`MERGE`) sebagai operasi write/destructive. *(Selesai: `extract_explain_analyze_inner` dan `evaluate_single_statement` di `crates/dba-core/src/drivers/safety.rs` beserta unit tests untuk sintaks legacy dan parenthesized PostgreSQL.)*
+- **Lokasi:** `crates/dba-core/src/drivers/safety.rs` (`evaluate_sql_safety`, `extract_explain_analyze_inner`)
 - **Dampak:** Di PostgreSQL, `EXPLAIN ANALYZE DELETE FROM ...` benar-benar mengeksekusi `DELETE`, sehingga saat ini bisa melewati Read-Only Mode dan Production Guard.
 
 ---

@@ -34,9 +34,11 @@ import { DataGenWizard } from "./components/DataGenWizard";
 import { DataTransferWizard } from "./components/DataTransferWizard";
 import { DataViewer } from "./components/DataViewer";
 import { DumpBackupWizard } from "./components/DumpBackupWizard";
+import { ErrorBoundary } from "./components/ErrorBoundary";
 import { ErDiagramDesigner } from "./components/ErDiagramDesigner";
 import { ExecuteRoutineModal } from "./components/ExecuteRoutineModal";
 import { ImportExportWizard } from "./components/ImportExportWizard";
+import { InputPromptModal } from "./components/InputPromptModal";
 import { MongoCollectionDesigner } from "./components/MongoCollectionDesigner";
 import { MongoQueryEditor } from "./components/MongoQueryEditor";
 import { MongoViewer } from "./components/MongoViewer";
@@ -54,6 +56,7 @@ import { ShortcutsModal } from "./components/ShortcutsModal";
 import { SyncWizard } from "./components/SyncWizard";
 import { TableDesigner } from "./components/TableDesigner";
 import { ToastContainer } from "./components/ToastContainer";
+import { UpdateModal } from "./components/UpdateModal";
 import { VisualQueryBuilder } from "./components/VisualQueryBuilder";
 import {
   Button,
@@ -187,6 +190,7 @@ export function App() {
     splitMode,
     setActiveTab,
     setSecondaryTab,
+    closeTab,
     requestCloseTab,
     reorderTabs,
     requestCloseOtherTabs,
@@ -194,6 +198,8 @@ export function App() {
     requestCloseAllTabs,
     unsavedCloseModal,
     closeUnsavedCloseModal,
+    inputPromptModal,
+    closeInputPromptModal,
     openTab,
     connections,
     connectedIds,
@@ -201,6 +207,7 @@ export function App() {
     activeConnectionId,
     setCommandPaletteOpen,
     bootstrap,
+    checkForUpdates,
   } = useWorkbenchStore();
 
   const hasActiveDb = hasActiveDbContext(browserContext, connectedIds);
@@ -385,6 +392,14 @@ export function App() {
   useEffect(() => {
     bootstrap();
   }, [bootstrap]);
+
+  useEffect(() => {
+    if (!import.meta.env.PROD) return;
+    const timer = window.setTimeout(() => {
+      void checkForUpdates(true);
+    }, 5000);
+    return () => window.clearTimeout(timer);
+  }, [checkForUpdates]);
 
   // Keep the active tab scrolled into view when opening or switching tabs
   useEffect(() => {
@@ -927,7 +942,23 @@ export function App() {
                     key={t.id}
                     className={isVisible ? "block h-full w-full" : "hidden"}
                   >
-                    <TabContent tab={t} />
+                    <ErrorBoundary
+                      variant="tab"
+                      title={t.title}
+                      resetKey={`${t.id}:${t.kind}`}
+                      onCloseTab={t.id !== "objects" ? () => closeTab(t.id) : undefined}
+                      onError={(err) => {
+                        try {
+                          useWorkbenchStore
+                            .getState()
+                            .addLog("error", `Tab "${t.title}" crashed: ${err.message}`);
+                        } catch {
+                          // ignore logging error
+                        }
+                      }}
+                    >
+                      <TabContent tab={t} />
+                    </ErrorBoundary>
                   </div>
                 );
               })}
@@ -965,7 +996,31 @@ export function App() {
                       Select a different tab to compare side-by-side
                     </div>
                   ) : secondaryTab ? (
-                    <TabContent key={`split-${secondaryTab.id}`} tab={secondaryTab} />
+                    <ErrorBoundary
+                      key={`split-eb-${secondaryTab.id}`}
+                      variant="tab"
+                      title={secondaryTab.title}
+                      resetKey={`split:${secondaryTab.id}:${secondaryTab.kind}`}
+                      onCloseTab={
+                        secondaryTab.id !== "objects"
+                          ? () => closeTab(secondaryTab.id)
+                          : undefined
+                      }
+                      onError={(err) => {
+                        try {
+                          useWorkbenchStore
+                            .getState()
+                            .addLog(
+                              "error",
+                              `Split tab "${secondaryTab.title}" crashed: ${err.message}`
+                            );
+                        } catch {
+                          // ignore logging error
+                        }
+                      }}
+                    >
+                      <TabContent key={`split-${secondaryTab.id}`} tab={secondaryTab} />
+                    </ErrorBoundary>
                   ) : (
                     <div className="h-full flex items-center justify-center text-xs text-[var(--text-muted)] p-4 text-center">
                       Open another tab to compare side-by-side
@@ -1045,7 +1100,15 @@ export function App() {
       <CommandPalette />
       <SafetyConfirmModal />
       <ExecuteRoutineModal />
+      {inputPromptModal && (
+        <InputPromptModal
+          open={true}
+          {...inputPromptModal}
+          onClose={closeInputPromptModal}
+        />
+      )}
       <ShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
+      <UpdateModal />
       <ToastContainer />
     </div>
   );

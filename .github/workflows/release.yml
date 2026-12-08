@@ -99,12 +99,142 @@ jobs:
             node scripts/prepare-sidecar.mjs --release
           fi
 
+      - name: Prepare macOS signing & notarization
+        id: macos_signing
+        if: matrix.platform == 'macos-latest'
+        shell: bash
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY_BASE64: ${{ secrets.APPLE_API_KEY_BASE64 }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          SIGN_STATUS="unsigned"
+          NOTARY_STATUS="skipped"
+          if [ -n "$APPLE_CERTIFICATE" ] && [ -n "$APPLE_SIGNING_IDENTITY" ]; then
+            SIGN_STATUS="signed"
+            if [ -n "$APPLE_API_KEY" ] && [ -n "$APPLE_API_ISSUER" ] && [ -n "$APPLE_API_KEY_BASE64" ]; then
+              KEY_PATH="${RUNNER_TEMP}/AuthKey_${APPLE_API_KEY}.p8"
+              echo "$APPLE_API_KEY_BASE64" | base64 --decode > "$KEY_PATH"
+              chmod 600 "$KEY_PATH"
+              echo "APPLE_API_KEY_PATH=${KEY_PATH}" >> "$GITHUB_ENV"
+              NOTARY_STATUS="api-key"
+            elif [ -n "$APPLE_ID" ] && [ -n "$APPLE_PASSWORD" ] && [ -n "$APPLE_TEAM_ID" ]; then
+              NOTARY_STATUS="apple-id"
+            else
+              echo "::warning::APPLE_CERTIFICATE is set, but notarization credentials (APPLE_API_KEY* or APPLE_ID*) are missing."
+            fi
+          else
+            echo "::warning::macOS Apple Developer signing secrets are not configured; building unsigned macOS bundles."
+          fi
+          echo "sign_status=${SIGN_STATUS}" >> "$GITHUB_OUTPUT"
+          echo "notary_status=${NOTARY_STATUS}" >> "$GITHUB_OUTPUT"
+
+      - name: Prepare Windows Authenticode signing
+        id: windows_signing
+        if: matrix.platform == 'windows-latest'
+        shell: pwsh
+        env:
+          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+          WINDOWS_CERTIFICATE_THUMBPRINT: ${{ secrets.WINDOWS_CERTIFICATE_THUMBPRINT }}
+          WINDOWS_SIGN_COMMAND: ${{ secrets.WINDOWS_SIGN_COMMAND }}
+        run: |
+          $extraArgs = ""
+          $signStatus = "unsigned"
+          $winCfgPath = Join-Path $env:RUNNER_TEMP "tauri.win-sign.json"
+
+          if (-not [string]::IsNullOrWhiteSpace($env:WINDOWS_SIGN_COMMAND)) {
+            $cfg = @{
+              bundle = @{
+                windows = @{
+                  signCommand = $env:WINDOWS_SIGN_COMMAND
+                }
+              }
+            } | ConvertTo-Json -Depth 5
+            Set-Content -Path $winCfgPath -Value $cfg -Encoding UTF8
+            $extraArgs = "--config `"$winCfgPath`""
+            $signStatus = "custom-sign-command"
+          } elseif (
+            -not [string]::IsNullOrWhiteSpace($env:WINDOWS_CERTIFICATE) -and
+            -not [string]::IsNullOrWhiteSpace($env:WINDOWS_CERTIFICATE_PASSWORD) -and
+            -not [string]::IsNullOrWhiteSpace($env:WINDOWS_CERTIFICATE_THUMBPRINT)
+          ) {
+            $pfxPath = Join-Path $env:RUNNER_TEMP "dba-codesign.pfx"
+            $certBytes = [System.Convert]::FromBase64String($env:WINDOWS_CERTIFICATE)
+            [System.IO.File]::WriteAllBytes($pfxPath, $certBytes)
+            try {
+              $securePwd = ConvertTo-SecureString -String $env:WINDOWS_CERTIFICATE_PASSWORD -AsPlainText -Force
+              Import-PfxCertificate -FilePath $pfxPath -CertStoreLocation "Cert:\CurrentUser\My" -Password $securePwd | Out-Null
+            } finally {
+              if (Test-Path $pfxPath) {
+                Remove-Item -Path $pfxPath -Force
+              }
+            }
+
+            $thumb = ($env:WINDOWS_CERTIFICATE_THUMBPRINT -replace "\s+", "")
+            $cfg = @{
+              bundle = @{
+                windows = @{
+                  certificateThumbprint = $thumb
+                }
+              }
+            } | ConvertTo-Json -Depth 5
+            Set-Content -Path $winCfgPath -Value $cfg -Encoding UTF8
+            $extraArgs = "--config `"$winCfgPath`""
+            $signStatus = "pfx-authenticode"
+          } else {
+            Write-Warning "Windows Authenticode signing secrets are not configured; building unsigned Windows installers."
+          }
+
+          "extra_args=$extraArgs" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "sign_status=$signStatus" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - name: Prepare Tauri updater configuration
+        id: updater_prep
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: |
+          PUBKEY=$(node -e 'const c = JSON.parse(require("fs").readFileSync("src-tauri/tauri.conf.json", "utf8")); console.log((c.plugins && c.plugins.updater && c.plugins.updater.pubkey) || "");')
+          UPDATER_ENABLED="false"
+          UPDATER_ARGS=""
+
+          if [ -n "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            if [ -n "$PUBKEY" ]; then
+              UPDATER_ENABLED="true"
+              UPDATER_ARGS="--config src-tauri/tauri.updater.conf.json"
+            else
+              echo "::warning::TAURI_SIGNING_PRIVATE_KEY is set, but plugins.updater.pubkey in src-tauri/tauri.conf.json is empty. Skipping updater artifacts."
+            fi
+          else
+            echo "::warning::TAURI_SIGNING_PRIVATE_KEY is not configured; skipping updater signatures and latest.json."
+          fi
+
+          echo "enabled=${UPDATER_ENABLED}" >> "$GITHUB_OUTPUT"
+          echo "extra_args=${UPDATER_ARGS}" >> "$GITHUB_OUTPUT"
+
       - name: Build and upload DBa installers
         uses: tauri-apps/tauri-action@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           APPIMAGE_EXTRACT_AND_RUN: "1"
           DBA_SKIP_SIDECAR_BUILD: "1"
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         with:
           tagName: v__VERSION__
           releaseName: "DBa v__VERSION__"
@@ -116,4 +246,33 @@ jobs:
             - **Windows**: `.msi`, `.exe` (NSIS)
           releaseDraft: true
           prerelease: false
-          args: ${{ matrix.args }}
+          uploadUpdaterJson: ${{ steps.updater_prep.outputs.enabled == 'true' }}
+          args: ${{ matrix.args }} ${{ steps.windows_signing.outputs.extra_args }} ${{ steps.updater_prep.outputs.extra_args }}
+
+      - name: Cleanup temporary signing keys
+        if: always() && matrix.platform == 'macos-latest'
+        shell: bash
+        run: |
+          if [ -n "${APPLE_API_KEY_PATH:-}" ] && [ -f "$APPLE_API_KEY_PATH" ]; then
+            rm -f "$APPLE_API_KEY_PATH"
+          fi
+
+      - name: Write signing & updater summary
+        if: always()
+        shell: bash
+        run: |
+          {
+            echo "### Release Build Summary (${{ matrix.platform }} ${{ matrix.rust_target }})"
+            echo ""
+            echo "| Check | Status |"
+            echo "| --- | --- |"
+            if [ "${{ matrix.platform }}" = "macos-latest" ]; then
+              echo "| macOS Code Signing | \`${{ steps.macos_signing.outputs.sign_status }}\` |"
+              echo "| macOS Notarization | \`${{ steps.macos_signing.outputs.notary_status }}\` |"
+            elif [ "${{ matrix.platform }}" = "windows-latest" ]; then
+              echo "| Windows Authenticode | \`${{ steps.windows_signing.outputs.sign_status }}\` |"
+            else
+              echo "| OS Installer Signing | \`n/a (Linux)\` |"
+            fi
+            echo "| Auto-Updater (\`.sig\` + \`latest.json\`) | \`${{ steps.updater_prep.outputs.enabled }}\` |"
+          } >> "$GITHUB_STEP_SUMMARY"

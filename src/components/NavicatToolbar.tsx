@@ -15,6 +15,7 @@ import {
   FunctionSquare,
   GitCompare,
   HardDriveDownload,
+  Keyboard,
   KeyRound,
   Layers,
   Minus,
@@ -25,6 +26,7 @@ import {
   PanelLeft,
   PanelRight,
   Plug,
+  RefreshCw,
   Rows2,
   Search,
   Server,
@@ -46,7 +48,14 @@ import { EngineIcon } from "./EngineIcon";
 import { Popover, PopoverContent, PopoverTrigger, Button } from "@/components/ui";
 import type { DbEngine } from "../types/dba";
 
-type TopMenuKey = "file" | "edit" | "view" | "tools" | "connection" | "ribbon_tools";
+type TopMenuKey =
+  | "file"
+  | "edit"
+  | "view"
+  | "tools"
+  | "help"
+  | "connection"
+  | "ribbon_tools";
 
 interface RibbonButtonProps {
   icon: React.ReactNode;
@@ -122,6 +131,10 @@ export const NavicatToolbar: React.FC = () => {
     splitMode,
     setSplitMode,
     setCommandPaletteOpen,
+    appVersion,
+    availableUpdate,
+    checkForUpdates,
+    setUpdateModalOpen,
   } = useWorkbenchStore();
 
   const activeConn = connections.find((c) => c.id === activeConnectionId);
@@ -205,11 +218,14 @@ export const NavicatToolbar: React.FC = () => {
   };
 
   const handleMenuHoverSwitch = (
-    key: "file" | "edit" | "view" | "tools",
+    key: "file" | "edit" | "view" | "tools" | "help",
     e: React.MouseEvent<HTMLButtonElement>
   ) => {
     if (!openMenu) return;
-    if (["file", "edit", "view", "tools"].includes(openMenu.key) && openMenu.key !== key) {
+    if (
+      ["file", "edit", "view", "tools", "help"].includes(openMenu.key) &&
+      openMenu.key !== key
+    ) {
       const rect = e.currentTarget.getBoundingClientRect();
       setOpenMenu({ key, x: rect.left, y: rect.bottom + 2 });
     }
@@ -366,9 +382,11 @@ export const NavicatToolbar: React.FC = () => {
                 { key: "edit", label: "Edit" },
                 { key: "view", label: "View" },
                 { key: "tools", label: "Tools" },
+                { key: "help", label: "Help" },
               ] as const
             ).map((item) => {
               const isToolsDimmed = item.key === "tools" && !hasActiveDb;
+              const showHelpDot = item.key === "help" && Boolean(availableUpdate);
               return (
                 <button
                   key={item.key}
@@ -376,7 +394,7 @@ export const NavicatToolbar: React.FC = () => {
                   title={isToolsDimmed ? dbGateTooltip : undefined}
                   onClick={(e) => openDropdownFromButton(item.key, e)}
                   onMouseEnter={(e) => handleMenuHoverSwitch(item.key, e)}
-                  className={`h-6 px-2 rounded-[var(--radius-xs)] text-[0.78rem] transition-colors cursor-pointer focus-visible:outline-none focus-visible:shadow-[var(--ring-focus)] ${
+                  className={`relative h-6 px-2 rounded-[var(--radius-xs)] text-[0.78rem] transition-colors cursor-pointer focus-visible:outline-none focus-visible:shadow-[var(--ring-focus)] ${
                     openMenu?.key === item.key
                       ? "bg-[var(--accent-subtle)] text-[var(--accent-text)] font-medium"
                       : isToolsDimmed
@@ -385,6 +403,12 @@ export const NavicatToolbar: React.FC = () => {
                   }`}
                 >
                   {item.label}
+                  {showHelpDot && (
+                    <span
+                      aria-hidden="true"
+                      className="inline-block w-1.5 h-1.5 rounded-full bg-[var(--accent)] ml-1 align-middle"
+                    />
+                  )}
                 </button>
               );
             })}
@@ -423,6 +447,17 @@ export const NavicatToolbar: React.FC = () => {
         </div>
 
         <div className="flex items-center gap-1 shrink-0">
+          {availableUpdate && (
+            <button
+              type="button"
+              onClick={() => setUpdateModalOpen(true)}
+              title={`DBa v${availableUpdate.version} is available — click to review and install`}
+              className="h-6 px-2 rounded-[var(--radius-sm)] border border-[var(--accent-border)] bg-[var(--accent-subtle)] text-[var(--accent-text)] hover:brightness-110 flex items-center gap-1 text-[0.7rem] font-medium transition-all cursor-pointer"
+            >
+              <Sparkles className="w-3 h-3 shrink-0" />
+              <span>Update v{availableUpdate.version}</span>
+            </button>
+          )}
           {/* Linear/Raycast Style Quick Jump Trigger */}
           <button
             type="button"
@@ -1519,6 +1554,48 @@ export const NavicatToolbar: React.FC = () => {
                 <Sparkles className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
                 <span>Data Generator</span>
               </button>
+            </>
+          )}
+
+          {openMenu.key === "help" && (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  window.dispatchEvent(new CustomEvent("dba:open-shortcuts"));
+                  setOpenMenu(null);
+                }}
+                className="w-full px-2.5 py-1.5 text-left hover:bg-[var(--surface-hover)] flex items-center justify-between gap-2 cursor-pointer"
+              >
+                <span className="flex items-center gap-2">
+                  <Keyboard className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
+                  <span>Keyboard Shortcuts</span>
+                </span>
+                <span className="text-[0.68rem] text-[var(--text-muted)] font-mono">Ctrl+/</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setOpenMenu(null);
+                  void checkForUpdates(false);
+                }}
+                className="w-full px-2.5 py-1.5 text-left hover:bg-[var(--surface-hover)] flex items-center justify-between gap-2 cursor-pointer"
+              >
+                <span className="flex items-center gap-2">
+                  <RefreshCw className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
+                  <span>Check for Updates...</span>
+                </span>
+                {availableUpdate && (
+                  <span className="px-1.5 py-0.2 rounded bg-[var(--accent-subtle)] text-[var(--accent-text)] font-mono text-[0.65rem]">
+                    v{availableUpdate.version}
+                  </span>
+                )}
+              </button>
+              <div className="my-1 border-t border-[var(--border-subtle)]" />
+              <div className="px-2.5 py-1 text-[0.7rem] text-[var(--text-muted)] flex items-center justify-between">
+                <span>DBa Desktop</span>
+                <span className="font-mono">v{appVersion}</span>
+              </div>
             </>
           )}
         </ContextMenu>

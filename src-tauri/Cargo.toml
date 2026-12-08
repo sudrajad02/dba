@@ -15,7 +15,9 @@ dba-core = { path = "../crates/dba-core" }
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
 tauri-plugin-fs = "2"
+tauri-plugin-process = "2"
 tauri-plugin-shell = "2"
+tauri-plugin-updater = "2"
 tokio.workspace = true
 serde.workspace = true
 serde_json.workspace = true

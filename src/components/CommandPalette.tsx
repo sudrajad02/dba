@@ -23,6 +23,7 @@ export const CommandPalette: React.FC = () => {
     connectTo,
     openTab,
     openConnectionModal,
+    checkForUpdates,
     activeConnectionId,
     browserContext,
   } = useWorkbenchStore();
@@ -239,6 +240,14 @@ export const CommandPalette: React.FC = () => {
           ]),
     ];
 
+    list.push({
+      id: "act:check-updates",
+      label: "Check for Updates",
+      subtitle: "Check GitHub Releases for a newer version of DBa",
+      kind: "action",
+      run: () => void checkForUpdates(false),
+    });
+
     for (const c of connections) {
       list.push({
         id: `conn:${c.id}`,
@@ -342,6 +351,7 @@ export const CommandPalette: React.FC = () => {
     connectTo,
     openTab,
     openConnectionModal,
+    checkForUpdates,
   ]);
 
   return (

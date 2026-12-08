@@ -98,6 +98,155 @@ fn strip_comments_and_literals(sql: &str) -> String {
     out
 }
 
+fn is_explain_analyze_option_enabled(options_body: &str) -> bool {
+    for raw_opt in options_body.split(',') {
+        let mut parts = raw_opt.split_whitespace();
+        let Some(key) = parts.next() else {
+            continue;
+        };
+        if key.eq_ignore_ascii_case("ANALYZE") || key.eq_ignore_ascii_case("ANALYSE") {
+            let value = parts.next().map(|v| v.to_ascii_uppercase());
+            return !matches!(value.as_deref(), Some("FALSE" | "OFF" | "0"));
+        }
+    }
+    false
+}
+
+/// If `trimmed` (with comments & string literals already stripped) is an
+/// `EXPLAIN ANALYZE` / `EXPLAIN (ANALYZE, ...)` statement, returns the wrapped
+/// inner SQL statement; otherwise returns `None`.
+fn extract_explain_analyze_inner(trimmed: &str) -> Option<&str> {
+    let bytes = trimmed.as_bytes();
+    if bytes.len() < 7 || !trimmed[..7].eq_ignore_ascii_case("EXPLAIN") {
+        return None;
+    }
+    // Must be followed by whitespace or '(' (not e.g. EXPLAIN_SOMETHING)
+    if let Some(&b) = bytes.get(7) {
+        if !b.is_ascii_whitespace() && b != b'(' {
+            return None;
+        }
+    } else {
+        return None;
+    }
+
+    let rest = trimmed[7..].trim_start();
+    if let Some(after_open) = rest.strip_prefix('(') {
+        let mut depth = 1usize;
+        let mut close_idx = None;
+        for (idx, ch) in after_open.char_indices() {
+            match ch {
+                '(' => depth += 1,
+                ')' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        close_idx = Some(idx);
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        let close = close_idx?;
+        let options_body = &after_open[..close];
+        if !is_explain_analyze_option_enabled(options_body) {
+            return None;
+        }
+        let inner = after_open[close + 1..].trim_start();
+        return (!inner.is_empty()).then_some(inner);
+    }
+
+    // Legacy syntax: EXPLAIN [ANALYZE | ANALYSE] [VERBOSE] <inner_stmt>
+    let mut cursor = rest;
+    let mut has_analyze = false;
+    loop {
+        let word_end = cursor
+            .find(|c: char| c.is_whitespace() || c == '(')
+            .unwrap_or(cursor.len());
+        let token = &cursor[..word_end];
+        if token.is_empty() {
+            break;
+        }
+        if token.eq_ignore_ascii_case("ANALYZE") || token.eq_ignore_ascii_case("ANALYSE") {
+            has_analyze = true;
+            cursor = cursor[word_end..].trim_start();
+        } else if token.eq_ignore_ascii_case("VERBOSE") {
+            cursor = cursor[word_end..].trim_start();
+        } else {
+            break;
+        }
+    }
+
+    (has_analyze && !cursor.is_empty()).then_some(cursor)
+}
+
+fn evaluate_single_statement(
+    trimmed: &str,
+    re_where: &Regex,
+    re_dml_kw: &Regex,
+    re_select_into: &Regex,
+    warnings: &mut Vec<String>,
+    depth: u8,
+) -> (bool, bool) {
+    if trimmed.is_empty() {
+        return (false, false);
+    }
+
+    if let Some(inner) = extract_explain_analyze_inner(trimmed) {
+        if depth >= 4 {
+            warnings.push("Nested EXPLAIN ANALYZE statement treated as write for safety.".into());
+            return (true, true);
+        }
+        let (inner_write, inner_destructive) = evaluate_single_statement(
+            inner,
+            re_where,
+            re_dml_kw,
+            re_select_into,
+            warnings,
+            depth + 1,
+        );
+        if inner_write || inner_destructive {
+            let msg = "EXPLAIN ANALYZE executes the wrapped write statement and modifies data!".to_string();
+            if !warnings.contains(&msg) {
+                warnings.push(msg);
+            }
+            return (true, true);
+        }
+        return (false, false);
+    }
+
+    let upper = trimmed.to_uppercase();
+    let first_word = upper.split_whitespace().next().unwrap_or("");
+
+    let stmt_is_read = matches!(
+        first_word,
+        "SELECT" | "SHOW" | "DESCRIBE" | "DESC" | "EXPLAIN" | "WITH" | "VALUES" | "PRAGMA" | "TABLE"
+    );
+
+    // Even WITH (CTE) can contain INSERT/UPDATE/DELETE/MERGE across newlines/tabs
+    let cte_write = first_word == "WITH" && re_dml_kw.is_match(trimmed);
+    // SELECT ... INTO creates a table or writes to a file
+    let select_into = first_word == "SELECT" && re_select_into.is_match(trimmed);
+
+    let is_write = !stmt_is_read || cte_write || select_into;
+    let mut is_destructive = false;
+
+    if matches!(first_word, "DROP" | "TRUNCATE") {
+        is_destructive = true;
+        warnings.push(format!("Destructive DDL statement detected: {} ...", first_word));
+    } else if first_word == "MERGE" {
+        is_destructive = true;
+        warnings.push("MERGE write statement detected.".into());
+    } else if first_word == "DELETE" && !re_where.is_match(trimmed) {
+        is_destructive = true;
+        warnings.push("DELETE statement without WHERE clause detected!".into());
+    } else if first_word == "UPDATE" && !re_where.is_match(trimmed) {
+        is_destructive = true;
+        warnings.push("UPDATE statement without WHERE clause detected!".into());
+    }
+
+    (is_write, is_destructive)
+}
+
 /// Evaluates SQL against Production Safety Guard & Read-Only Mode rules.
 pub fn evaluate_sql_safety(profile: &ConnectionProfile, sql: &str) -> SafetyCheckResult {
     let statements = split_sql_statements(sql);
@@ -112,38 +261,19 @@ pub fn evaluate_sql_safety(profile: &ConnectionProfile, sql: &str) -> SafetyChec
     for stmt in &statements {
         let stripped = strip_comments_and_literals(stmt);
         let trimmed = stripped.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        let upper = trimmed.to_uppercase();
-        let first_word = upper.split_whitespace().next().unwrap_or("");
-
-        let stmt_is_read = matches!(
-            first_word,
-            "SELECT" | "SHOW" | "DESCRIBE" | "DESC" | "EXPLAIN" | "WITH" | "VALUES" | "PRAGMA" | "TABLE"
+        let (stmt_write, stmt_destructive) = evaluate_single_statement(
+            trimmed,
+            &re_where,
+            &re_dml_kw,
+            &re_select_into,
+            &mut warnings,
+            0,
         );
-
-        // Even WITH (CTE) can contain INSERT/UPDATE/DELETE/MERGE across newlines/tabs
-        let cte_write = first_word == "WITH" && re_dml_kw.is_match(trimmed);
-        // SELECT ... INTO creates a table or writes to a file
-        let select_into = first_word == "SELECT" && re_select_into.is_match(trimmed);
-
-        if !stmt_is_read || cte_write || select_into {
+        if stmt_write {
             is_write = true;
         }
-
-        if matches!(first_word, "DROP" | "TRUNCATE") {
+        if stmt_destructive {
             is_destructive = true;
-            warnings.push(format!("Destructive DDL statement detected: {} ...", first_word));
-        } else if first_word == "MERGE" {
-            is_destructive = true;
-            warnings.push("MERGE write statement detected.".into());
-        } else if first_word == "DELETE" && !re_where.is_match(trimmed) {
-            is_destructive = true;
-            warnings.push("DELETE statement without WHERE clause detected!".into());
-        } else if first_word == "UPDATE" && !re_where.is_match(trimmed) {
-            is_destructive = true;
-            warnings.push("UPDATE statement without WHERE clause detected!".into());
         }
     }
 
@@ -535,6 +665,64 @@ mod tests {
         let fake_where = evaluate_sql_safety(&local, "UPDATE users SET note = 'WHERE id = 1';");
         assert!(fake_where.is_destructive);
         assert!(fake_where.requires_confirmation);
+    }
+
+    #[test]
+    fn guards_explain_analyze_wrapping_writes_without_blocking_reads() {
+        let ro = make_profile(true, EnvironmentTag::Local);
+        let local = make_profile(false, EnvironmentTag::Local);
+        let prod = make_profile(false, EnvironmentTag::Production);
+
+        // Read-only EXPLAIN ANALYZE SELECT must remain allowed without confirmation
+        for read_sql in [
+            "EXPLAIN ANALYZE SELECT * FROM users;",
+            "EXPLAIN (ANALYZE, BUFFERS) SELECT * FROM users WHERE id = 1;",
+            "EXPLAIN (FORMAT JSON, ANALYZE true) WITH c AS (SELECT 1) SELECT * FROM c;",
+            "EXPLAIN DELETE FROM users;",
+            "EXPLAIN (ANALYZE false) DELETE FROM users;",
+            "EXPLAIN (ANALYZE off, VERBOSE) UPDATE users SET active = false;",
+            "EXPLAIN (ANALYZE 0) INSERT INTO users VALUES (1);",
+        ] {
+            let res = evaluate_sql_safety(&ro, read_sql);
+            assert!(res.allowed, "Expected read-only EXPLAIN to be allowed: {read_sql}");
+            assert!(!res.is_write, "Expected !is_write for: {read_sql}");
+            assert!(!res.requires_confirmation, "Expected !requires_confirmation for: {read_sql}");
+        }
+
+        // Write/destructive EXPLAIN ANALYZE must be blocked in Read-Only and require confirmation otherwise
+        for write_sql in [
+            "EXPLAIN ANALYZE DELETE FROM users WHERE id = 1;",
+            "EXPLAIN ANALYZE VERBOSE UPDATE users SET active = false WHERE id = 1;",
+            "EXPLAIN (ANALYZE, BUFFERS) INSERT INTO logs(msg) VALUES ('x');",
+            "EXPLAIN(ANALYZE) DELETE FROM users;",
+            "EXPLAIN (FORMAT JSON, ANALYZE true) MERGE INTO t USING s ON t.id = s.id WHEN MATCHED THEN DELETE;",
+            "EXPLAIN (ANALYSE ON) WITH x AS (DELETE FROM users RETURNING id) SELECT * FROM x;",
+            "EXPLAIN ANALYZE SELECT * INTO backup_users FROM users;",
+            "EXPLAIN /* comment */ ANALYZE UPDATE users SET note = 'WHERE id = 1';",
+        ] {
+            let ro_res = evaluate_sql_safety(&ro, write_sql);
+            assert!(!ro_res.allowed, "Expected Read-Only block for: {write_sql}");
+            assert!(ro_res.is_write, "Expected is_write for: {write_sql}");
+            assert!(ro_res.is_destructive, "Expected is_destructive for: {write_sql}");
+
+            let local_res = evaluate_sql_safety(&local, write_sql);
+            assert!(local_res.allowed);
+            assert!(local_res.is_write);
+            assert!(local_res.is_destructive);
+            assert!(
+                local_res.requires_confirmation,
+                "Expected confirmation on local for: {write_sql}"
+            );
+
+            let prod_res = evaluate_sql_safety(&prod, write_sql);
+            assert!(prod_res.allowed);
+            assert!(prod_res.requires_confirmation);
+        }
+
+        // Verify missing-WHERE warning is also preserved inside EXPLAIN ANALYZE
+        let no_where = evaluate_sql_safety(&local, "EXPLAIN (ANALYZE) DELETE FROM users;");
+        assert!(no_where.warnings.iter().any(|w| w.contains("EXPLAIN ANALYZE")));
+        assert!(no_where.warnings.iter().any(|w| w.contains("without WHERE")));
     }
 
     #[test]

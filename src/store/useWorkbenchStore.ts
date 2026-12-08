@@ -1,5 +1,16 @@
 import { create } from "zustand";
+import type { Update } from "@tauri-apps/plugin-updater";
 import { api, formatApiError } from "../lib/tauri";
+import {
+  checkAppUpdate,
+  downloadAndInstallUpdate,
+  formatUpdaterError,
+  getCurrentAppVersion,
+  getSkippedUpdateVersion,
+  relaunchAfterUpdate,
+  setSkippedUpdateVersion,
+  type UpdateDownloadProgress,
+} from "../lib/updater";
 import type {
   CodeSnippet,
   ConnectionProfile,
@@ -152,6 +163,28 @@ export interface ExecuteRoutineModalState {
   kind: "function" | "procedure";
 }
 
+export interface InputPromptModalState {
+  title: string;
+  subtitle?: string;
+  label: string;
+  initialValue?: string;
+  placeholder?: string;
+  confirmLabel?: string;
+  checkboxLabel?: string;
+  initialCheckbox?: boolean;
+  onSubmit: (value: string, checked: boolean) => Promise<void> | void;
+}
+
+export type AppUpdateStatus =
+  | "idle"
+  | "checking"
+  | "up_to_date"
+  | "available"
+  | "downloading"
+  | "installing"
+  | "ready_to_restart"
+  | "error";
+
 interface WorkbenchStore {
   // Theme & Layout
   theme: ThemeMode;
@@ -277,6 +310,23 @@ interface WorkbenchStore {
   executeRoutineModal: ExecuteRoutineModalState | null;
   openExecuteRoutineModal: (modal: ExecuteRoutineModalState) => void;
   closeExecuteRoutineModal: () => void;
+
+  inputPromptModal: InputPromptModalState | null;
+  openInputPromptModal: (modal: InputPromptModalState) => void;
+  closeInputPromptModal: () => void;
+
+  // Software Updater
+  appVersion: string;
+  updateModalOpen: boolean;
+  updateStatus: AppUpdateStatus;
+  availableUpdate: Update | null;
+  updateProgress: UpdateDownloadProgress | null;
+  updateError: string | null;
+  setUpdateModalOpen: (open: boolean) => void;
+  checkForUpdates: (silent?: boolean) => Promise<void>;
+  installAvailableUpdate: () => Promise<void>;
+  skipAvailableUpdate: () => void;
+  relaunchAppForUpdate: () => Promise<void>;
 
   // Async Actions
   bootstrap: () => Promise<void>;
@@ -424,51 +474,76 @@ export const useWorkbenchStore = create<WorkbenchStore>((set, get) => ({
       const single = copied.objects[0];
       const isTable = single.kind === "table" || single.kind === "collection";
       if (isTable && sameLocation) {
-        const targetName = window.prompt(
-          `Paste "${single.name}" into same database as:`,
-          `${single.name}_copy`
-        );
-        if (!targetName || !targetName.trim()) return;
-        const runPasteDup = async (confirmedProd: boolean) => {
-          try {
-            await api.duplicateTable(
-              targetConnectionId,
-              single.name,
-              targetName.trim(),
-              true,
-              targetDatabase,
-              targetSchema ?? undefined,
-              confirmedProd
-            );
-            state.addLog(
-              "success",
-              `Pasted table "${single.name}" as "${targetName.trim()}"`,
-              undefined,
-              true
-            );
-            await state.loadObjects(
-              targetConnectionId,
-              targetDatabase,
-              targetSchema ?? targetDatabase
-            );
-          } catch (err) {
-            state.addLog("error", `Paste failed: ${formatApiError(err)}`);
-          }
-        };
-        if (tgtConn.environment === "production") {
-          state.openSafetyModal({
-            title: `Paste Table "${single.name}" on PRODUCTION`,
-            warnings: [
-              `Duplicating table "${single.name}" -> "${targetName.trim()}" on PRODUCTION "${tgtConn.name}".`,
-            ],
-            sqlPreview: `-- Paste ${single.name} -> ${targetName.trim()}`,
-            onConfirm: () => {
-              runPasteDup(true);
-            },
-          });
+        if (tgtConn.readOnly) {
+          state.addLog(
+            "error",
+            `Connection "${tgtConn.name}" is in Read-Only Mode. Paste is blocked.`
+          );
           return;
         }
-        await runPasteDup(false);
+        const isCollection = single.kind === "collection";
+        const kindLabel = isCollection ? "Collection" : "Table";
+        const subtitleSchema =
+          targetSchema && targetSchema !== targetDatabase ? `.${targetSchema}` : "";
+
+        state.openInputPromptModal({
+          title: `Paste ${kindLabel}`,
+          subtitle: `${tgtConn.name} / ${targetDatabase}${subtitleSchema}`,
+          label: `Target ${kindLabel} Name`,
+          initialValue: `${single.name}_copy`,
+          placeholder: isCollection ? "e.g. users_copy" : "e.g. users_copy",
+          confirmLabel: "Paste",
+          checkboxLabel: isCollection ? "Copy documents" : "Copy data rows",
+          initialCheckbox: true,
+          onSubmit: async (targetName, withData) => {
+            const runPasteDup = async (confirmedProd: boolean) => {
+              await api.duplicateTable(
+                targetConnectionId,
+                single.name,
+                targetName,
+                withData,
+                targetDatabase,
+                targetSchema ?? undefined,
+                confirmedProd
+              );
+              get().addLog(
+                "success",
+                `Pasted ${kindLabel.toLowerCase()} "${single.name}" as "${targetName}"`,
+                undefined,
+                true
+              );
+              await get().loadObjects(
+                targetConnectionId,
+                targetDatabase,
+                targetSchema ?? targetDatabase
+              );
+            };
+
+            if (tgtConn.environment === "production") {
+              get().openSafetyModal({
+                title: `Paste ${kindLabel} "${single.name}" on PRODUCTION`,
+                warnings: [
+                  `Duplicating ${kindLabel.toLowerCase()} "${single.name}" -> "${targetName}" on PRODUCTION "${tgtConn.name}".`,
+                ],
+                sqlPreview: `-- Paste ${single.name} -> ${targetName}`,
+                onConfirm: () => {
+                  void runPasteDup(true).catch((err) => {
+                    get().addLog("error", `Paste failed: ${formatApiError(err)}`);
+                  });
+                },
+              });
+              return;
+            }
+
+            try {
+              await runPasteDup(false);
+            } catch (err) {
+              const msg = formatApiError(err);
+              get().addLog("error", `Paste failed: ${msg}`);
+              throw new Error(msg);
+            }
+          },
+        });
         return;
       }
     }
@@ -1049,7 +1124,154 @@ export const useWorkbenchStore = create<WorkbenchStore>((set, get) => ({
   openExecuteRoutineModal: (modal) => set({ executeRoutineModal: modal }),
   closeExecuteRoutineModal: () => set({ executeRoutineModal: null }),
 
+  inputPromptModal: null,
+  openInputPromptModal: (modal) => set({ inputPromptModal: modal }),
+  closeInputPromptModal: () => set({ inputPromptModal: null }),
+
+  appVersion: "0.3.1",
+  updateModalOpen: false,
+  updateStatus: "idle",
+  availableUpdate: null,
+  updateProgress: null,
+  updateError: null,
+  setUpdateModalOpen: (open) => set({ updateModalOpen: open }),
+  checkForUpdates: async (silent = false) => {
+    const currentStatus = get().updateStatus;
+    if (
+      currentStatus === "checking" ||
+      currentStatus === "downloading" ||
+      currentStatus === "installing"
+    ) {
+      if (!silent) set({ updateModalOpen: true });
+      return;
+    }
+
+    set({
+      updateStatus: "checking",
+      updateError: null,
+      updateProgress: null,
+      ...(silent ? {} : { updateModalOpen: true }),
+    });
+
+    try {
+      const version = await getCurrentAppVersion();
+      set({ appVersion: version });
+    } catch {
+      // ignore
+    }
+
+    try {
+      const prevUpdate = get().availableUpdate;
+      const update = await checkAppUpdate();
+      if (prevUpdate && prevUpdate.version !== update?.version) {
+        prevUpdate.close().catch(() => {});
+      }
+
+      if (!update) {
+        set({
+          availableUpdate: null,
+          updateStatus: "up_to_date",
+          updateError: null,
+        });
+        return;
+      }
+
+      if (silent && getSkippedUpdateVersion() === update.version) {
+        update.close().catch(() => {});
+        set({
+          availableUpdate: null,
+          updateStatus: "up_to_date",
+          updateError: null,
+        });
+        return;
+      }
+
+      set({
+        availableUpdate: update,
+        updateStatus: "available",
+        updateError: null,
+        updateProgress: null,
+      });
+
+      if (silent) {
+        get().addLog(
+          "info",
+          `Update available: DBa v${update.version} (Help -> Check for Updates)`,
+          undefined,
+          true
+        );
+      }
+    } catch (err) {
+      if (silent) {
+        set({ updateStatus: "idle", updateError: null });
+        return;
+      }
+      set({
+        updateStatus: "error",
+        updateError: formatUpdaterError(err),
+      });
+    }
+  },
+  installAvailableUpdate: async () => {
+    const update = get().availableUpdate;
+    if (!update) return;
+    setSkippedUpdateVersion(null);
+    set({
+      updateStatus: "downloading",
+      updateError: null,
+      updateProgress: { downloadedBytes: 0, totalBytes: null, percent: 0 },
+    });
+
+    try {
+      await downloadAndInstallUpdate(update, (progress) => {
+        set((s) => ({
+          updateProgress: progress,
+          updateStatus:
+            progress.percent === 100 && s.updateStatus === "downloading"
+              ? "installing"
+              : s.updateStatus,
+        }));
+      });
+      set({ updateStatus: "ready_to_restart" });
+      try {
+        await relaunchAfterUpdate();
+      } catch {
+        // User can trigger relaunch manually via the Restart DBa Now button
+      }
+    } catch (err) {
+      set({
+        updateStatus: "error",
+        updateError: formatUpdaterError(err),
+      });
+    }
+  },
+  skipAvailableUpdate: () => {
+    const update = get().availableUpdate;
+    if (update) {
+      setSkippedUpdateVersion(update.version);
+      update.close().catch(() => {});
+    }
+    set({
+      availableUpdate: null,
+      updateStatus: "idle",
+      updateModalOpen: false,
+    });
+  },
+  relaunchAppForUpdate: async () => {
+    try {
+      await relaunchAfterUpdate();
+    } catch (err) {
+      set({
+        updateStatus: "error",
+        updateError: formatUpdaterError(err),
+      });
+    }
+  },
+
   bootstrap: async () => {
+    void getCurrentAppVersion()
+      .then((version) => set({ appVersion: version }))
+      .catch(() => {});
     await get().refreshConnections();
     await Promise.all([
       get().refreshHistory(),
