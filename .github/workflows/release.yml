@@ -120,13 +120,35 @@ jobs:
           if [ -n "$APPLE_CERTIFICATE" ] && [ -n "$APPLE_SIGNING_IDENTITY" ]; then
             SIGN_STATUS="signed"
             EXTRA_ARGS="--config src-tauri/tauri.macos-sign.conf.json"
+            {
+              echo "APPLE_CERTIFICATE<<__DBA_EOF__"
+              printf '%s\n' "$APPLE_CERTIFICATE"
+              echo "__DBA_EOF__"
+              echo "APPLE_CERTIFICATE_PASSWORD<<__DBA_EOF__"
+              printf '%s\n' "$APPLE_CERTIFICATE_PASSWORD"
+              echo "__DBA_EOF__"
+              echo "APPLE_SIGNING_IDENTITY<<__DBA_EOF__"
+              printf '%s\n' "$APPLE_SIGNING_IDENTITY"
+              echo "__DBA_EOF__"
+            } >> "$GITHUB_ENV"
             if [ -n "$APPLE_API_KEY" ] && [ -n "$APPLE_API_ISSUER" ] && [ -n "$APPLE_API_KEY_BASE64" ]; then
               KEY_PATH="${RUNNER_TEMP}/AuthKey_${APPLE_API_KEY}.p8"
               echo "$APPLE_API_KEY_BASE64" | base64 --decode > "$KEY_PATH"
               chmod 600 "$KEY_PATH"
-              echo "APPLE_API_KEY_PATH=${KEY_PATH}" >> "$GITHUB_ENV"
+              {
+                echo "APPLE_API_KEY=${APPLE_API_KEY}"
+                echo "APPLE_API_ISSUER=${APPLE_API_ISSUER}"
+                echo "APPLE_API_KEY_PATH=${KEY_PATH}"
+              } >> "$GITHUB_ENV"
               NOTARY_STATUS="api-key"
             elif [ -n "$APPLE_ID" ] && [ -n "$APPLE_PASSWORD" ] && [ -n "$APPLE_TEAM_ID" ]; then
+              {
+                echo "APPLE_ID=${APPLE_ID}"
+                echo "APPLE_PASSWORD<<__DBA_EOF__"
+                printf '%s\n' "$APPLE_PASSWORD"
+                echo "__DBA_EOF__"
+                echo "APPLE_TEAM_ID=${APPLE_TEAM_ID}"
+              } >> "$GITHUB_ENV"
               NOTARY_STATUS="apple-id"
             else
               echo "::warning::APPLE_CERTIFICATE is set, but notarization credentials (APPLE_API_KEY* or APPLE_ID*) are missing."
@@ -242,14 +264,6 @@ jobs:
           DBA_SKIP_SIDECAR_BUILD: "1"
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
-          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         with:
           tagName: v__VERSION__
           releaseName: "DBa v__VERSION__"
