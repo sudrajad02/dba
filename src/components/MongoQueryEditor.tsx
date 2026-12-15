@@ -515,7 +515,7 @@ export const MongoQueryEditor: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
             value={mode}
             onValueChange={(v) => setMode(v as "mql" | "pipeline")}
             options={[
-              { value: "mql", label: "MQL Editor", icon: <Braces className="w-3 h-3" /> },
+              { value: "mql", label: "Query Editor", icon: <Braces className="w-3 h-3" /> },
               {
                 value: "pipeline",
                 label: "Aggregation Pipeline Builder",
@@ -554,7 +554,7 @@ export const MongoQueryEditor: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
                 size="sm"
                 loading={running}
                 onClick={() => executeMql(false)}
-                title="Run MQL Query (Ctrl+R / Ctrl+Enter)"
+                title="Run Query (Ctrl+R / Ctrl+Enter)"
               >
                 {!running && <Play className="w-3.5 h-3.5 fill-current" />}
                 Run Query
@@ -791,7 +791,7 @@ export const MongoQueryEditor: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
               </div>
             ) : (
               <div className="h-full flex items-center justify-center text-zinc-500">
-                Write MQL JSON above and click Run.
+                Write query JSON above and click Run.
               </div>
             )}
           </div>

@@ -464,7 +464,7 @@ export const SqlFileRunnerPanel: React.FC<SqlFileRunnerPanelProps> = ({
             Fast bulk mode
           </Label>
           <p className="text-[11px] leading-snug text-[var(--text-muted)]">
-            Merges consecutive INSERTs, batches DML, and commits in chunks
+            Merges consecutive INSERTs, batches writes, and commits in chunks
             instead of per-statement autocommit.
           </p>
         </div>

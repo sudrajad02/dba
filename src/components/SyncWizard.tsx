@@ -698,7 +698,7 @@ export const SyncWizard: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
                           {t.status}
                         </Badge>
                         <span className="font-mono text-[11px] text-[var(--text-muted)] tabular-nums">
-                          {t.ddlStatements.length} DDL
+                          {t.ddlStatements.length} SQL
                         </span>
                       </div>
                       {isOpen &&
@@ -766,7 +766,7 @@ export const SyncWizard: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
           {/* Right: Generated Migration DDL Script */}
           <div className="flex min-h-0 flex-col overflow-hidden">
             <CodePreview
-              title="Migration DDL Preview"
+              title="Migration SQL Preview"
               language="sql"
               code={
                 activeStatements.length > 0

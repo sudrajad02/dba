@@ -259,7 +259,7 @@ export const ObjectsBrowser: React.FC = () => {
     if (conn.engine === "mongodb") {
       openTab({
         kind: "mongo_query",
-        title: `MQL — ${browserContext.database}`,
+        title: `Query — ${browserContext.database}`,
         connectionId: conn.id,
         database: browserContext.database,
         mongoMode: "mql",
@@ -867,7 +867,7 @@ export const ObjectsBrowser: React.FC = () => {
           await navigator.clipboard.writeText(ddl);
           addLog(
             "success",
-            `Copied DDL for ${targets[0].kind} "${targets[0].name}"`,
+            `Copied SQL for ${targets[0].kind} "${targets[0].name}"`,
             undefined,
             true
           );
@@ -875,7 +875,7 @@ export const ObjectsBrowser: React.FC = () => {
         return;
       }
 
-      await runActivity(`Fetching DDL for ${targets.length} objects...`, async () => {
+      await runActivity(`Fetching SQL for ${targets.length} objects...`, async () => {
         const chunks: string[] = [];
         const errors: string[] = [];
         for (const obj of targets) {
@@ -893,13 +893,13 @@ export const ObjectsBrowser: React.FC = () => {
           addLog(
             errors.length > 0 ? "warn" : "success",
             errors.length > 0
-              ? `Copied DDL for ${chunks.length}/${targets.length} objects (${errors.length} failed)`
-              : `Copied DDL for ${chunks.length} objects`,
+              ? `Copied SQL for ${chunks.length}/${targets.length} objects (${errors.length} failed)`
+              : `Copied SQL for ${chunks.length} objects`,
             errors.length > 0 ? errors.join("\n") : undefined,
             true
           );
         } else {
-          addLog("error", `Failed to copy DDL: ${errors[0] ?? "No DDL returned"}`);
+          addLog("error", `Failed to copy SQL: ${errors[0] ?? "No SQL returned"}`);
         }
       });
     } catch (err) {
@@ -933,8 +933,12 @@ export const ObjectsBrowser: React.FC = () => {
   useEffect(() => {
     if (activeTabId !== "objects") return;
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
       if (queryModal || promptModal) return;
-      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === "f") {
+      const mod = e.ctrlKey || e.metaKey;
+      const lowerKey = e.key.toLowerCase();
+
+      if (mod && !e.shiftKey && !e.altKey && lowerKey === "f") {
         e.preventDefault();
         searchInputRef.current?.focus();
         searchInputRef.current?.select();
@@ -945,25 +949,114 @@ export const ObjectsBrowser: React.FC = () => {
         target &&
         (target.tagName === "INPUT" ||
           target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
           target.isContentEditable)
       ) {
         return;
       }
-      if (
-        (e.key === "F5" || ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "r")) &&
-        conn &&
-        browserContext.database
-      ) {
+      if ((e.key === "F5" || (mod && !e.shiftKey && lowerKey === "r")) && conn && browserContext.database) {
         e.preventDefault();
         handleRefresh();
         return;
       }
+
+      // Navicat-style Ctrl+N -> New Object for active category
+      if (mod && !e.shiftKey && !e.altKey && lowerKey === "n" && conn && browserContext.database) {
+        e.preventDefault();
+        const cat = browserContext.category;
+        if (cat === "query") {
+          openNewQuery();
+        } else if (cat === "view" && conn.engine !== "mongodb") {
+          openNewObjectScript("view");
+        } else if (cat === "function") {
+          openNewObjectScript("function");
+        } else if (cat === "trigger") {
+          openNewObjectScript("trigger");
+        } else {
+          openNewTable();
+        }
+        return;
+      }
+
+      // Saved Queries category shortcuts (Ctrl+O / Enter, F2 Rename, Ctrl+Shift+D Duplicate, Del Delete)
+      if (browserContext.category === "query") {
+        if (selectedSavedQuery) {
+          if ((mod && !e.shiftKey && !e.altKey && lowerKey === "o") || e.key === "Enter") {
+            e.preventDefault();
+            handleOpenSavedQuery(selectedSavedQuery);
+            return;
+          }
+          if (e.key === "F2" && !mod && !e.altKey && !e.shiftKey) {
+            e.preventDefault();
+            setQueryModal({ mode: "rename", query: selectedSavedQuery });
+            return;
+          }
+          if (mod && e.shiftKey && !e.altKey && lowerKey === "d") {
+            e.preventDefault();
+            setQueryModal({ mode: "duplicate", query: selectedSavedQuery });
+            return;
+          }
+          if (e.key === "Delete" && !mod && !e.altKey && !e.shiftKey) {
+            e.preventDefault();
+            handleDeleteSavedQuery(selectedSavedQuery);
+            return;
+          }
+        }
+        return;
+      }
+
+      // Navicat-style Ctrl+D -> Design / Open Object Structure
+      if (mod && !e.shiftKey && !e.altKey && lowerKey === "d" && selectedObj) {
+        e.preventDefault();
+        void handleDesignObject(selectedObj);
+        return;
+      }
+
+      // Navicat-style Ctrl+O -> Open Selected Object
+      if (mod && !e.shiftKey && !e.altKey && lowerKey === "o" && selectedObj) {
+        e.preventDefault();
+        void handleOpenObject(selectedObj);
+        return;
+      }
+
+      // Ctrl+Shift+D -> Duplicate Selected Table / Collection
       if (
-        (e.ctrlKey || e.metaKey) &&
-        e.key.toLowerCase() === "a" &&
-        objects.length > 0 &&
-        browserContext.category !== "query"
+        mod &&
+        e.shiftKey &&
+        !e.altKey &&
+        lowerKey === "d" &&
+        selectedObj &&
+        selectedObjects.length === 1 &&
+        (selectedObj.kind === "table" || conn?.engine === "mongodb")
       ) {
+        e.preventDefault();
+        setPromptModal({ mode: "duplicate_table", tableName: selectedObj.name });
+        return;
+      }
+
+      // F2 -> Rename Selected Table / Collection
+      if (
+        e.key === "F2" &&
+        !mod &&
+        !e.altKey &&
+        !e.shiftKey &&
+        selectedObj &&
+        selectedObjects.length === 1 &&
+        (selectedObj.kind === "table" || conn?.engine === "mongodb")
+      ) {
+        e.preventDefault();
+        setPromptModal({ mode: "rename_table", tableName: selectedObj.name });
+        return;
+      }
+
+      // Delete -> Drop Selected Object(s) (opens Safety Confirmation Modal)
+      if (e.key === "Delete" && !mod && !e.altKey && !e.shiftKey && selectedObjects.length > 0) {
+        e.preventDefault();
+        handleDeleteObjects(selectedObjects);
+        return;
+      }
+
+      if (mod && !e.shiftKey && lowerKey === "a" && objects.length > 0) {
         e.preventDefault();
         setSelectedKeys(new Set(objects.map((o) => objSelectionKey(o))));
         if (!activeKey && objects[0]) {
@@ -980,24 +1073,18 @@ export const ObjectsBrowser: React.FC = () => {
         setAnchorKey(null);
         return;
       }
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "c" && selectedObjects.length > 0) {
+      if (mod && !e.shiftKey && lowerKey === "c" && selectedObjects.length > 0) {
         e.preventDefault();
         handleCopyObjects(selectedObjects);
         return;
       }
-      if (
-        (e.ctrlKey || e.metaKey) &&
-        e.key.toLowerCase() === "v" &&
-        copiedObject &&
-        conn &&
-        browserContext.database
-      ) {
+      if (mod && !e.shiftKey && lowerKey === "v" && copiedObject && conn && browserContext.database) {
         e.preventDefault();
         handlePasteObject();
         return;
       }
 
-      if (objects.length === 0 || browserContext.category === "query") return;
+      if (objects.length === 0) return;
 
       const currentIdx = activeKey
         ? objects.findIndex((o) => objSelectionKey(o) === activeKey)
@@ -1050,6 +1137,7 @@ export const ObjectsBrowser: React.FC = () => {
     anchorKey,
     selectedObjects,
     selectedObj,
+    selectedSavedQuery,
     copiedObject,
     conn?.id,
     browserContext.database,
@@ -1402,6 +1490,7 @@ export const ObjectsBrowser: React.FC = () => {
                 <button
                   disabled={!selectedObj}
                   onClick={() => selectedObj && handleOpenObject(selectedObj)}
+                  title="Open Object (Ctrl+O / Enter)"
                   className="h-7 px-2.5 rounded hover:bg-[var(--surface-hover)] disabled:opacity-35 flex items-center gap-1.5 font-medium cursor-pointer"
                 >
                   <FolderOpen className="w-3.5 h-3.5 text-sky-400" /> Open
@@ -1419,6 +1508,7 @@ export const ObjectsBrowser: React.FC = () => {
               <button
                 disabled={!selectedObj}
                 onClick={() => selectedObj && handleDesignObject(selectedObj)}
+                title="Design Object Structure (Ctrl+D)"
                 className="h-7 px-2.5 rounded hover:bg-[var(--surface-hover)] disabled:opacity-35 flex items-center gap-1.5 font-medium cursor-pointer"
               >
                 <Wrench className="w-3.5 h-3.5 text-amber-400" />
@@ -1428,6 +1518,7 @@ export const ObjectsBrowser: React.FC = () => {
               {(cat === "table" || cat === "all") && (
                 <button
                   onClick={openNewTable}
+                  title={conn.engine === "mongodb" ? "New Collection (Ctrl+N)" : "New Table (Ctrl+N)"}
                   className="h-7 px-2.5 rounded hover:bg-[var(--surface-hover)] flex items-center gap-1.5 font-medium cursor-pointer"
                 >
                   <Plus className="w-3.5 h-3.5 text-emerald-400" />
@@ -1437,6 +1528,7 @@ export const ObjectsBrowser: React.FC = () => {
               {cat === "view" && conn.engine !== "mongodb" && (
                 <button
                   onClick={() => openNewObjectScript("view")}
+                  title="New View (Ctrl+N)"
                   className="h-7 px-2.5 rounded hover:bg-[var(--surface-hover)] flex items-center gap-1.5 font-medium cursor-pointer"
                 >
                   <Plus className="w-3.5 h-3.5 text-purple-400" /> New View
@@ -1446,6 +1538,7 @@ export const ObjectsBrowser: React.FC = () => {
                 <>
                   <button
                     onClick={() => openNewObjectScript("function")}
+                    title="New Function (Ctrl+N)"
                     className="h-7 px-2.5 rounded hover:bg-[var(--surface-hover)] flex items-center gap-1.5 font-medium cursor-pointer"
                   >
                     <Plus className="w-3.5 h-3.5 text-amber-400" /> New Function
@@ -1461,6 +1554,7 @@ export const ObjectsBrowser: React.FC = () => {
               {cat === "trigger" && (
                 <button
                   onClick={() => openNewObjectScript("trigger")}
+                  title="New Trigger (Ctrl+N)"
                   className="h-7 px-2.5 rounded hover:bg-[var(--surface-hover)] flex items-center gap-1.5 font-medium cursor-pointer"
                 >
                   <Plus className="w-3.5 h-3.5 text-orange-400" /> New Trigger
@@ -1505,8 +1599,8 @@ export const ObjectsBrowser: React.FC = () => {
                 >
                   <Copy className="w-3.5 h-3.5" />
                   {selectedObjects.length > 1
-                    ? `Copy DDL (${selectedObjects.length})`
-                    : "Copy DDL"}
+                    ? `Copy SQL (${selectedObjects.length})`
+                    : "Copy SQL"}
                 </button>
               )}
               <button
@@ -2140,7 +2234,7 @@ export const ObjectsBrowser: React.FC = () => {
                       }}
                       className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-[var(--surface-hover)] cursor-pointer"
                     >
-                      <Copy className="w-3.5 h-3.5" /> Copy {multiTargets.length} DDLs
+                      <Copy className="w-3.5 h-3.5" /> Copy SQL ({multiTargets.length})
                     </button>
                   )}
                   <div className="my-1 border-t border-[var(--border-subtle)]" />
@@ -2422,7 +2516,7 @@ export const ObjectsBrowser: React.FC = () => {
                     }}
                     className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-[var(--surface-hover)] cursor-pointer"
                   >
-                    <Copy className="w-3.5 h-3.5" /> Copy DDL
+                    <Copy className="w-3.5 h-3.5" /> Copy SQL
                   </button>
                 )}
                 <div className="my-1 border-t border-[var(--border-subtle)]" />

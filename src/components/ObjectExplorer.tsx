@@ -477,7 +477,7 @@ export const ObjectExplorer: React.FC = () => {
     if (conn.engine === "mongodb") {
       openTab({
         kind: "mongo_query",
-        title: `MQL — ${database ?? conn.name}`,
+        title: `Query — ${database ?? conn.name}`,
         connectionId: conn.id,
         database: database ?? conn.database ?? undefined,
         mongoMode: "mql",
@@ -644,7 +644,7 @@ export const ObjectExplorer: React.FC = () => {
         sql: ddl,
       });
     } catch (err) {
-      addLog("error", `Failed to load DDL: ${formatApiError(err)}`);
+      addLog("error", `Failed to load SQL: ${formatApiError(err)}`);
     }
   };
 
@@ -918,7 +918,7 @@ export const ObjectExplorer: React.FC = () => {
     sc: string | undefined,
     targets: DatabaseObject[]
   ) => {
-    await runActivity(`Fetching DDL for ${targets.length} objects...`, async () => {
+    await runActivity(`Fetching SQL for ${targets.length} objects...`, async () => {
       const chunks: string[] = [];
       const errors: string[] = [];
       for (const obj of targets) {
@@ -943,13 +943,13 @@ export const ObjectExplorer: React.FC = () => {
         addLog(
           errors.length > 0 ? "warn" : "success",
           errors.length > 0
-            ? `Copied DDL for ${chunks.length}/${targets.length} objects (${errors.length} failed)`
-            : `Copied DDL for ${chunks.length} objects`,
+            ? `Copied SQL for ${chunks.length}/${targets.length} objects (${errors.length} failed)`
+            : `Copied SQL for ${chunks.length} objects`,
           errors.length > 0 ? errors.join("\n") : undefined,
           true
         );
       } else {
-        addLog("error", `Failed to copy DDL: ${errors[0] ?? "No DDL returned"}`);
+        addLog("error", `Failed to copy SQL: ${errors[0] ?? "No SQL returned"}`);
       }
     });
   };
@@ -1021,10 +1021,10 @@ export const ObjectExplorer: React.FC = () => {
       }
       if (ddl) {
         await navigator.clipboard.writeText(ddl);
-        addLog("success", `Copied DDL for ${obj.kind} "${obj.name}" to clipboard`, undefined, true);
+        addLog("success", `Copied SQL for ${obj.kind} "${obj.name}" to clipboard`, undefined, true);
       }
     } catch (err) {
-      addLog("error", `Copy DDL failed: ${formatApiError(err)}`);
+      addLog("error", `Copy SQL failed: ${formatApiError(err)}`);
     }
   };
 
@@ -1762,38 +1762,179 @@ export const ObjectExplorer: React.FC = () => {
         tabIndex={0}
         className="flex-1 overflow-y-auto p-1.5 space-y-3 outline-none"
         onKeyDown={(e) => {
+          const target = e.target as HTMLElement | null;
+          if (
+            target &&
+            (target.tagName === "INPUT" ||
+              target.tagName === "TEXTAREA" ||
+              target.tagName === "SELECT" ||
+              target.isContentEditable)
+          ) {
+            return;
+          }
+
           if (e.key === "Escape" && selectedObjKeys.size > 0) {
             e.preventDefault();
+            e.stopPropagation();
             setSelectedObjKeys(new Set());
             setAnchorObjKey(null);
             return;
           }
-          if (
-            (e.ctrlKey || e.metaKey) &&
-            e.key.toLowerCase() === "c" &&
-            selectedObjScope &&
-            selectedObjKeys.size > 0
-          ) {
-            const scopeObjects = objectsByKey[selectedObjScope.objKey] ?? [];
-            const targets = scopeObjects.filter((o) =>
-              selectedObjKeys.has(`obj:${selectedObjScope.objKey}:${o.kind}:${o.name}`)
-            );
-            if (targets.length > 0) {
-              e.preventDefault();
-              const payload = {
-                connectionId: selectedObjScope.connectionId,
+
+          const mod = e.ctrlKey || e.metaKey;
+          const lowerKey = e.key.toLowerCase();
+
+          if (!selectedObjScope) return;
+          const scopeConn = connections.find((c) => c.id === selectedObjScope.connectionId);
+          if (!scopeConn) return;
+          const scopeObjects = objectsByKey[selectedObjScope.objKey] ?? [];
+          const selectedTargets = scopeObjects.filter((o) =>
+            selectedObjKeys.has(`obj:${selectedObjScope.objKey}:${o.kind}:${o.name}`)
+          );
+          const primaryTarget =
+            selectedTargets.find(
+              (o) => `obj:${selectedObjScope.objKey}:${o.kind}:${o.name}` === selectedNodeKey
+            ) ?? selectedTargets[0];
+          const scopeSchema =
+            scopeConn.engine === "postgres" || scopeConn.engine === "mssql"
+              ? selectedObjScope.schema
+              : undefined;
+
+          // Navicat-style Ctrl+D -> Design / Open Object Structure
+          if (mod && !e.shiftKey && !e.altKey && lowerKey === "d" && primaryTarget) {
+            e.preventDefault();
+            e.stopPropagation();
+            if (scopeConn.engine === "mongodb") {
+              openTab({
+                kind: "mongo_designer",
+                title: `Design: ${primaryTarget.name}`,
+                connectionId: scopeConn.id,
                 database: selectedObjScope.database,
-                schema: selectedObjScope.schema,
-                objects: targets,
-              };
-              setCopiedObject(payload);
-              addLog(
-                "info",
-                `Copied ${formatCopiedObjectsLabel(payload)} — paste into any target database`,
-                undefined,
-                true
+                collection: primaryTarget.name,
+              });
+            } else if (primaryTarget.kind === "table") {
+              openTab({
+                kind: "designer",
+                title: `Design: ${primaryTarget.name}`,
+                connectionId: scopeConn.id,
+                database: selectedObjScope.database,
+                schema: scopeSchema,
+                table: primaryTarget.name,
+                isNewTable: false,
+              });
+            } else {
+              void openObjectDdlInEditor(
+                scopeConn,
+                selectedObjScope.database,
+                scopeSchema,
+                primaryTarget
               );
             }
+            return;
+          }
+
+          // Navicat-style Ctrl+O / Enter -> Open Selected Object
+          if (
+            ((mod && !e.shiftKey && !e.altKey && lowerKey === "o") ||
+              (e.key === "Enter" && !mod && !e.altKey && !e.shiftKey)) &&
+            primaryTarget &&
+            selectedTargets.length === 1
+          ) {
+            e.preventDefault();
+            e.stopPropagation();
+            void handleOpenObject(
+              scopeConn,
+              selectedObjScope.database,
+              scopeSchema,
+              primaryTarget
+            );
+            return;
+          }
+
+          // Navicat-style Ctrl+N -> New Table / Collection in selected DB scope
+          if (mod && !e.shiftKey && !e.altKey && lowerKey === "n") {
+            e.preventDefault();
+            e.stopPropagation();
+            openNewTableDesigner(scopeConn, selectedObjScope.database, scopeSchema);
+            return;
+          }
+
+          // F2 -> Rename Selected Table / Collection
+          if (
+            e.key === "F2" &&
+            !mod &&
+            !e.altKey &&
+            !e.shiftKey &&
+            primaryTarget &&
+            selectedTargets.length === 1 &&
+            (primaryTarget.kind === "table" || scopeConn.engine === "mongodb")
+          ) {
+            e.preventDefault();
+            e.stopPropagation();
+            setPromptModal({
+              mode: "rename_table",
+              connection: scopeConn,
+              database: selectedObjScope.database,
+              schema: scopeSchema,
+              tableName: primaryTarget.name,
+            });
+            return;
+          }
+
+          // Delete -> Drop Selected Object(s) (opens Safety Confirmation Modal)
+          if (e.key === "Delete" && !mod && !e.altKey && !e.shiftKey && selectedTargets.length > 0) {
+            e.preventDefault();
+            e.stopPropagation();
+            if (selectedTargets.length > 1) {
+              handleDropMultipleObjects(
+                scopeConn,
+                selectedObjScope.database,
+                scopeSchema,
+                selectedTargets
+              );
+            } else {
+              handleDropObject(
+                scopeConn,
+                selectedObjScope.database,
+                scopeSchema,
+                selectedTargets[0]
+              );
+            }
+            return;
+          }
+
+          // F5 / Ctrl+R -> Refresh selected scope objects
+          if (e.key === "F5" || (mod && !e.shiftKey && !e.altKey && lowerKey === "r")) {
+            e.preventDefault();
+            e.stopPropagation();
+            void loadObjects(scopeConn.id, selectedObjScope.database, selectedObjScope.schema);
+            return;
+          }
+
+          // Ctrl+V -> Paste copied object(s) into selected scope
+          if (mod && !e.shiftKey && !e.altKey && lowerKey === "v" && copiedObject) {
+            e.preventDefault();
+            e.stopPropagation();
+            void pasteCopiedObject(scopeConn.id, selectedObjScope.database, selectedObjScope.schema);
+            return;
+          }
+
+          if (mod && !e.shiftKey && lowerKey === "c" && selectedTargets.length > 0) {
+            e.preventDefault();
+            e.stopPropagation();
+            const payload = {
+              connectionId: selectedObjScope.connectionId,
+              database: selectedObjScope.database,
+              schema: selectedObjScope.schema,
+              objects: selectedTargets,
+            };
+            setCopiedObject(payload);
+            addLog(
+              "info",
+              `Copied ${formatCopiedObjectsLabel(payload)} — paste into any target database`,
+              undefined,
+              true
+            );
           }
         }}
         onContextMenu={(e) => {
@@ -2357,7 +2498,7 @@ export const ObjectExplorer: React.FC = () => {
                       className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-[var(--surface-hover)] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
                     >
                       <FileCode2 className="w-3.5 h-3.5 text-indigo-400" />{" "}
-                      {ctxConn.engine === "mongodb" ? "New MQL Query" : "New Query"}
+                      New Query
                     </button>
                     <button
                       disabled={!isConnected}
@@ -2981,7 +3122,7 @@ export const ObjectExplorer: React.FC = () => {
                       }}
                       className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-[var(--surface-hover)] cursor-pointer"
                     >
-                      <Copy className="w-3.5 h-3.5" /> Copy {multiTargets.length} DDLs
+                      <Copy className="w-3.5 h-3.5" /> Copy SQL ({multiTargets.length})
                     </button>
                   )}
                   <div className="my-1 border-t border-[var(--border-subtle)]" />
@@ -3298,7 +3439,7 @@ export const ObjectExplorer: React.FC = () => {
                     }}
                     className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-[var(--surface-hover)] cursor-pointer"
                   >
-                    <FileCode2 className="w-3.5 h-3.5 text-sky-400" /> View DDL
+                    <FileCode2 className="w-3.5 h-3.5 text-sky-400" /> View SQL
                   </button>
                 )}
 
@@ -3353,7 +3494,7 @@ export const ObjectExplorer: React.FC = () => {
                     }}
                     className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-[var(--surface-hover)] cursor-pointer"
                   >
-                    <Copy className="w-3.5 h-3.5" /> Copy DDL
+                    <Copy className="w-3.5 h-3.5" /> Copy SQL
                   </button>
                 )}
                 <div className="my-1 border-t border-[var(--border-subtle)]" />
@@ -3580,7 +3721,7 @@ export const ObjectExplorer: React.FC = () => {
                 {createDbModal.connection.engine !== "mongodb" &&
                   createDbModal.name.trim() && (
                     <CodePreview
-                      title="DDL Preview"
+                      title="SQL Preview"
                       language="sql"
                       maxHeightClassName="max-h-28"
                       code={

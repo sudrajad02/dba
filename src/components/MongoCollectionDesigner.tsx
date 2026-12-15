@@ -17,7 +17,7 @@ import { useWorkbenchStore, type WorkbenchTab } from "../store/useWorkbenchStore
 import type { MongoCollectionMetadata } from "../types/dba";
 
 export const MongoCollectionDesigner: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
-  const { connections, openSafetyModal, addLog } = useWorkbenchStore();
+  const { connections, activeTabId, openTab, openSafetyModal, addLog } = useWorkbenchStore();
   const conn = connections.find((c) => c.id === tab.connectionId);
   const database = tab.database ?? conn?.database ?? "admin";
   const collection = tab.collection ?? tab.table ?? "";
@@ -64,6 +64,43 @@ export const MongoCollectionDesigner: React.FC<{ tab: WorkbenchTab }> = ({ tab }
   useEffect(() => {
     loadMeta();
   }, [loadMeta]);
+
+  useEffect(() => {
+    if (activeTabId !== tab.id) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
+      const mod = e.ctrlKey || e.metaKey;
+      const lowerKey = e.key.toLowerCase();
+
+      if (mod && !e.shiftKey && !e.altKey && lowerKey === "o" && tab.connectionId && collection) {
+        e.preventDefault();
+        openTab({
+          kind: "mongo_collection",
+          title: collection,
+          connectionId: tab.connectionId,
+          database,
+          collection,
+        });
+        return;
+      }
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (e.key === "F5" || (mod && !e.shiftKey && !e.altKey && lowerKey === "r")) {
+        e.preventDefault();
+        void loadMeta();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [activeTabId, tab.id, tab.connectionId, database, collection, openTab, loadMeta]);
 
   const executeCreateIndex = async (confirmedProduction = false) => {
     if (!tab.connectionId || !collection) return;

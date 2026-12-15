@@ -166,7 +166,7 @@ export const CommandPalette: React.FC = () => {
             {
               id: "act:structure-sync",
               label: "Structure & Data Synchronization",
-              subtitle: "Schema diff + DDL migration generator & streaming row-hash data sync",
+              subtitle: "Schema diff, SQL migration generator & streaming data sync",
               kind: "action" as const,
               run: () =>
                 openTab({

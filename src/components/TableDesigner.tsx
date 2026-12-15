@@ -5,6 +5,7 @@ import {
   Check,
   Code2,
   ListPlus,
+  Loader2,
   Plus,
   SlidersHorizontal,
   Trash2,
@@ -111,8 +112,16 @@ function mapMetaToColumns(meta: TableMetadata): TableDesignColumn[] {
 }
 
 export const TableDesigner: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
-  const { connections, activeTabId, loadObjects, openSafetyModal, addLog, updateTab } =
-    useWorkbenchStore();
+  const {
+    connections,
+    activeTabId,
+    loadObjects,
+    openTab,
+    openSafetyModal,
+    addLog,
+    runActivity,
+    updateTab,
+  } = useWorkbenchStore();
   const conn = connections.find((c) => c.id === tab.connectionId);
   const engine = conn?.engine ?? "postgres";
   const typeList =
@@ -310,34 +319,36 @@ export const TableDesigner: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
     setError(null);
     setApplying(true);
     try {
-      await api.executeDdl(tab.connectionId, ddlPreview, tab.database, confirmed);
-      addLog("success", `Applied DDL for table "${tableName}"`);
+      await runActivity(`Applying changes for table "${tableName}"...`, async () => {
+        await api.executeDdl(tab.connectionId!, ddlPreview, tab.database, confirmed);
+        addLog("success", `Applied changes for table "${tableName}"`, undefined, true);
 
-      // Auto-switch isNewTable -> false after create & update tab title/table
-      if (isNewTable) {
-        setIsNewTable(false);
-        updateTab(tab.id, {
-          isNewTable: false,
-          table: tableName,
-          title: `Design: ${tableName}`,
-          dirty: false,
-        });
-      } else if (tab.table !== tableName) {
-        updateTab(tab.id, {
-          table: tableName,
-          title: `Design: ${tableName}`,
-          dirty: false,
-        });
-      } else {
-        updateTab(tab.id, { dirty: false });
-      }
+        // Auto-switch isNewTable -> false after create & update tab title/table
+        if (isNewTable) {
+          setIsNewTable(false);
+          updateTab(tab.id, {
+            isNewTable: false,
+            table: tableName,
+            title: `Design: ${tableName}`,
+            dirty: false,
+          });
+        } else if (tab.table !== tableName) {
+          updateTab(tab.id, {
+            table: tableName,
+            title: `Design: ${tableName}`,
+            dirty: false,
+          });
+        } else {
+          updateTab(tab.id, { dirty: false });
+        }
 
-      // Reload fresh originalMeta snapshot from DB so subsequent edits diff cleanly
-      await loadExistingMetadata(tableName);
+        // Reload fresh originalMeta snapshot from DB so subsequent edits diff cleanly
+        await loadExistingMetadata(tableName);
 
-      if (tab.database) {
-        await loadObjects(tab.connectionId, tab.database, tab.schema ?? tab.database);
-      }
+        if (tab.database) {
+          await loadObjects(tab.connectionId!, tab.database, tab.schema ?? tab.database);
+        }
+      });
     } catch (err) {
       setError(formatApiError(err));
     } finally {
@@ -349,8 +360,8 @@ export const TableDesigner: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
     if (!hasApplicableChanges || applying) return;
     if (conn?.environment === "production") {
       openSafetyModal({
-        title: `Apply Table DDL (${tableName})`,
-        warnings: [`Executing DDL on PRODUCTION connection "${conn.name}".`],
+        title: `Apply Table Changes (${tableName})`,
+        warnings: [`Executing structure changes on PRODUCTION connection "${conn.name}".`],
         sqlPreview: ddlPreview,
         onConfirm: () => executeApply(true),
       });
@@ -359,15 +370,33 @@ export const TableDesigner: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
     }
   };
 
-  // Keyboard shortcuts: Ctrl+S (Apply DDL) & F5/Ctrl+R (Reload existing table metadata)
+  // Keyboard shortcuts: Ctrl+S (Apply DDL), Ctrl+O (Open Table Data), Ctrl+N (Add Field) & F5/Ctrl+R (Reload metadata)
   const applyRef = React.useRef(handleApply);
   applyRef.current = handleApply;
+  const addFieldRef = React.useRef(handleAddField);
+  addFieldRef.current = handleAddField;
   useEffect(() => {
     if (activeTabId !== tab.id) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === "s") {
+      if (e.defaultPrevented) return;
+      const mod = e.ctrlKey || e.metaKey;
+      const lowerKey = e.key.toLowerCase();
+
+      if (mod && !e.shiftKey && !e.altKey && lowerKey === "s") {
         e.preventDefault();
         applyRef.current();
+        return;
+      }
+      if (mod && !e.shiftKey && !e.altKey && lowerKey === "o" && !isNewTable && tab.table) {
+        e.preventDefault();
+        openTab({
+          kind: "table",
+          title: tab.table,
+          connectionId: tab.connectionId,
+          database: tab.database,
+          schema: tab.schema,
+          table: tab.table,
+        });
         return;
       }
       const target = e.target as HTMLElement | null;
@@ -380,11 +409,12 @@ export const TableDesigner: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
       ) {
         return;
       }
-      if (
-        !isNewTable &&
-        tab.table &&
-        (e.key === "F5" || ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "r"))
-      ) {
+      if (mod && !e.shiftKey && !e.altKey && lowerKey === "n" && section === "columns") {
+        e.preventDefault();
+        addFieldRef.current();
+        return;
+      }
+      if (!isNewTable && tab.table && (e.key === "F5" || (mod && !e.shiftKey && lowerKey === "r"))) {
         e.preventDefault();
         loadExistingMetadata(tab.table);
       }
@@ -399,7 +429,18 @@ export const TableDesigner: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("dba:menu-action", onMenuAction);
     };
-  }, [activeTabId, tab.id, tab.table, isNewTable, loadExistingMetadata]);
+  }, [
+    activeTabId,
+    tab.id,
+    tab.table,
+    tab.connectionId,
+    tab.database,
+    tab.schema,
+    isNewTable,
+    section,
+    openTab,
+    loadExistingMetadata,
+  ]);
 
   const selectedCol =
     selectedColIdx !== null && selectedColIdx >= 0 && selectedColIdx < columns.length
@@ -444,10 +485,24 @@ export const TableDesigner: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
           disabled={!hasApplicableChanges || applying}
           className="h-7 px-3.5 rounded bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 disabled:cursor-not-allowed text-white font-medium flex items-center gap-1.5 cursor-pointer"
         >
-          <Check className="w-3.5 h-3.5" />
-          {applying ? "Applying..." : "Apply DDL"}
+          {applying ? (
+            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+          ) : (
+            <Check className="w-3.5 h-3.5" />
+          )}
+          {applying ? "Saving..." : "Save"}
         </button>
       </div>
+
+      {applying && (
+        <div
+          role="progressbar"
+          aria-label="Applying table changes"
+          className="h-[2px] w-full overflow-hidden bg-[var(--accent-subtle)] shrink-0"
+        >
+          <div className="h-full bg-[var(--accent)] dba-activity-bar" />
+        </div>
+      )}
 
       {error && (
         <div className="px-3 py-2 bg-red-500/10 border-b border-red-500/30 text-red-400 font-mono shrink-0">
@@ -982,7 +1037,7 @@ export const TableDesigner: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
       <div className="h-44 border-t border-[var(--border-subtle)] bg-[var(--surface-code)] flex flex-col shrink-0">
         <div className="px-3 py-1.5 border-b border-[var(--border-subtle)] bg-[var(--surface-panel)] text-xs font-semibold text-[var(--text-secondary)] flex items-center gap-1.5">
           <Code2 className="w-3.5 h-3.5 text-[var(--accent-text)]" />
-          Live DDL Preview ({engine.toUpperCase()})
+          SQL Preview ({engine.toUpperCase()})
         </div>
         <pre className="flex-1 p-3 overflow-auto font-mono text-xs text-[var(--text-primary)] whitespace-pre-wrap">
           {ddlPreview}

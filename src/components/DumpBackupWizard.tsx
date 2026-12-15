@@ -971,7 +971,7 @@ export const DumpBackupWizard: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
                       disabled={dumpRunning}
                       onCheckedChange={(v) => setIncludeStructure(v === true)}
                     />
-                    <span>Include Structure (DDL)</span>
+                    <span>Include Structure</span>
                   </label>
                   <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--text-primary)]">
                     <Checkbox

@@ -1170,7 +1170,7 @@ export const ConnectionModal: React.FC = () => {
                     <div className="text-[11px] text-[var(--text-muted)]">
                       {engine === "redis"
                         ? "Blocks all Redis write, TTL, rename, delete, flush, and admin commands"
-                        : "Blocks all INSERT, UPDATE, DELETE, and DDL statements"}
+                        : "Blocks all write, delete, and structure changes"}
                     </div>
                   </div>
                 </div>

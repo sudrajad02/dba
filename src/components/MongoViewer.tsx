@@ -1,5 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
   Braces,
   ChevronDown,
   ChevronLeft,
@@ -9,6 +12,7 @@ import {
   Edit3,
   Layers,
   ListTree,
+  Loader2,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -154,6 +158,7 @@ export const MongoViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
     openSafetyModal,
     setInspectedCell,
     addLog,
+    runActivity,
   } = useWorkbenchStore();
 
   const mongoConnections = useMemo(
@@ -180,6 +185,9 @@ export const MongoViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
   const [totalCount, setTotalCount] = useState(0);
   const [executionMs, setExecutionMs] = useState(0);
   const [loading, setLoading] = useState(false);
+  const [applying, setApplying] = useState(false);
+  const [sortingColumn, setSortingColumn] = useState<string | null>(null);
+  const [loadingLabel, setLoadingLabel] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const [viewMode, setViewMode] = useState<"tree" | "json" | "table">("tree");
@@ -210,36 +218,122 @@ export const MongoViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
     colIdx: number;
   } | null>(null);
   const tableScrollRef = useRef<HTMLDivElement>(null);
+  const applyingRef = useRef(false);
+  const fetchSeqRef = useRef(0);
+  const fetchActionRef = useRef<{
+    kind: "sort";
+    column: string;
+    direction: "ASC" | "DESC" | null;
+  } | null>(null);
 
-  const fetchDocs = useCallback(async () => {
-    if (!tab.connectionId || !collection) return;
-    setLoading(true);
-    setError(null);
+  const parsedSort = useMemo((): { column: string; direction: "ASC" | "DESC" } | null => {
+    const raw = appliedSort.trim();
+    if (!raw) return null;
     try {
-      const res = await api.mongoFetchDocuments({
-        connectionId: tab.connectionId,
-        database,
-        collection,
-        filterJson: appliedFilter.trim() || "{}",
-        sortJson: appliedSort.trim() || null,
-        projectionJson: null,
-        page,
-        pageSize,
-      });
-      setDocs(res.documents);
-      setTotalCount(res.totalCount);
-      setExecutionMs(res.executionMs);
-      setStagedInserts([]);
-      setStagedUpdates({});
-      setStagedDeletes(new Set());
-    } catch (err) {
-      const msg = formatApiError(err);
-      setError(msg);
-      addLog("error", `Fetch ${collection} failed: ${msg}`);
-    } finally {
-      setLoading(false);
+      const obj = JSON.parse(raw);
+      if (obj && typeof obj === "object" && !Array.isArray(obj)) {
+        const entries = Object.entries(obj as Record<string, unknown>);
+        if (entries.length > 0) {
+          const [col, dir] = entries[0];
+          if (dir === 1 || dir === "asc" || dir === "ASC") return { column: col, direction: "ASC" };
+          if (dir === -1 || dir === "desc" || dir === "DESC") return { column: col, direction: "DESC" };
+        }
+      }
+    } catch {
+      // ignore invalid JSON while typing
     }
-  }, [tab.connectionId, database, collection, appliedFilter, appliedSort, page, pageSize, addLog]);
+    return null;
+  }, [appliedSort]);
+
+  const fetchDocs = useCallback(
+    async (opts?: { silentActivity?: boolean }) => {
+      if (!tab.connectionId || !collection) return;
+      const seq = ++fetchSeqRef.current;
+      const pendingAction = fetchActionRef.current;
+      const activityLabel =
+        !opts?.silentActivity && pendingAction?.kind === "sort"
+          ? pendingAction.direction
+            ? `Sorting ${collection} by ${pendingAction.column} ${pendingAction.direction}...`
+            : `Clearing sort on ${collection}...`
+          : null;
+
+      setLoading(true);
+      setError(null);
+
+      const runFetch = async () => {
+        const res = await api.mongoFetchDocuments({
+          connectionId: tab.connectionId!,
+          database,
+          collection,
+          filterJson: appliedFilter.trim() || "{}",
+          sortJson: appliedSort.trim() || null,
+          projectionJson: null,
+          page,
+          pageSize,
+        });
+        if (seq !== fetchSeqRef.current) return;
+        setDocs(res.documents);
+        setTotalCount(res.totalCount);
+        setExecutionMs(res.executionMs);
+        setStagedInserts([]);
+        setStagedUpdates({});
+        setStagedDeletes(new Set());
+      };
+
+      try {
+        if (activityLabel) {
+          await runActivity(activityLabel, runFetch);
+        } else {
+          await runFetch();
+        }
+      } catch (err) {
+        if (seq !== fetchSeqRef.current) return;
+        const msg = formatApiError(err);
+        setError(msg);
+        addLog("error", `Fetch ${collection} failed: ${msg}`);
+      } finally {
+        if (seq === fetchSeqRef.current) {
+          setLoading(false);
+          setSortingColumn(null);
+          setLoadingLabel(null);
+          fetchActionRef.current = null;
+        }
+      }
+    },
+    [
+      tab.connectionId,
+      database,
+      collection,
+      appliedFilter,
+      appliedSort,
+      page,
+      pageSize,
+      addLog,
+      runActivity,
+    ]
+  );
+
+  const toggleColumnSort = useCallback(
+    (col: string) => {
+      if (applyingRef.current) return;
+      const nextDir: "ASC" | "DESC" | null =
+        parsedSort?.column !== col
+          ? "ASC"
+          : parsedSort.direction === "ASC"
+          ? "DESC"
+          : null;
+      const nextSortJson = nextDir
+        ? JSON.stringify({ [col]: nextDir === "ASC" ? 1 : -1 })
+        : "";
+      fetchActionRef.current = { kind: "sort", column: col, direction: nextDir };
+      setSortingColumn(col);
+      setLoadingLabel(nextDir ? `Sorting by ${col} ${nextDir}...` : `Clearing sort on ${col}...`);
+      setSortInput(nextSortJson);
+      setAppliedSort(nextSortJson);
+      setPage(1);
+    },
+    [parsedSort]
+  );
 
   const applyFilterAndFind = useCallback(() => {
     const nextFilter = filterInput.trim() || "{}";
@@ -363,9 +457,9 @@ export const MongoViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
       });
 
       if (format === "tsv") {
-        copyMongoText(formatTsv(matrix, colNames, false), "selection (TSV)");
+        copyMongoText(formatTsv(matrix, colNames, false), "selection");
       } else if (format === "tsv_headers") {
-        copyMongoText(formatTsv(matrix, colNames, true), "selection with headers (TSV)");
+        copyMongoText(formatTsv(matrix, colNames, true), "selection with headers");
       } else if (format === "csv") {
         copyMongoText(formatCsv(matrix, colNames, true), "selection (CSV)");
       } else if (format === "json") {
@@ -438,24 +532,38 @@ export const MongoViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
 
   const executeApply = useCallback(
     async (changes: MongoDocChange[], confirmedProduction = false) => {
-      if (!tab.connectionId || !collection || changes.length === 0) return;
+      if (!tab.connectionId || !collection || changes.length === 0 || applyingRef.current) return;
+      applyingRef.current = true;
+      setApplying(true);
+      setError(null);
+      const label = `Applying ${changes.length} operation${changes.length === 1 ? "" : "s"} to ${collection}...`;
       try {
-        const affected = await api.mongoApplyDocumentChanges({
-          connectionId: tab.connectionId,
-          database,
-          collection,
-          changes,
-          confirmedProduction,
+        await runActivity(label, async () => {
+          const affected = await api.mongoApplyDocumentChanges({
+            connectionId: tab.connectionId!,
+            database,
+            collection,
+            changes,
+            confirmedProduction,
+          });
+          addLog(
+            "success",
+            `Applied ${changes.length} operation(s) to ${collection} (${affected} affected)`,
+            undefined,
+            true
+          );
+          await fetchDocs({ silentActivity: true });
         });
-        addLog("success", `Applied ${changes.length} operation(s) to ${collection} (${affected} affected)`);
-        await fetchDocs();
       } catch (err) {
         const msg = formatApiError(err);
         setError(msg);
         addLog("error", `Apply MongoDB changes failed: ${msg}`);
+      } finally {
+        applyingRef.current = false;
+        setApplying(false);
       }
     },
-    [tab.connectionId, database, collection, addLog, fetchDocs]
+    [tab.connectionId, database, collection, runActivity, addLog, fetchDocs]
   );
 
   const handleApply = useCallback(() => {
@@ -478,13 +586,17 @@ export const MongoViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
   useEffect(() => {
     if (activeTabId !== tab.id) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === "f") {
+      if (e.defaultPrevented) return;
+      const mod = e.ctrlKey || e.metaKey;
+      const lowerKey = e.key.toLowerCase();
+
+      if (mod && !e.shiftKey && !e.altKey && lowerKey === "f") {
         e.preventDefault();
         filterInputRef.current?.focus();
         filterInputRef.current?.select();
         return;
       }
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s" && totalStaged > 0) {
+      if (mod && !e.shiftKey && !e.altKey && lowerKey === "s" && totalStaged > 0) {
         e.preventDefault();
         handleApply();
         return;
@@ -499,14 +611,46 @@ export const MongoViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
       ) {
         return;
       }
-      if (e.key === "F5" || ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "r")) {
+      // Navicat-style Ctrl+D -> Open Collection Structure (Indexes & Validation)
+      if (mod && !e.shiftKey && !e.altKey && lowerKey === "d" && tab.connectionId && collection) {
+        e.preventDefault();
+        openTab({
+          kind: "mongo_designer",
+          title: `Design: ${collection}`,
+          connectionId: tab.connectionId,
+          database,
+          collection,
+        });
+        return;
+      }
+      // Navicat-style Ctrl+N -> Insert New Document
+      if (mod && !e.shiftKey && !e.altKey && lowerKey === "n" && !isReadOnly) {
+        e.preventDefault();
+        setEditorModal({
+          mode: "insert",
+          rawJson: '{\n  "name": ""\n}',
+        });
+        return;
+      }
+      if (e.key === "F5" || (mod && !e.shiftKey && !e.altKey && lowerKey === "r")) {
         e.preventDefault();
         fetchDocs();
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [activeTabId, tab.id, totalStaged, handleApply, fetchDocs]);
+  }, [
+    activeTabId,
+    tab.id,
+    tab.connectionId,
+    database,
+    collection,
+    isReadOnly,
+    totalStaged,
+    openTab,
+    handleApply,
+    fetchDocs,
+  ]);
 
   const handleSaveEditorModal = async () => {
     if (!editorModal) return;
@@ -545,9 +689,10 @@ export const MongoViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
       <div className="px-2.5 py-1.5 border-b border-[var(--border-subtle)] bg-[var(--surface-panel)] flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-1.5">
           <button
-            onClick={fetchDocs}
+            onClick={() => fetchDocs()}
+            disabled={applying}
             title="Refresh Collection"
-            className="h-7 px-2 rounded border border-[var(--border-strong)] hover:bg-[var(--surface-hover)]"
+            className="h-7 px-2 rounded border border-[var(--border-strong)] hover:bg-[var(--surface-hover)] disabled:opacity-40 cursor-pointer"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
           </button>
@@ -560,7 +705,8 @@ export const MongoViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
                   rawJson: "{\n  \"name\": \"\"\n}",
                 })
               }
-              className="h-7 px-2.5 rounded border border-[var(--border-strong)] hover:bg-[var(--surface-hover)] flex items-center gap-1"
+              title="Insert New Document (Ctrl+N)"
+              className="h-7 px-2.5 rounded border border-[var(--border-strong)] hover:bg-[var(--surface-hover)] flex items-center gap-1 cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5 text-emerald-400" />
               Insert Doc
@@ -636,6 +782,12 @@ export const MongoViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
 
         {/* Staged Operations Controls & Read-Only Context Badge */}
         <div className="flex items-center gap-1.5 flex-wrap">
+          {applying && totalStaged === 0 && (
+            <div className="inline-flex items-center gap-1.5 h-6 px-2 rounded-[var(--radius-xs)] border border-[var(--accent-border)] bg-[var(--accent-subtle)] text-[var(--accent-text)] text-[11px] font-medium">
+              <Loader2 className="w-3 h-3 animate-spin" />
+              <span>Saving...</span>
+            </div>
+          )}
           {totalStaged > 0 && (
             <div className="flex items-center gap-1.5 pr-1.5 border-r border-[var(--border-subtle)]">
               <Badge variant="warning" className="tabular-nums">
@@ -645,6 +797,7 @@ export const MongoViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
                 type="button"
                 variant="outline"
                 size="xs"
+                disabled={applying}
                 onClick={() => setPreviewOpsModal(JSON.stringify(buildChanges(), null, 2))}
               >
                 <Code2 className="w-3 h-3" /> Preview
@@ -653,6 +806,7 @@ export const MongoViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
                 type="button"
                 variant="ghost"
                 size="xs"
+                disabled={applying}
                 onClick={() => {
                   setStagedInserts([]);
                   setStagedUpdates({});
@@ -661,8 +815,9 @@ export const MongoViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
               >
                 <RotateCcw className="w-3 h-3" /> Discard
               </Button>
-              <Button type="button" size="xs" onClick={handleApply}>
-                <Save className="w-3 h-3" /> Apply (Ctrl+S)
+              <Button type="button" size="xs" loading={applying} onClick={handleApply}>
+                {!applying && <Save className="w-3 h-3" />}
+                {applying ? "Applying..." : "Apply (Ctrl+S)"}
               </Button>
             </div>
           )}
@@ -770,6 +925,21 @@ export const MongoViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
         </div>
       )}
 
+      {/* Indeterminate Processing Bar (Apply / Sort / Fetch) */}
+      {(applying || loading) && (
+        <div
+          role="progressbar"
+          aria-label={
+            applying
+              ? "Applying MongoDB changes"
+              : loadingLabel ?? "Loading documents"
+          }
+          className="h-[2px] w-full overflow-hidden bg-[var(--accent-subtle)] shrink-0"
+        >
+          <div className="h-full bg-[var(--accent)] dba-activity-bar" />
+        </div>
+      )}
+
       {/* Main Content */}
       <div
         ref={tableScrollRef}
@@ -820,6 +990,8 @@ export const MongoViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
                 {flatColumns.map((col, cIdx) => {
                   const isColSel = rangeSel.selectedCols.has(cIdx);
                   const isColHighlight = rangeSel.isColHighlighted(cIdx);
+                  const isSorted = parsedSort?.column === col;
+                  const isSortingCol = loading && sortingColumn === col;
                   return (
                     <th
                       key={col}
@@ -827,6 +999,7 @@ export const MongoViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
                       data-col={cIdx}
                       onMouseDown={(e) => rangeSel.handleColHeaderMouseDown(e, cIdx)}
                       onMouseEnter={() => rangeSel.handleColHeaderMouseEnter(cIdx)}
+                      onDoubleClick={() => toggleColumnSort(col)}
                       className={`px-2.5 py-1.5 font-semibold border-r border-[var(--border-subtle)] whitespace-nowrap font-mono cursor-pointer select-none transition-colors ${
                         isColSel
                           ? "bg-[var(--accent-subtle)] text-[var(--accent-text)]"
@@ -835,13 +1008,63 @@ export const MongoViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
                           : "hover:bg-[var(--surface-hover)]"
                       }`}
                     >
-                      {col}
+                      <div className="flex items-center justify-between gap-1.5">
+                        <span>{col}</span>
+                        <button
+                          type="button"
+                          disabled={applying}
+                          onMouseDown={(e) => e.stopPropagation()}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            toggleColumnSort(col);
+                          }}
+                          title={
+                            isSortingCol
+                              ? `Sorting by ${col}...`
+                              : isSorted
+                              ? `Sorted ${parsedSort.direction} (click to toggle)`
+                              : `Sort by ${col}`
+                          }
+                          aria-label={
+                            isSortingCol
+                              ? `Sorting by ${col}`
+                              : isSorted
+                              ? `Sorted ${col} ${parsedSort.direction}`
+                              : `Sort by ${col}`
+                          }
+                          className={`p-0.5 rounded hover:bg-[var(--surface-active)] shrink-0 cursor-pointer transition-colors disabled:opacity-40 ${
+                            isSortingCol || isSorted
+                              ? "bg-[var(--accent-subtle)] text-[var(--accent-text)] opacity-100"
+                              : "text-[var(--text-muted)] opacity-60 hover:opacity-100"
+                          }`}
+                        >
+                          {isSortingCol ? (
+                            <Loader2 className="w-3 h-3 animate-spin" />
+                          ) : isSorted ? (
+                            parsedSort.direction === "ASC" ? (
+                              <ArrowUp className="w-3 h-3" />
+                            ) : (
+                              <ArrowDown className="w-3 h-3" />
+                            )
+                          ) : (
+                            <ArrowUpDown className="w-3 h-3" />
+                          )}
+                        </button>
+                      </div>
                     </th>
                   );
                 })}
               </tr>
             </thead>
-            <tbody>
+            <tbody
+              className={
+                applying
+                  ? "opacity-60 pointer-events-none transition-opacity"
+                  : loading
+                  ? "opacity-65 transition-opacity"
+                  : undefined
+              }
+            >
               {docs.map((origDoc, idx) => {
                 const isDeleted = stagedDeletes.has(idx);
                 const patched = stagedUpdates[idx];
@@ -1048,7 +1271,7 @@ export const MongoViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
                   className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] flex items-center gap-2"
                 >
                   <Copy className="w-3.5 h-3.5 text-indigo-400" />
-                  Copy Selected (TSV)
+                  Copy Selected
                 </button>
                 <button
                   onClick={() => {
@@ -1144,13 +1367,29 @@ export const MongoViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
 
       {/* Pagination Footer */}
       <div className="px-3 py-1.5 border-t border-[var(--border-subtle)] bg-[var(--surface-panel)] flex flex-wrap items-center justify-between gap-2 text-[var(--text-secondary)]">
-        <div className="flex items-center gap-2 flex-wrap tabular-nums">
-          <span>
-            {docs.length} / {totalCount.toLocaleString()} documents • {executionMs}ms
+        <div className="flex items-center gap-2 flex-wrap min-w-0 tabular-nums">
+          <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+            {applying ? (
+              <>
+                <Loader2 className="w-3 h-3 animate-spin text-[var(--accent-text)] shrink-0" />
+                <span className="text-[var(--accent-text)] font-medium">
+                  Applying changes...
+                </span>
+              </>
+            ) : loading ? (
+              <>
+                <Loader2 className="w-3 h-3 animate-spin text-[var(--accent-text)] shrink-0" />
+                <span className="text-[var(--accent-text)] font-medium">
+                  {loadingLabel ?? "Loading..."}
+                </span>
+              </>
+            ) : (
+              `${docs.length} / ${totalCount.toLocaleString()} documents • ${executionMs}ms`
+            )}
           </span>
           <SelectionStatsPill stats={tableSelectionStats} />
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 shrink-0 ml-auto">
           <Select
             value={String(pageSize)}
             onValueChange={(val) => {

@@ -20,6 +20,7 @@ import {
   Filter,
   LayoutGrid,
   List,
+  Loader2,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -154,6 +155,7 @@ export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
     openTab,
     openSafetyModal,
     addLog,
+    runActivity,
   } = useWorkbenchStore();
 
   const sqlConnections = useMemo(
@@ -186,6 +188,9 @@ export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
   const [switchingDb, setSwitchingDb] = useState(false);
   const [data, setData] = useState<QueryResultSet | null>(null);
   const [loading, setLoading] = useState(false);
+  const [applying, setApplying] = useState(false);
+  const [sortingColumn, setSortingColumn] = useState<string | null>(null);
+  const [loadingLabel, setLoadingLabel] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const [page, setPage] = useState(1);
@@ -236,54 +241,90 @@ export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
 
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const skipBlurCommitRef = useRef(false);
+  const applyingRef = useRef(false);
+  const fetchSeqRef = useRef(0);
+  const fetchActionRef = useRef<{
+    kind: "sort";
+    column: string;
+    direction: "ASC" | "DESC" | null;
+  } | null>(null);
 
-  const fetchData = useCallback(async () => {
-    if (!tab.connectionId || !tab.table) return;
-    setLoading(true);
-    setError(null);
-    try {
-      const res = await api.fetchTableData({
-        connectionId: tab.connectionId,
-        database: tab.database ?? null,
-        schema: tab.schema ?? null,
-        table: tab.table,
-        page,
-        pageSize,
-        filters: appliedFilters,
-        sorts,
-      });
-      setData(res);
-      setStagedUpdates({});
-      setStagedDeletes(new Set());
-      setStagedInserts([]);
-      setSelectedRowIdx(0);
-      setActiveCell((prev) => {
-        if (res.rows.length === 0 || res.columns.length === 0) return null;
-        if (!prev) return { isInsert: false, row: 0, colIdx: 0 };
-        return {
-          isInsert: false,
-          row: Math.min(prev.row, res.rows.length - 1),
-          colIdx: Math.min(prev.colIdx, res.columns.length - 1),
-        };
-      });
-    } catch (err) {
-      const msg = formatApiError(err);
-      setError(msg);
-      addLog("error", `Fetch ${tab.table} failed: ${msg}`);
-    } finally {
-      setLoading(false);
-    }
-  }, [
-    tab.connectionId,
-    tab.database,
-    tab.schema,
-    tab.table,
-    page,
-    pageSize,
-    appliedFilters,
-    sorts,
-    addLog,
-  ]);
+  const fetchData = useCallback(
+    async (opts?: { silentActivity?: boolean }) => {
+      if (!tab.connectionId || !tab.table) return;
+      const seq = ++fetchSeqRef.current;
+      const pendingAction = fetchActionRef.current;
+      const activityLabel =
+        !opts?.silentActivity && pendingAction?.kind === "sort"
+          ? pendingAction.direction
+            ? `Sorting ${tab.table} by ${pendingAction.column} ${pendingAction.direction}...`
+            : `Clearing sort on ${tab.table}...`
+          : null;
+
+      setLoading(true);
+      setError(null);
+
+      const runFetch = async () => {
+        const res = await api.fetchTableData({
+          connectionId: tab.connectionId!,
+          database: tab.database ?? null,
+          schema: tab.schema ?? null,
+          table: tab.table!,
+          page,
+          pageSize,
+          filters: appliedFilters,
+          sorts,
+        });
+        if (seq !== fetchSeqRef.current) return;
+        setData(res);
+        setStagedUpdates({});
+        setStagedDeletes(new Set());
+        setStagedInserts([]);
+        setSelectedRowIdx(0);
+        setActiveCell((prev) => {
+          if (res.rows.length === 0 || res.columns.length === 0) return null;
+          if (!prev) return { isInsert: false, row: 0, colIdx: 0 };
+          return {
+            isInsert: false,
+            row: Math.min(prev.row, res.rows.length - 1),
+            colIdx: Math.min(prev.colIdx, res.columns.length - 1),
+          };
+        });
+      };
+
+      try {
+        if (activityLabel) {
+          await runActivity(activityLabel, runFetch);
+        } else {
+          await runFetch();
+        }
+      } catch (err) {
+        if (seq !== fetchSeqRef.current) return;
+        const msg = formatApiError(err);
+        setError(msg);
+        addLog("error", `Fetch ${tab.table} failed: ${msg}`);
+      } finally {
+        if (seq === fetchSeqRef.current) {
+          setLoading(false);
+          setSortingColumn(null);
+          setLoadingLabel(null);
+          fetchActionRef.current = null;
+        }
+      }
+    },
+    [
+      tab.connectionId,
+      tab.database,
+      tab.schema,
+      tab.table,
+      page,
+      pageSize,
+      appliedFilters,
+      sorts,
+      addLog,
+      runActivity,
+    ]
+  );
 
   const applyDraftFilters = useCallback(() => {
     setPage(1);
@@ -532,58 +573,102 @@ export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
   const totalStagedCount =
     stagedInserts.length + Object.keys(stagedUpdates).length + stagedDeletes.size;
 
-  const executeApply = useCallback(
-    async (changes: StagedChange[], confirmedProduction = false) => {
-      if (!tab.connectionId || !tab.table || changes.length === 0) return;
-      try {
-        const affected = await api.applyStagedChanges({
-          connectionId: tab.connectionId,
-          database: tab.database ?? null,
-          schema: tab.schema ?? null,
-          table: tab.table,
-          changes,
-          confirmedProduction,
-        });
-        addLog(
-          "success",
-          `Applied ${changes.length} change(s) to ${tab.table} (${affected} rows affected)`
-        );
-        await fetchData();
-      } catch (err) {
-        addLog("error", `Apply changes failed: ${formatApiError(err)}`);
-        setError(formatApiError(err));
-      }
+  const runApplyRequest = useCallback(
+    async (changes: StagedChange[], confirmedProduction: boolean) => {
+      const affected = await api.applyStagedChanges({
+        connectionId: tab.connectionId!,
+        database: tab.database ?? null,
+        schema: tab.schema ?? null,
+        table: tab.table!,
+        changes,
+        confirmedProduction,
+      });
+      addLog(
+        "success",
+        `Applied ${changes.length} change(s) to ${tab.table} (${affected} rows affected)`,
+        undefined,
+        true
+      );
+      await fetchData({ silentActivity: true });
     },
     [tab.connectionId, tab.database, tab.schema, tab.table, addLog, fetchData]
   );
 
-  const applyChangesPayload = useCallback(
-    async (changes: StagedChange[]) => {
-      if (!tab.connectionId || !tab.table || changes.length === 0) return;
+  const executeApply = useCallback(
+    async (changes: StagedChange[], confirmedProduction = false) => {
+      if (!tab.connectionId || !tab.table || changes.length === 0 || applyingRef.current) return;
+      applyingRef.current = true;
+      setApplying(true);
+      setError(null);
+      const label = `Applying ${changes.length} change${changes.length === 1 ? "" : "s"} to ${tab.table}...`;
       try {
-        const preview = await api.previewStagedChanges({
-          connectionId: tab.connectionId,
-          database: tab.database ?? null,
-          schema: tab.schema ?? null,
-          table: tab.table,
-          changes,
-          confirmedProduction: false,
-        });
-        if (preview.requiresConfirmation) {
-          openSafetyModal({
-            title: `Apply ${changes.length} Change(s) to ${tab.table}`,
-            warnings: preview.safetyWarnings,
-            sqlPreview: preview.statements.join("\n"),
-            onConfirm: () => executeApply(changes, true),
-          });
-        } else {
-          await executeApply(changes, false);
-        }
+        await runActivity(label, () => runApplyRequest(changes, confirmedProduction));
       } catch (err) {
+        addLog("error", `Apply changes failed: ${formatApiError(err)}`);
         setError(formatApiError(err));
+      } finally {
+        applyingRef.current = false;
+        setApplying(false);
       }
     },
-    [tab.connectionId, tab.database, tab.schema, tab.table, openSafetyModal, executeApply]
+    [tab.connectionId, tab.table, runActivity, runApplyRequest, addLog]
+  );
+
+  const applyChangesPayload = useCallback(
+    async (changes: StagedChange[]) => {
+      if (!tab.connectionId || !tab.table || changes.length === 0 || applyingRef.current) return;
+      applyingRef.current = true;
+      setApplying(true);
+      setError(null);
+      const label = `Applying ${changes.length} change${changes.length === 1 ? "" : "s"} to ${tab.table}...`;
+      let pendingConfirm: { safetyWarnings: string[]; statements: string[] } | null = null;
+      try {
+        pendingConfirm = await runActivity(label, async () => {
+          const preview = await api.previewStagedChanges({
+            connectionId: tab.connectionId!,
+            database: tab.database ?? null,
+            schema: tab.schema ?? null,
+            table: tab.table!,
+            changes,
+            confirmedProduction: false,
+          });
+          if (preview.requiresConfirmation) {
+            return {
+              safetyWarnings: preview.safetyWarnings,
+              statements: preview.statements,
+            };
+          }
+          await runApplyRequest(changes, false);
+          return null;
+        });
+      } catch (err) {
+        addLog("error", `Apply changes failed: ${formatApiError(err)}`);
+        setError(formatApiError(err));
+      } finally {
+        applyingRef.current = false;
+        setApplying(false);
+      }
+      if (pendingConfirm) {
+        const { safetyWarnings, statements } = pendingConfirm;
+        openSafetyModal({
+          title: `Apply ${changes.length} Change(s) to ${tab.table}`,
+          warnings: safetyWarnings,
+          sqlPreview: statements.join("\n"),
+          onConfirm: () => executeApply(changes, true),
+        });
+      }
+    },
+    [
+      tab.connectionId,
+      tab.database,
+      tab.schema,
+      tab.table,
+      runActivity,
+      runApplyRequest,
+      addLog,
+      openSafetyModal,
+      executeApply,
+    ]
   );
 
   const handleApplyChanges = useCallback(async () => {
@@ -600,12 +685,56 @@ export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
     }
   }, [totalStagedCount, tab.dirty, tab.id, updateTab]);
 
-  // Manual refresh (F5 / Ctrl+R), Ctrl+F Filter focus & File -> Save menu action when this tab is active
+  const openCurrentObjectStructure = useCallback(async () => {
+    if (!tab.connectionId || !tab.table) return;
+    const currentObj = availableTables.find((o) => o.name === tab.table);
+    if (currentObj && (currentObj.kind === "view" || currentObj.kind === "materialized_view")) {
+      try {
+        const ddl = await api.getObjectDdl(
+          tab.connectionId,
+          currentObj.name,
+          currentObj.kind,
+          activeDb || undefined,
+          tab.schema ?? undefined
+        );
+        openTab({
+          kind: "object_designer",
+          title: `Design: ${currentObj.name}`,
+          connectionId: tab.connectionId,
+          database: activeDb || undefined,
+          schema: tab.schema ?? undefined,
+          objectKind: currentObj.kind,
+          objectName: currentObj.name,
+          sql: ddl,
+        });
+      } catch (err) {
+        addLog("error", `Failed to load SQL for ${currentObj.name}: ${formatApiError(err)}`);
+      }
+      return;
+    }
+    openTab({
+      kind: "designer",
+      title: `Design: ${tab.table}`,
+      connectionId: tab.connectionId,
+      database: activeDb || undefined,
+      schema: tab.schema ?? undefined,
+      table: tab.table,
+      isNewTable: false,
+    });
+  }, [tab.connectionId, tab.table, tab.schema, activeDb, availableTables, openTab, addLog]);
+
+  // Manual refresh (F5 / Ctrl+R), Ctrl+D Design Table, Ctrl+N Add Record, Ctrl+F Filter focus & File -> Save menu action when this tab is active
   const filterInputRef = useRef<HTMLInputElement | null>(null);
+  const addBlankRowRef = useRef<() => void>(() => {});
+  const toggleDeleteSelectedRowsRef = useRef<() => void>(() => {});
   useEffect(() => {
     if (activeTabId !== tab.id) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === "f") {
+      if (e.defaultPrevented) return;
+      const mod = e.ctrlKey || e.metaKey;
+      const lowerKey = e.key.toLowerCase();
+
+      if (mod && !e.shiftKey && !e.altKey && lowerKey === "f") {
         e.preventDefault();
         setShowFilters(true);
         if (draftFilters.length === 0 && columns.length > 0) {
@@ -615,6 +744,13 @@ export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
           filterInputRef.current?.focus();
           filterInputRef.current?.select();
         });
+        return;
+      }
+      if (viewMode === "form" && mod && !e.shiftKey && !e.altKey && lowerKey === "s") {
+        if (totalStagedCount > 0) {
+          e.preventDefault();
+          handleApplyChanges();
+        }
         return;
       }
       const target = e.target as HTMLElement | null;
@@ -627,7 +763,29 @@ export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
       ) {
         return;
       }
-      if (e.key === "F5" || ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "r")) {
+
+      // Navicat-style Ctrl+D -> Open Table / View Structure (Designer)
+      if (mod && !e.shiftKey && !e.altKey && lowerKey === "d" && tab.table) {
+        e.preventDefault();
+        void openCurrentObjectStructure();
+        return;
+      }
+
+      // Navicat-style Ctrl+N -> Add New Record
+      if (mod && !e.shiftKey && !e.altKey && lowerKey === "n" && !isReadOnly) {
+        e.preventDefault();
+        addBlankRowRef.current();
+        return;
+      }
+
+      // Navicat-style Ctrl+Delete -> Stage / Undo Delete Active Row
+      if (mod && !e.shiftKey && !e.altKey && e.key === "Delete" && !isReadOnly && rows.length > 0) {
+        e.preventDefault();
+        toggleDeleteSelectedRowsRef.current();
+        return;
+      }
+
+      if (e.key === "F5" || (mod && !e.shiftKey && !e.altKey && lowerKey === "r")) {
         e.preventDefault();
         fetchData();
       }
@@ -644,7 +802,20 @@ export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("dba:menu-action", onMenuAction);
     };
-  }, [activeTabId, tab.id, fetchData, totalStagedCount, handleApplyChanges, draftFilters.length, columns]);
+  }, [
+    activeTabId,
+    tab.id,
+    tab.table,
+    viewMode,
+    isReadOnly,
+    rows.length,
+    fetchData,
+    totalStagedCount,
+    handleApplyChanges,
+    openCurrentObjectStructure,
+    draftFilters.length,
+    columns,
+  ]);
 
   const handlePreviewSql = async () => {
     if (!tab.connectionId || !tab.table) return;
@@ -776,6 +947,7 @@ export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
   // Atomic commit of currently edited cell + immediate apply to DB (Ctrl+Enter / Ctrl+S in edit mode)
   const commitAndApplyAtomically = useCallback(
     async (rowIdx: number, colName: string, isInsert?: boolean) => {
+      if (applyingRef.current) return;
       skipBlurCommitRef.current = true;
       setEditingCell(null);
 
@@ -888,9 +1060,9 @@ export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
       if (sel.rowIndices.length === 0 || sel.colIndices.length === 0) return;
       const { colNames, matrix } = extractMatrix(sel.rowIndices, sel.colIndices);
       if (format === "tsv") {
-        copyToClipboard(formatTsv(matrix, colNames, false), "selection (TSV)");
+        copyToClipboard(formatTsv(matrix, colNames, false), "selection");
       } else if (format === "tsv_headers") {
-        copyToClipboard(formatTsv(matrix, colNames, true), "selection with headers (TSV)");
+        copyToClipboard(formatTsv(matrix, colNames, true), "selection with headers");
       } else if (format === "csv") {
         copyToClipboard(formatCsv(matrix, colNames, true), "selection (CSV)");
       } else if (format === "json") {
@@ -918,6 +1090,22 @@ export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
       setActiveCell({ isInsert: true, row: nextIdx, colIdx: 0 });
     }
   }, [isReadOnly, columns, stagedInserts.length, visibleCols.length]);
+  addBlankRowRef.current = addBlankRow;
+  toggleDeleteSelectedRowsRef.current = () => {
+    if (isReadOnly || rows.length === 0) return;
+    const sel = getEffectiveSelection();
+    const targetRows =
+      sel.rowIndices.length > 0 ? sel.rowIndices : [selectedRowIdx];
+    setStagedDeletes((prev) => {
+      const next = new Set(prev);
+      const allMarked = targetRows.every((r) => next.has(r));
+      for (const r of targetRows) {
+        if (allMarked) next.delete(r);
+        else next.add(r);
+      }
+      return next;
+    });
+  };
 
   const duplicateRow = useCallback(
     (rowIdx: number, isInsert: boolean) => {
@@ -1038,6 +1226,7 @@ export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
   // Navigation Mode Global Keyboard Listener (scoped strictly to active tab & grid mode)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
       if (activeTabId !== tab.id || viewMode !== "grid") return;
       if (previewSqlModal || headerMenu || cellMenu) return;
 
@@ -1124,6 +1313,15 @@ export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
               batchSetSelectedValue(sel.rowIndices, sel.colIndices, null);
             }
           }
+        }
+        return;
+      }
+
+      // Ctrl+Shift+D -> Duplicate active row
+      if (mod && e.shiftKey && !e.altKey && key.toLowerCase() === "d") {
+        if (!isReadOnly && activeCell) {
+          e.preventDefault();
+          duplicateRow(activeCell.row, activeCell.isInsert);
         }
         return;
       }
@@ -1234,6 +1432,7 @@ export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
     isReadOnly,
     visibleCols,
     setCellExplicitValue,
+    duplicateRow,
     moveActiveCell,
     startEditingCell,
     stagedDeletes,
@@ -1310,15 +1509,33 @@ export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
   };
 
   const toggleSort = (colName: string) => {
-    setSorts((prev) => {
-      const existing = prev.find((s) => s.column === colName);
-      if (!existing) return [{ column: colName, direction: "ASC" }];
-      if (existing.direction === "ASC") return [{ column: colName, direction: "DESC" }];
-      return [];
-    });
+    if (applyingRef.current) return;
+    const existing = sorts.find((s) => s.column === colName);
+    const nextDir: "ASC" | "DESC" | null = !existing
+      ? "ASC"
+      : existing.direction === "ASC"
+      ? "DESC"
+      : null;
+    fetchActionRef.current = { kind: "sort", column: colName, direction: nextDir };
+    setSortingColumn(colName);
+    setLoadingLabel(nextDir ? `Sorting by ${colName} ${nextDir}...` : `Clearing sort on ${colName}...`);
+    setSorts(nextDir ? [{ column: colName, direction: nextDir }] : []);
   };
 
   const setColumnSort = (colName: string, direction: "ASC" | "DESC" | null) => {
+    if (applyingRef.current) return;
+    if (!direction && !sorts.some((s) => s.column === colName)) return;
+    if (
+      direction &&
+      sorts.length === 1 &&
+      sorts[0].column === colName &&
+      sorts[0].direction === direction
+    ) {
+      return;
+    }
+    fetchActionRef.current = { kind: "sort", column: colName, direction };
+    setSortingColumn(colName);
+    setLoadingLabel(direction ? `Sorting by ${colName} ${direction}...` : `Clearing sort on ${colName}...`);
     if (!direction) {
       setSorts((prev) => prev.filter((s) => s.column !== colName));
     } else {
@@ -1484,12 +1701,24 @@ export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
 
         {/* Right: Staged Changes Pill + Read-Only Context Badge */}
         <div className="flex items-center gap-1.5 min-w-0 shrink-0">
+          {applying && totalStagedCount === 0 && (
+            <div className="inline-flex items-center gap-1.5 h-6 px-2 rounded-[var(--radius-xs)] border border-[var(--accent-border)] bg-[var(--accent-subtle)] text-[var(--accent-text)] text-[11px] font-medium">
+              <Loader2 className="w-3 h-3 animate-spin" />
+              <span>Saving...</span>
+            </div>
+          )}
           {totalStagedCount > 0 && (
             <div className="flex items-center gap-1.5 pr-1.5 border-r border-[var(--border-subtle)]">
               <Badge variant="warning" className="tabular-nums">
                 {totalStagedCount} staged
               </Badge>
-              <Button type="button" variant="outline" size="xs" onClick={handlePreviewSql}>
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                disabled={applying}
+                onClick={handlePreviewSql}
+              >
                 <Code2 className="w-3 h-3" />
                 Preview SQL
               </Button>
@@ -1497,6 +1726,7 @@ export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
                 type="button"
                 variant="ghost"
                 size="xs"
+                disabled={applying}
                 onClick={() => {
                   setStagedUpdates({});
                   setStagedDeletes(new Set());
@@ -1506,9 +1736,14 @@ export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
                 <RotateCcw className="w-3 h-3" />
                 Discard
               </Button>
-              <Button type="button" size="xs" onClick={handleApplyChanges}>
-                <Save className="w-3 h-3" />
-                Apply (Ctrl+S)
+              <Button
+                type="button"
+                size="xs"
+                loading={applying}
+                onClick={handleApplyChanges}
+              >
+                {!applying && <Save className="w-3 h-3" />}
+                {applying ? "Applying..." : "Apply (Ctrl+S)"}
               </Button>
             </div>
           )}
@@ -1710,6 +1945,21 @@ export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
         </div>
       )}
 
+      {/* Indeterminate Processing Bar (Apply / Sort / Fetch) */}
+      {(applying || loading) && (
+        <div
+          role="progressbar"
+          aria-label={
+            applying
+              ? "Applying staged changes"
+              : loadingLabel ?? "Loading table data"
+          }
+          className="h-[2px] w-full overflow-hidden bg-[var(--accent-subtle)] shrink-0"
+        >
+          <div className="h-full bg-[var(--accent)] dba-activity-bar" />
+        </div>
+      )}
+
       {/* Main Content: Grid View or Form View */}
       {viewMode === "grid" ? (
         <div ref={scrollContainerRef} className="flex-1 overflow-auto relative select-none">
@@ -1764,22 +2014,37 @@ export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
                         </div>
                         <button
                           type="button"
+                          disabled={applying}
+                          onMouseDown={(e) => e.stopPropagation()}
                           onClick={(e) => {
                             e.stopPropagation();
                             toggleSort(col.name);
                           }}
                           title={
-                            sort
+                            loading && sortingColumn === col.name
+                              ? `Sorting by ${col.name}...`
+                              : sort
                               ? `Sorted ${sort.direction} (click to toggle)`
                               : `Sort by ${col.name}`
                           }
-                          className={`p-0.5 rounded hover:bg-zinc-300/70 dark:hover:bg-zinc-700/70 shrink-0 ${
-                            sort
-                              ? "text-indigo-500 dark:text-indigo-400"
-                              : "text-zinc-400 opacity-50 hover:opacity-100"
+                          aria-label={
+                            loading && sortingColumn === col.name
+                              ? `Sorting by ${col.name}`
+                              : sort
+                              ? `Sorted ${col.name} ${sort.direction}`
+                              : `Sort by ${col.name}`
+                          }
+                          className={`p-0.5 rounded hover:bg-[var(--surface-active)] shrink-0 cursor-pointer transition-colors disabled:opacity-40 ${
+                            loading && sortingColumn === col.name
+                              ? "bg-[var(--accent-subtle)] text-[var(--accent-text)] opacity-100"
+                              : sort
+                              ? "bg-[var(--accent-subtle)] text-[var(--accent-text)]"
+                              : "text-[var(--text-muted)] opacity-60 hover:opacity-100"
                           }`}
                         >
-                          {sort ? (
+                          {loading && sortingColumn === col.name ? (
+                            <Loader2 className="w-3 h-3 animate-spin" />
+                          ) : sort ? (
                             sort.direction === "ASC" ? (
                               <ArrowUp className="w-3 h-3" />
                             ) : (
@@ -1806,7 +2071,15 @@ export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
                 })}
               </tr>
             </thead>
-            <tbody>
+            <tbody
+              className={
+                applying
+                  ? "opacity-60 pointer-events-none transition-opacity"
+                  : loading
+                  ? "opacity-65 transition-opacity"
+                  : undefined
+              }
+            >
               {/* Staged Inserts (Green) */}
               {stagedInserts.map((ins, iIdx) => (
                 <tr
@@ -2194,7 +2467,7 @@ export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
               }}
               className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)]"
             >
-              Copy Selected (TSV)
+              Copy Selected
             </button>
             <button
               onClick={() => {
@@ -2451,7 +2724,7 @@ export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
                   }}
                   className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)]"
                 >
-                  Copy Selected (TSV)
+                  Copy Selected
                 </button>
                 <button
                   onClick={() => {
@@ -2522,7 +2795,7 @@ export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
                   }}
                   className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)]"
                 >
-                  Copy Row as TSV
+                  Copy Row
                 </button>
               </>
             )}
@@ -2637,84 +2910,107 @@ export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
       })()}
 
       {/* Bottom Record Edit & Pagination Bar */}
-      <div className="h-9 px-2.5 border-t border-[var(--border-subtle)] bg-[var(--surface-panel)] flex items-center justify-between gap-2 text-xs text-[var(--text-secondary)] shrink-0 select-none">
+      <div className="min-h-9 px-2.5 py-1 border-t border-[var(--border-subtle)] bg-[var(--surface-panel)] flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-xs text-[var(--text-secondary)] shrink-0 select-none">
         {/* Left: Unified + / - / ✓ / ✕ / ↻ Record Controls */}
-        <div className="flex items-center gap-1 min-w-0">
-          {!isReadOnly && (
-            <>
-              <button
-                type="button"
-                onClick={addBlankRow}
-                title="Add Record (+)"
-                aria-label="Add Record"
-                className="h-7 w-7 flex items-center justify-center rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--surface-card)] hover:bg-[var(--surface-hover)] text-[var(--status-success-text)] transition-colors cursor-pointer"
-              >
-                <Plus className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                disabled={rows.length === 0}
-                onClick={() => {
-                  setStagedDeletes((prev) => {
-                    const next = new Set(prev);
-                    if (next.has(selectedRowIdx)) next.delete(selectedRowIdx);
-                    else next.add(selectedRowIdx);
-                    return next;
-                  });
-                }}
-                title="Delete Selected Record"
-                aria-label="Delete Selected Record"
-                className="h-7 w-7 flex items-center justify-center rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--surface-card)] hover:bg-[var(--status-danger-subtle)] text-[var(--status-danger-text)] disabled:opacity-35 transition-colors cursor-pointer"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                disabled={totalStagedCount === 0}
-                onClick={handleApplyChanges}
-                title="Apply Staged Changes (Ctrl+S)"
-                aria-label="Apply Staged Changes"
-                className="h-7 w-7 flex items-center justify-center rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--surface-card)] hover:bg-[var(--status-success-subtle)] text-[var(--status-success-text)] disabled:opacity-35 transition-colors cursor-pointer"
-              >
-                <Check className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                disabled={totalStagedCount === 0}
-                onClick={() => {
-                  setStagedUpdates({});
-                  setStagedDeletes(new Set());
-                  setStagedInserts([]);
-                }}
-                title="Discard Changes"
-                aria-label="Discard Changes"
-                className="h-7 w-7 flex items-center justify-center rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--surface-card)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] disabled:opacity-35 transition-colors cursor-pointer"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            </>
-          )}
-          <button
-            type="button"
-            onClick={fetchData}
-            title="Refresh (F5)"
-            aria-label="Refresh Data"
-            className="h-7 w-7 flex items-center justify-center rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--surface-card)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
-          </button>
-          <span className="ml-2 text-[var(--text-muted)] tabular-nums truncate">
-            {data
-              ? `${rows.length} rows${
-                  data.totalCount != null ? ` / ${data.totalCount.toLocaleString()}` : ""
-                } • ${data.executionMs}ms`
-              : "Ready"}
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0">
+          <div className="flex items-center gap-1 shrink-0">
+            {!isReadOnly && (
+              <>
+                <button
+                  type="button"
+                  onClick={addBlankRow}
+                  title="Add Record (Ctrl+N)"
+                  aria-label="Add Record"
+                  className="h-7 w-7 shrink-0 flex items-center justify-center rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--surface-card)] hover:bg-[var(--surface-hover)] text-[var(--status-success-text)] transition-colors cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  disabled={rows.length === 0}
+                  onClick={() => {
+                    setStagedDeletes((prev) => {
+                      const next = new Set(prev);
+                      if (next.has(selectedRowIdx)) next.delete(selectedRowIdx);
+                      else next.add(selectedRowIdx);
+                      return next;
+                    });
+                  }}
+                  title="Delete Selected Record (Ctrl+Del)"
+                  aria-label="Delete Selected Record"
+                  className="h-7 w-7 shrink-0 flex items-center justify-center rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--surface-card)] hover:bg-[var(--status-danger-subtle)] text-[var(--status-danger-text)] disabled:opacity-35 transition-colors cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  disabled={totalStagedCount === 0 || applying}
+                  onClick={handleApplyChanges}
+                  title={applying ? "Applying changes..." : "Apply Staged Changes (Ctrl+S)"}
+                  aria-label="Apply Staged Changes"
+                  className="h-7 w-7 shrink-0 flex items-center justify-center rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--surface-card)] hover:bg-[var(--status-success-subtle)] text-[var(--status-success-text)] disabled:opacity-35 transition-colors cursor-pointer"
+                >
+                  {applying ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--accent-text)]" />
+                  ) : (
+                    <Check className="w-3.5 h-3.5" />
+                  )}
+                </button>
+                <button
+                  type="button"
+                  disabled={totalStagedCount === 0 || applying}
+                  onClick={() => {
+                    setStagedUpdates({});
+                    setStagedDeletes(new Set());
+                    setStagedInserts([]);
+                  }}
+                  title="Discard Changes"
+                  aria-label="Discard Changes"
+                  className="h-7 w-7 shrink-0 flex items-center justify-center rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--surface-card)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] disabled:opacity-35 transition-colors cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </>
+            )}
+            <button
+              type="button"
+              disabled={applying}
+              onClick={() => fetchData()}
+              title="Refresh (F5)"
+              aria-label="Refresh Data"
+              className="h-7 w-7 shrink-0 flex items-center justify-center rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--surface-card)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-35 transition-colors cursor-pointer"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
+            </button>
+          </div>
+          <span className="text-[var(--text-muted)] tabular-nums inline-flex items-center gap-1.5 whitespace-nowrap">
+            {applying ? (
+              <>
+                <Loader2 className="w-3 h-3 animate-spin text-[var(--accent-text)] shrink-0" />
+                <span className="text-[var(--accent-text)] font-medium">
+                  Applying changes...
+                </span>
+              </>
+            ) : loading ? (
+              <>
+                <Loader2 className="w-3 h-3 animate-spin text-[var(--accent-text)] shrink-0" />
+                <span className="text-[var(--accent-text)] font-medium">
+                  {loadingLabel ?? "Loading..."}
+                </span>
+              </>
+            ) : data ? (
+              `${rows.length} rows${
+                data.totalCount != null ? ` / ${data.totalCount.toLocaleString()}` : ""
+              } • ${data.executionMs}ms`
+            ) : (
+              "Ready"
+            )}
           </span>
           <SelectionStatsPill stats={selectionStats} />
         </div>
 
         {/* Right: Pagination */}
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex items-center gap-1.5 shrink-0 ml-auto">
           <Select
             value={String(pageSize)}
             onValueChange={(val) => {
@@ -2874,12 +3170,13 @@ export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
             </Button>
             <Button
               size="sm"
+              loading={applying}
               onClick={() => {
                 setPreviewSqlModal(null);
                 handleApplyChanges();
               }}
             >
-              Apply Now
+              {applying ? "Applying..." : "Apply Now"}
             </Button>
           </DialogFooter>
         </DialogContent>

@@ -325,7 +325,7 @@ export const RightInspector: React.FC = () => {
           compact
           icon={<Info className="w-5 h-5" />}
           title="Object Inspector"
-          description="Single-click any table, view, function, procedure, or trigger in the sidebar or Objects Browser to inspect its columns, indexes, foreign keys, check constraints, and DDL."
+          description="Single-click any table, view, function, procedure, or trigger in the sidebar or Objects Browser to inspect its columns, indexes, foreign keys, check constraints, and SQL."
         />
       );
     }
@@ -562,9 +562,9 @@ export const RightInspector: React.FC = () => {
           </InfoSection>
         )}
 
-        {/* DDL Preview */}
+        {/* SQL Preview */}
         <InfoSection
-          title="DDL Preview"
+          title="SQL Preview"
           icon={<Code2 className="w-3.5 h-3.5 text-[var(--text-secondary)] shrink-0" />}
           defaultOpen={true}
         >
@@ -577,10 +577,10 @@ export const RightInspector: React.FC = () => {
                   size="xs"
                   onClick={async () => {
                     await navigator.clipboard.writeText(ddl);
-                    addLog("success", `Copied DDL for "${displayName}"`, undefined, true);
+                    addLog("success", `Copied SQL for "${displayName}"`, undefined, true);
                   }}
                 >
-                  <Copy className="w-3 h-3" /> Copy DDL
+                  <Copy className="w-3 h-3" /> Copy SQL
                 </Button>
                 <Button
                   type="button"
@@ -589,7 +589,7 @@ export const RightInspector: React.FC = () => {
                   onClick={() =>
                     openTab({
                       kind: "query",
-                      title: `${displayName} DDL`,
+                      title: `${displayName} SQL`,
                       connectionId: inspectedObject?.connectionId ?? activeConnectionId ?? undefined,
                       database: displayDb ?? undefined,
                       schema: displaySchema ?? undefined,
@@ -604,7 +604,7 @@ export const RightInspector: React.FC = () => {
             </div>
           ) : (
             <div className="text-[0.74rem] text-[var(--text-muted)] italic">
-              {loading ? "Fetching DDL..." : "DDL preview unavailable for this object."}
+              {loading ? "Fetching SQL..." : "SQL preview unavailable for this object."}
             </div>
           )}
         </InfoSection>

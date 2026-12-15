@@ -314,6 +314,7 @@ export function App() {
 
   // Chrome-like tab drag-and-drop, overflow controls & context menu state
   const tabBarRef = useRef<HTMLDivElement | null>(null);
+  const tabStripRef = useRef<HTMLDivElement | null>(null);
   const tabElsRef = useRef<Map<string, HTMLDivElement>>(new Map());
   const tabListMenuRef = useRef<HTMLDivElement | null>(null);
   const suppressClickRef = useRef(false);
@@ -337,10 +338,17 @@ export function App() {
   const updateTabScrollState = useCallback(() => {
     const bar = tabBarRef.current;
     if (!bar) return;
-    const maxScroll = bar.scrollWidth - bar.clientWidth;
+    if (bar.scrollTop !== 0) {
+      bar.scrollTop = 0;
+    }
+    const contentWidth = Math.max(bar.scrollWidth, tabStripRef.current?.scrollWidth ?? 0);
+    const maxScroll = contentWidth - bar.clientWidth;
     const overflowing = maxScroll > 2;
-    const canLeft = bar.scrollLeft > 2;
-    const canRight = bar.scrollLeft < maxScroll - 2;
+    if (!overflowing && bar.scrollLeft !== 0) {
+      bar.scrollLeft = 0;
+    }
+    const canLeft = overflowing && bar.scrollLeft > 2;
+    const canRight = overflowing && bar.scrollLeft < maxScroll - 2;
     setTabScrollState((prev) =>
       prev.overflowing === overflowing &&
       prev.canLeft === canLeft &&
@@ -350,11 +358,23 @@ export function App() {
     );
   }, []);
 
-  const scrollTabBarBy = useCallback((delta: number) => {
-    const bar = tabBarRef.current;
-    if (!bar) return;
-    bar.scrollBy({ left: delta, behavior: "smooth" });
-  }, []);
+  const scrollTabBarBy = useCallback(
+    (delta: number) => {
+      const bar = tabBarRef.current;
+      if (!bar) return;
+      const maxScroll = Math.max(0, bar.scrollWidth - bar.clientWidth);
+      if (maxScroll <= 2) {
+        if (bar.scrollLeft !== 0) bar.scrollLeft = 0;
+        if (bar.scrollTop !== 0) bar.scrollTop = 0;
+        updateTabScrollState();
+        return;
+      }
+      bar.scrollLeft = Math.max(0, Math.min(maxScroll, bar.scrollLeft + delta));
+      if (bar.scrollTop !== 0) bar.scrollTop = 0;
+      updateTabScrollState();
+    },
+    [updateTabScrollState]
+  );
 
   // Panel resize splitter helper
   const startPanelResize = (
@@ -430,12 +450,14 @@ export function App() {
         scrollRaf = null;
         return;
       }
-      const rect = bar.getBoundingClientRect();
-      const edge = 36;
-      if (lastClientX < rect.left + edge) {
-        bar.scrollLeft -= 8;
-      } else if (lastClientX > rect.right - edge) {
-        bar.scrollLeft += 8;
+      if (bar.scrollWidth > bar.clientWidth + 2) {
+        const rect = bar.getBoundingClientRect();
+        const edge = 36;
+        if (lastClientX < rect.left + edge) {
+          bar.scrollLeft -= 8;
+        } else if (lastClientX > rect.right - edge) {
+          bar.scrollLeft += 8;
+        }
       }
       scrollRaf = window.requestAnimationFrame(tickAutoScroll);
     };
@@ -501,22 +523,52 @@ export function App() {
     return () => window.clearTimeout(timer);
   }, [checkForUpdates]);
 
-  // Keep the active tab scrolled into view when opening or switching tabs
-  useEffect(() => {
-    if (!activeTabId) return;
-    const el = tabElsRef.current.get(activeTabId);
-    el?.scrollIntoView({ behavior: "smooth", inline: "nearest", block: "nearest" });
-    const id = window.requestAnimationFrame(updateTabScrollState);
-    return () => window.cancelAnimationFrame(id);
-  }, [activeTabId, tabs.length, updateTabScrollState]);
-
-  // Track horizontal overflow on tab bar resize or tab list changes
+  // Keep the active tab scrolled into view horizontally without triggering
+  // WebKitGTK's smooth scrollIntoView() compositor/clipping glitches.
   useEffect(() => {
     const bar = tabBarRef.current;
+    if (!bar) return;
+    const syncScroll = () => {
+      if (bar.scrollTop !== 0) {
+        bar.scrollTop = 0;
+      }
+      const contentWidth = Math.max(bar.scrollWidth, tabStripRef.current?.scrollWidth ?? 0);
+      const maxScroll = Math.max(0, contentWidth - bar.clientWidth);
+      if (maxScroll <= 2) {
+        if (bar.scrollLeft !== 0) {
+          bar.scrollLeft = 0;
+        }
+        updateTabScrollState();
+        return;
+      }
+      if (activeTabId) {
+        const el = tabElsRef.current.get(activeTabId);
+        if (el) {
+          const barRect = bar.getBoundingClientRect();
+          const elRect = el.getBoundingClientRect();
+          if (elRect.left < barRect.left) {
+            bar.scrollLeft = Math.max(0, bar.scrollLeft + (elRect.left - barRect.left));
+          } else if (elRect.right > barRect.right) {
+            bar.scrollLeft = Math.min(maxScroll, bar.scrollLeft + (elRect.right - barRect.right));
+          }
+        }
+      }
+      updateTabScrollState();
+    };
+    syncScroll();
+    const id = window.requestAnimationFrame(syncScroll);
+    return () => window.cancelAnimationFrame(id);
+  }, [activeTabId, tabs, updateTabScrollState]);
+
+  // Track horizontal overflow on tab bar / strip resize or tab list changes
+  useEffect(() => {
+    const bar = tabBarRef.current;
+    const strip = tabStripRef.current;
     if (!bar) return;
     updateTabScrollState();
     const ro = new ResizeObserver(updateTabScrollState);
     ro.observe(bar);
+    if (strip) ro.observe(strip);
     return () => ro.disconnect();
   }, [tabs, uiFontSize, updateTabScrollState]);
 
@@ -569,6 +621,25 @@ export function App() {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
+
+      // F6 -> Toggle Console / History Drawer (Navicat-style Console shortcut)
+      if (e.key === "F6" && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
+        const target = e.target as HTMLElement | null;
+        if (
+          target &&
+          (target.tagName === "INPUT" ||
+            target.tagName === "TEXTAREA" ||
+            target.tagName === "SELECT" ||
+            target.isContentEditable)
+        ) {
+          return;
+        }
+        e.preventDefault();
+        toggleBottomDrawer();
+        return;
+      }
+
       if (!(e.ctrlKey || e.metaKey)) return;
       const key = e.key.toLowerCase();
 
@@ -636,14 +707,14 @@ export function App() {
         if (hasActiveDb) {
           setCommandPaletteOpen(true);
         }
-      } else if (!e.shiftKey && key === "t") {
+      } else if (!e.shiftKey && !e.altKey && (key === "t" || key === "q")) {
         e.preventDefault();
         if (!hasActiveDb) return;
         const activeConn = connections.find((c) => c.id === browserContext.connectionId);
         if (activeConn?.engine === "mongodb") {
           openTab({
             kind: "mongo_query",
-            title: `MQL — ${activeConn.name}`,
+            title: `Query — ${activeConn.name}`,
             connectionId: activeConn.id,
             database: browserContext.database ?? activeConn.database ?? undefined,
             mongoMode: "mql",
@@ -779,93 +850,102 @@ export function App() {
               ref={tabBarRef}
               onScroll={updateTabScrollState}
               onWheel={(e) => {
-                if (Math.abs(e.deltaY) > Math.abs(e.deltaX) && tabBarRef.current) {
-                  tabBarRef.current.scrollLeft += e.deltaY;
+                const bar = tabBarRef.current;
+                if (!bar || bar.scrollWidth <= bar.clientWidth + 2) return;
+                if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+                  bar.scrollLeft += e.deltaY;
                 }
               }}
-              className="flex-1 min-w-0 h-full pl-0 pr-1.5 flex items-stretch tab-bar-scroll relative"
+              className={`flex-1 min-w-0 min-h-0 h-full relative ${
+                tabScrollState.overflowing ? "tab-bar-scroll" : "overflow-hidden"
+              }`}
             >
-              {tabs.map((t, idx) => {
-                const isActive = t.id === activeTab?.id;
-                const isDragging = dragState?.draggingId === t.id;
-                const showDropBefore =
-                  dragState !== null &&
-                  dragState.insertBeforeIdx === idx &&
-                  idx >= 1;
-                const showDropAfterLast =
-                  dragState !== null &&
-                  idx === tabs.length - 1 &&
-                  dragState.insertBeforeIdx === tabs.length;
+              <div
+                ref={tabStripRef}
+                className="flex w-max min-w-full h-full items-stretch pl-0 pr-1.5"
+              >
+                {tabs.map((t, idx) => {
+                  const isActive = t.id === activeTab?.id;
+                  const isDragging = dragState?.draggingId === t.id;
+                  const showDropBefore =
+                    dragState !== null &&
+                    dragState.insertBeforeIdx === idx &&
+                    idx >= 1;
+                  const showDropAfterLast =
+                    dragState !== null &&
+                    idx === tabs.length - 1 &&
+                    dragState.insertBeforeIdx === tabs.length;
 
-                return (
-                  <React.Fragment key={t.id}>
-                    {showDropBefore && (
-                      <div className="w-0.5 h-6 self-center rounded-full bg-[var(--accent)] shrink-0 -mx-0.5 z-10 pointer-events-none" />
-                    )}
-                    <div
-                      ref={(el) => {
-                        if (el) tabElsRef.current.set(t.id, el);
-                        else tabElsRef.current.delete(t.id);
-                      }}
-                      title={getTabTooltip(t)}
-                      onPointerDown={(e) => handleTabPointerDown(e, t.id)}
-                      onClick={() => {
-                        if (suppressClickRef.current) return;
-                        setActiveTab(t.id);
-                      }}
-                      onMouseDown={(e) => {
-                        if (e.button === 1 && t.id !== "objects") {
-                          e.preventDefault();
-                        }
-                      }}
-                      onAuxClick={(e) => {
-                        if (e.button === 1 && t.id !== "objects") {
-                          e.preventDefault();
-                          requestCloseTab(t.id);
-                        }
-                      }}
-                      onContextMenu={(e) => {
-                        e.preventDefault();
-                        setTabCtxMenu({ x: e.clientX, y: e.clientY, tabId: t.id });
-                      }}
-                      className={`group relative h-full px-3 text-xs flex items-center gap-1.5 cursor-pointer shrink-0 transition-colors border-r border-[var(--border-subtle)] ${
-                        isActive
-                          ? "bg-[var(--surface-canvas)] text-[var(--text-primary)] font-medium before:absolute before:inset-x-0 before:top-0 before:h-[2px] before:bg-[var(--accent)]"
-                          : "bg-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
-                      } ${isDragging ? "opacity-50 scale-[0.98] ring-1 ring-[var(--accent)]/60" : ""}`}
-                    >
-                      {renderTabIcon(t.kind)}
-                      <span className="max-w-[180px] truncate">
-                        {t.title}
-                        {t.dirty ? " •" : ""}
-                      </span>
-                      {(() => {
-                        const badge = getTabDbBadge(t);
-                        return badge ? (
-                          <span className="max-w-[110px] truncate px-1 py-0.2 rounded text-[0.65rem] font-normal bg-[var(--surface-elevated)] text-[var(--text-secondary)]">
-                            {badge}
-                          </span>
-                        ) : null;
-                      })()}
-                      {t.id !== "objects" && (
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            requestCloseTab(t.id);
-                          }}
-                          className="p-0.5 rounded-[var(--radius-xs)] text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)] opacity-60 group-hover:opacity-100 cursor-pointer"
-                        >
-                          <X className="w-3 h-3" />
-                        </button>
+                  return (
+                    <React.Fragment key={t.id}>
+                      {showDropBefore && (
+                        <div className="w-0.5 h-6 self-center rounded-full bg-[var(--accent)] shrink-0 -mx-0.5 z-10 pointer-events-none" />
                       )}
-                    </div>
-                    {showDropAfterLast && (
-                      <div className="w-0.5 h-6 self-center rounded-full bg-[var(--accent)] shrink-0 -mx-0.5 z-10 pointer-events-none" />
-                    )}
-                  </React.Fragment>
-                );
-              })}
+                      <div
+                        ref={(el) => {
+                          if (el) tabElsRef.current.set(t.id, el);
+                          else tabElsRef.current.delete(t.id);
+                        }}
+                        title={getTabTooltip(t)}
+                        onPointerDown={(e) => handleTabPointerDown(e, t.id)}
+                        onClick={() => {
+                          if (suppressClickRef.current) return;
+                          setActiveTab(t.id);
+                        }}
+                        onMouseDown={(e) => {
+                          if (e.button === 1 && t.id !== "objects") {
+                            e.preventDefault();
+                          }
+                        }}
+                        onAuxClick={(e) => {
+                          if (e.button === 1 && t.id !== "objects") {
+                            e.preventDefault();
+                            requestCloseTab(t.id);
+                          }
+                        }}
+                        onContextMenu={(e) => {
+                          e.preventDefault();
+                          setTabCtxMenu({ x: e.clientX, y: e.clientY, tabId: t.id });
+                        }}
+                        className={`group relative h-full px-3 text-xs flex items-center gap-1.5 cursor-pointer shrink-0 transition-colors border-r border-[var(--border-subtle)] ${
+                          isActive
+                            ? "bg-[var(--surface-canvas)] text-[var(--text-primary)] font-medium shadow-[inset_0_2px_0_0_var(--accent)]"
+                            : "bg-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
+                        } ${isDragging ? "opacity-50 scale-[0.98] ring-1 ring-[var(--accent)]/60" : ""}`}
+                      >
+                        {renderTabIcon(t.kind)}
+                        <span className="max-w-[180px] truncate">
+                          {t.title}
+                          {t.dirty ? " •" : ""}
+                        </span>
+                        {(() => {
+                          const badge = getTabDbBadge(t);
+                          return badge ? (
+                            <span className="max-w-[110px] truncate px-1 py-0.2 rounded text-[0.65rem] font-normal bg-[var(--surface-elevated)] text-[var(--text-secondary)]">
+                              {badge}
+                            </span>
+                          ) : null;
+                        })()}
+                        {t.id !== "objects" && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              requestCloseTab(t.id);
+                            }}
+                            className="p-0.5 rounded-[var(--radius-xs)] text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)] opacity-60 group-hover:opacity-100 cursor-pointer"
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        )}
+                      </div>
+                      {showDropAfterLast && (
+                        <div className="w-0.5 h-6 self-center rounded-full bg-[var(--accent)] shrink-0 -mx-0.5 z-10 pointer-events-none" />
+                      )}
+                    </React.Fragment>
+                  );
+                })}
+              </div>
             </div>
 
             {(tabScrollState.overflowing || tabs.length > 1) && (

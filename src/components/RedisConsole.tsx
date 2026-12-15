@@ -443,7 +443,7 @@ export const RedisConsole: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
             value={mode}
             onValueChange={(v) => setMode(v as "repl" | "script")}
             options={[
-              { value: "repl", label: "Interactive REPL" },
+              { value: "repl", label: "Interactive Console" },
               { value: "script", label: "Script (.redis)" },
             ]}
           />

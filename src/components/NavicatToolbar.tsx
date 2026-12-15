@@ -240,7 +240,7 @@ export const NavicatToolbar: React.FC = () => {
     if (contextConn?.engine === "mongodb") {
       openTab({
         kind: "mongo_query",
-        title: `MQL — ${contextConn.name}`,
+        title: `Query — ${contextConn.name}`,
         connectionId: contextConn.id,
         database: browserContext.database ?? contextConn.database ?? undefined,
         mongoMode: "mql",
@@ -587,7 +587,7 @@ export const NavicatToolbar: React.FC = () => {
           <button
             type="button"
             onClick={toggleBottomDrawer}
-            title="Toggle Console & History (Ctrl+J)"
+            title="Toggle Console & History (Ctrl+J / F6)"
             className={`p-1 rounded-[var(--radius-xs)] transition-colors cursor-pointer ${
               bottomDrawerOpen
                 ? "bg-[var(--surface-elevated)] text-[var(--text-primary)]"
@@ -681,8 +681,8 @@ export const NavicatToolbar: React.FC = () => {
             !hasActiveDb
               ? dbGateTooltip
               : isRedisContext
-              ? "Open Redis CLI Console (Ctrl+T)"
-              : "New SQL / MQL Query (Ctrl+T)"
+              ? "Open Redis CLI Console (Ctrl+Q / Ctrl+T)"
+              : "New Query (Ctrl+Q / Ctrl+T)"
           }
           onClick={() => hasActiveDb && handleNewQuery()}
         />

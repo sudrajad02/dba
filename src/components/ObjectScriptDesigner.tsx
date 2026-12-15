@@ -396,7 +396,7 @@ export const ObjectScriptDesigner: React.FC<{ tab: WorkbenchTab }> = ({ tab }) =
     async (confirmedProduction: boolean) => {
       if (!conn || !tab.connectionId) return;
       if (!ddl.trim()) {
-        setErrorMsg("DDL cannot be empty.");
+        setErrorMsg("SQL script cannot be empty.");
         return;
       }
       setSaving(true);
@@ -642,7 +642,7 @@ export const ObjectScriptDesigner: React.FC<{ tab: WorkbenchTab }> = ({ tab }) =
               type="button"
               onClick={loadExistingObject}
               disabled={loadingDdl}
-              title="Reload DDL from database"
+              title="Reload SQL from database"
               className="h-7 px-2 rounded border border-[var(--border-strong)] hover:bg-[var(--surface-hover)] text-zinc-600 dark:text-zinc-300 flex items-center gap-1 cursor-pointer"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${loadingDdl ? "animate-spin" : ""}`} />
@@ -661,7 +661,7 @@ export const ObjectScriptDesigner: React.FC<{ tab: WorkbenchTab }> = ({ tab }) =
                 sql: ddl,
               })
             }
-            title="Open DDL in Query Editor"
+            title="Open SQL in Query Editor"
             className="h-7 px-2 rounded border border-[var(--border-strong)] hover:bg-[var(--surface-hover)] text-zinc-600 dark:text-zinc-300 flex items-center gap-1 cursor-pointer"
           >
             <FileCode2 className="w-3.5 h-3.5" />
@@ -671,7 +671,7 @@ export const ObjectScriptDesigner: React.FC<{ tab: WorkbenchTab }> = ({ tab }) =
             type="button"
             onClick={handleSave}
             disabled={saving || loadingDdl || Boolean(conn?.readOnly)}
-            title="Save DDL to Database (Ctrl+S)"
+            title="Save to Database (Ctrl+S)"
             className="h-7 px-3 rounded bg-indigo-600 hover:bg-indigo-500 text-white font-medium flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
           >
             {saving ? (
@@ -1044,7 +1044,7 @@ export const ObjectScriptDesigner: React.FC<{ tab: WorkbenchTab }> = ({ tab }) =
       <div className="flex-1 min-h-0 relative">
         {loadingDdl && (
           <div className="absolute inset-0 z-10 bg-[var(--surface-canvas)]/70 flex items-center justify-center gap-2 text-zinc-400">
-            <Loader2 className="w-4 h-4 animate-spin" /> Loading object DDL...
+            <Loader2 className="w-4 h-4 animate-spin" /> Loading object SQL...
           </div>
         )}
         <Editor

@@ -8,6 +8,7 @@ import {
   AlignLeft,
   ArrowDown,
   ArrowUp,
+  ArrowUpDown,
   CheckCircle2,
   ChevronDown,
   Copy,
@@ -1102,9 +1103,9 @@ export const QueryEditor: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
         colIndices.map((c) => filteredSortedRows[r]?.[c] ?? null)
       );
       if (format === "tsv") {
-        copyResultText(formatTsv(matrix, colNames, false), "selection (TSV)");
+        copyResultText(formatTsv(matrix, colNames, false), "selection");
       } else if (format === "tsv_headers") {
-        copyResultText(formatTsv(matrix, colNames, true), "selection with headers (TSV)");
+        copyResultText(formatTsv(matrix, colNames, true), "selection with headers");
       } else if (format === "csv") {
         copyResultText(formatCsv(matrix, colNames, true), "selection (CSV)");
       } else if (format === "json") {
@@ -1645,21 +1646,30 @@ export const QueryEditor: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
                             </div>
                             <button
                               type="button"
+                              onMouseDown={(e) => e.stopPropagation()}
                               onClick={(e) => {
                                 e.stopPropagation();
                                 toggleResultSort(idx);
                               }}
-                              title="Sort column locally"
-                              className={`p-0.5 rounded hover:bg-zinc-300/60 dark:hover:bg-zinc-700/60 shrink-0 ${
+                              title={
                                 isSorted
-                                  ? "text-indigo-400"
-                                  : "text-zinc-400 opacity-40 hover:opacity-100"
+                                  ? `Sorted ${resultSort.dir.toUpperCase()} (click to toggle)`
+                                  : `Sort by ${c.name}`
+                              }
+                              className={`p-0.5 rounded hover:bg-[var(--surface-active)] shrink-0 cursor-pointer transition-colors ${
+                                isSorted
+                                  ? "bg-[var(--accent-subtle)] text-[var(--accent-text)]"
+                                  : "text-[var(--text-muted)] opacity-60 hover:opacity-100"
                               }`}
                             >
-                              {isSorted && resultSort.dir === "desc" ? (
-                                <ArrowDown className="w-3 h-3" />
+                              {isSorted ? (
+                                resultSort.dir === "desc" ? (
+                                  <ArrowDown className="w-3 h-3" />
+                                ) : (
+                                  <ArrowUp className="w-3 h-3" />
+                                )
                               ) : (
-                                <ArrowUp className="w-3 h-3" />
+                                <ArrowUpDown className="w-3 h-3" />
                               )}
                             </button>
                           </div>
@@ -1822,7 +1832,7 @@ export const QueryEditor: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
         {/* Result Grid Selection Summary Footer */}
         {resultView === "results" && currentResult && currentResult.columns.length > 0 && (
           <div className="px-2.5 py-1 border-t border-[var(--border-subtle)] bg-[var(--surface-panel)] flex flex-wrap items-center justify-between gap-2 text-[0.72rem] text-zinc-500 shrink-0">
-            <div className="flex items-center gap-2 flex-wrap">
+            <div className="flex items-center gap-2 flex-wrap min-w-0">
               <span className="font-mono">
                 {resultSearch
                   ? `${filteredSortedRows.length} / ${currentResult.rows.length} rows`
@@ -1862,7 +1872,7 @@ export const QueryEditor: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
                   className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] flex items-center gap-2"
                 >
                   <Copy className="w-3.5 h-3.5 text-indigo-400" />
-                  Copy Selected (TSV)
+                  Copy Selected
                 </button>
                 <button
                   onClick={() => {
@@ -1920,13 +1930,13 @@ export const QueryEditor: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
             <div className="my-1 border-t border-[var(--border-subtle)]" />
             <button
               onClick={() => {
-                copyResultText(formatTsv([row], colNames, true), "row as TSV");
+                copyResultText(formatTsv([row], colNames, true), "row");
                 setResultMenu(null);
               }}
               className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] flex items-center gap-2"
             >
               <Copy className="w-3.5 h-3.5 text-zinc-400" />
-              Copy Row as TSV
+              Copy Row
             </button>
             <button
               onClick={() => {

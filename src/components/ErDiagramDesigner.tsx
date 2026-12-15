@@ -1924,10 +1924,10 @@ export const ErDiagramDesigner: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
             <div className="flex items-center justify-between gap-3 flex-wrap">
               <div>
                 <DialogTitle>
-                  Forward Engineered DDL ({model.engine.toUpperCase()})
+                  Generated SQL ({model.engine.toUpperCase()})
                 </DialogTitle>
                 <DialogDescription>
-                  Generated DDL statements for the selected SQL dialect.
+                  Generated SQL statements for the selected dialect.
                 </DialogDescription>
               </div>
               <SegmentedControl
@@ -1963,7 +1963,7 @@ export const ErDiagramDesigner: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
               onClick={() => {
                 openTab({
                   kind: "query",
-                  title: `${model.name} DDL`,
+                  title: `${model.name} SQL`,
                   connectionId: connId || undefined,
                   database: effDb || undefined,
                   sql: ddlPreview ?? "",
