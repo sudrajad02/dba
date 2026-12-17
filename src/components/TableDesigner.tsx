@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from "react";
+import { isShortcutHandled, markShortcutHandled } from "../lib/keyboardShortcuts";
 import {
   ArrowDown,
   ArrowUp,
@@ -378,7 +379,7 @@ export const TableDesigner: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
   useEffect(() => {
     if (activeTabId !== tab.id) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.defaultPrevented) return;
+      if (isShortcutHandled(e)) return;
       const mod = e.ctrlKey || e.metaKey;
       const lowerKey = e.key.toLowerCase();
 
@@ -415,7 +416,7 @@ export const TableDesigner: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
         return;
       }
       if (!isNewTable && tab.table && (e.key === "F5" || (mod && !e.shiftKey && lowerKey === "r"))) {
-        e.preventDefault();
+        markShortcutHandled(e);
         loadExistingMetadata(tab.table);
       }
     };

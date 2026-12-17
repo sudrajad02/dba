@@ -79,6 +79,7 @@ export function useTableRangeSelection({
   const [rowAnchor, setRowAnchor] = useState<number | null>(null);
   const [selectedCols, setSelectedCols] = useState<Set<number>>(new Set());
   const [colAnchor, setColAnchor] = useState<number | null>(null);
+  const [isAllSelected, setIsAllSelected] = useState(false);
 
   const dragRef = useRef<DragMode>({ kind: "none" });
   const pointerRef = useRef<{ x: number; y: number } | null>(null);
@@ -102,6 +103,9 @@ export function useTableRangeSelection({
       const container = scrollContainerRef?.current;
       if (!container) return;
       requestAnimationFrame(() => {
+        if (col === 0 && container.scrollLeft > 0) {
+          container.scrollLeft = 0;
+        }
         const cellEl = container.querySelector(
           `[data-grid-cell][data-row="${row}"][data-col="${col}"]`
         ) as HTMLElement | null;
@@ -416,6 +420,7 @@ export function useTableRangeSelection({
       const coord = { row: r, col: c };
       setSelectedCols(new Set());
       setSelectedRows(new Set());
+      setIsAllSelected(false);
       setAnchor(coord);
       setFocus(coord);
       onActiveCellChangeRef.current?.(coord);
@@ -427,6 +432,7 @@ export function useTableRangeSelection({
   const clearSelection = useCallback(() => {
     setSelectedCols(new Set());
     setSelectedRows(new Set());
+    setIsAllSelected(false);
     setAnchor(null);
     setFocus(null);
     setRowAnchor(null);
@@ -438,6 +444,7 @@ export function useTableRangeSelection({
     if (rowCount === 0 || colCount === 0) return;
     setSelectedCols(new Set());
     setSelectedRows(new Set());
+    setIsAllSelected(true);
     setAnchor({ row: 0, col: 0 });
     setFocus({ row: rowCount - 1, col: colCount - 1 });
   }, [rowCount, colCount]);
@@ -455,6 +462,7 @@ export function useTableRangeSelection({
 
       setSelectedCols(new Set());
       setSelectedRows(new Set());
+      setIsAllSelected(false);
 
       if (e.shiftKey && anchor) {
         const nextFocus = { row, col };
@@ -496,6 +504,7 @@ export function useTableRangeSelection({
       e.preventDefault();
 
       setSelectedCols(new Set());
+      setIsAllSelected(false);
       setAnchor({ row, col: 0 });
       setFocus({ row, col: Math.max(0, colCount - 1) });
       onActiveCellChangeRef.current?.({ row, col: 0 });
@@ -542,6 +551,7 @@ export function useTableRangeSelection({
       e.preventDefault();
 
       setSelectedRows(new Set());
+      setIsAllSelected(false);
       setAnchor(null);
       setFocus(null);
 
@@ -645,6 +655,7 @@ export function useTableRangeSelection({
         const nextCoord = { row: nextRow, col: nextCol };
         setSelectedCols(new Set());
         setSelectedRows(new Set());
+        setIsAllSelected(false);
 
         if (e.shiftKey) {
           setAnchor(curAnchor);
@@ -736,6 +747,7 @@ export function useTableRangeSelection({
     selectedIndices,
     selectedCellCount,
     hasMultiSelection,
+    includesColHeaders: selectedCols.size > 0 || isAllSelected,
     isCellSelected,
     isCellFocus,
     isRowHighlighted,

@@ -13,6 +13,7 @@ import {
   Textarea,
 } from "@/components/ui";
 import { api, formatApiError } from "../lib/tauri";
+import { isShortcutHandled, markShortcutHandled } from "../lib/keyboardShortcuts";
 import { useWorkbenchStore, type WorkbenchTab } from "../store/useWorkbenchStore";
 import type { MongoCollectionMetadata } from "../types/dba";
 
@@ -68,7 +69,7 @@ export const MongoCollectionDesigner: React.FC<{ tab: WorkbenchTab }> = ({ tab }
   useEffect(() => {
     if (activeTabId !== tab.id) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.defaultPrevented) return;
+      if (isShortcutHandled(e)) return;
       const mod = e.ctrlKey || e.metaKey;
       const lowerKey = e.key.toLowerCase();
 
@@ -94,7 +95,7 @@ export const MongoCollectionDesigner: React.FC<{ tab: WorkbenchTab }> = ({ tab }
         return;
       }
       if (e.key === "F5" || (mod && !e.shiftKey && !e.altKey && lowerKey === "r")) {
-        e.preventDefault();
+        markShortcutHandled(e);
         void loadMeta();
       }
     };

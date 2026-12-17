@@ -30,6 +30,16 @@ export function formatSqlLiteral(val: unknown): string {
   return `'${str.replace(/'/g, "''")}'`;
 }
 
+export function parseClipboardMatrix(text: string): string[][] {
+  if (!text) return [];
+  const normalized = text.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+  const trimmed =
+    normalized.length > 1 && normalized.endsWith("\n")
+      ? normalized.slice(0, -1)
+      : normalized;
+  return trimmed.split("\n").map((line) => line.split("\t"));
+}
+
 export function formatTsv(
   rows: unknown[][],
   colNames: string[],

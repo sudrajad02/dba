@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { isShortcutHandled, markShortcutHandled } from "../lib/keyboardShortcuts";
 import {
   ArrowDown,
   ArrowUp,
@@ -933,7 +934,7 @@ export const ObjectsBrowser: React.FC = () => {
   useEffect(() => {
     if (activeTabId !== "objects") return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.defaultPrevented) return;
+      if (isShortcutHandled(e)) return;
       if (queryModal || promptModal) return;
       const mod = e.ctrlKey || e.metaKey;
       const lowerKey = e.key.toLowerCase();
@@ -955,7 +956,7 @@ export const ObjectsBrowser: React.FC = () => {
         return;
       }
       if ((e.key === "F5" || (mod && !e.shiftKey && lowerKey === "r")) && conn && browserContext.database) {
-        e.preventDefault();
+        markShortcutHandled(e);
         handleRefresh();
         return;
       }

@@ -2,6 +2,7 @@ import React from "react";
 import ReactDOM from "react-dom/client";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { ErrorBoundary } from "./components/ErrorBoundary";
+import { preventBrowserDefaultOnly } from "./lib/keyboardShortcuts";
 import App from "./App";
 import "./index.css";
 
@@ -25,17 +26,20 @@ if (import.meta.env.PROD) {
 
     const isDevToolsShortcut =
       e.key === "F12" ||
-      (mod && e.shiftKey && (key === "i" || key === "j" || key === "c")) ||
+      (mod && e.shiftKey && (key === "i" || key === "j")) ||
       (e.metaKey && e.altKey && (key === "i" || key === "j" || key === "c" || key === "u")) ||
-      (mod && key === "u");
-
-    const isBrowserNavOrReload =
-      e.key === "F5" ||
-      (mod && key === "r") ||
+      (mod && key === "u") ||
       (e.altKey && (e.key === "ArrowLeft" || e.key === "ArrowRight"));
 
-    if (isDevToolsShortcut || isBrowserNavOrReload) {
+    const isAppOverridableBrowserShortcut =
+      e.key === "F5" ||
+      (mod && key === "r") ||
+      (mod && e.shiftKey && key === "c");
+
+    if (isDevToolsShortcut) {
       e.preventDefault();
+    } else if (isAppOverridableBrowserShortcut) {
+      preventBrowserDefaultOnly(e);
     }
   });
 }

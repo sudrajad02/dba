@@ -1,4 +1,5 @@
 import React, { Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { isShortcutHandled } from "./lib/keyboardShortcuts";
 import {
   AlertTriangle,
   ArrowLeftRight,
@@ -621,7 +622,7 @@ export function App() {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.defaultPrevented) return;
+      if (isShortcutHandled(e)) return;
 
       // F6 -> Toggle Console / History Drawer (Navicat-style Console shortcut)
       if (e.key === "F6" && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {

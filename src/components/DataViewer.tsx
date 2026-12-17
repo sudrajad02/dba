@@ -9,6 +9,7 @@ import {
   ChevronRight,
   ChevronsLeft,
   ChevronsRight,
+  ClipboardPaste,
   Code2,
   Copy,
   Download,
@@ -36,7 +37,9 @@ import {
   formatJson,
   formatRawClipboardValue,
   formatTsv,
+  parseClipboardMatrix,
 } from "../lib/gridFormatters";
+import { isShortcutHandled, markShortcutHandled } from "../lib/keyboardShortcuts";
 import {
   Badge,
   Button,
@@ -240,6 +243,7 @@ export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
   const [colWidths, setColWidths] = useState<Record<string, number>>({});
 
   const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const prevActiveRowRef = useRef<number>(-1);
   const skipBlurCommitRef = useRef(false);
   const applyingRef = useRef(false);
   const fetchSeqRef = useRef(0);
@@ -395,7 +399,7 @@ export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
     count: rows.length,
     getScrollElement: () => scrollContainerRef.current,
     estimateSize: () => 26,
-    overscan: 15,
+    overscan: 6,
   });
 
   const rangeSel = useTableRangeSelection({
@@ -477,11 +481,32 @@ export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
     [rows, stagedUpdates]
   );
 
-  // Sync RightInspector & auto-scroll when activeCell changes
+  // Sync RightInspector (debounced so fast arrow-key repeats stay smooth) & auto-scroll when activeCell changes
   useEffect(() => {
     if (!activeCell || viewMode !== "grid") return;
-    const vCol = visibleCols[activeCell.colIdx];
-    if (vCol) {
+    if (!activeCell.isInsert && rows[activeCell.row]) {
+      setSelectedRowIdx((prev) => (prev === activeCell.row ? prev : activeCell.row));
+    }
+
+    if (!activeCell.isInsert && rows.length > 0 && prevActiveRowRef.current !== activeCell.row) {
+      rowVirtualizer.scrollToIndex(activeCell.row, { align: "auto" });
+    }
+    prevActiveRowRef.current = activeCell.isInsert ? -1 : activeCell.row;
+
+    const cellKey = `${activeCell.isInsert ? "ins" : "row"}-${activeCell.row}-${activeCell.colIdx}`;
+    const raf = window.requestAnimationFrame(() => {
+      const container = scrollContainerRef.current;
+      if (!container) return;
+      if (activeCell.colIdx === 0 && container.scrollLeft > 0) {
+        container.scrollLeft = 0;
+      }
+      const el = container.querySelector<HTMLElement>(`[data-cell-key="${cellKey}"]`);
+      el?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    });
+
+    const inspectTimer = window.setTimeout(() => {
+      const vCol = visibleCols[activeCell.colIdx];
+      if (!vCol) return;
       if (activeCell.isInsert) {
         const ins = stagedInserts[activeCell.row];
         if (ins) {
@@ -492,26 +517,18 @@ export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
           });
         }
       } else if (rows[activeCell.row]) {
-        setSelectedRowIdx(activeCell.row);
         setInspectedCell({
           column: vCol.col.name,
           dataType: vCol.col.dataType,
           value: getEffectiveValue(activeCell.row, vCol.col, vCol.origIdx),
         });
       }
-    }
+    }, 60);
 
-    if (!activeCell.isInsert && rows.length > 0) {
-      rowVirtualizer.scrollToIndex(activeCell.row, { align: "auto" });
-    }
-    const cellKey = `${activeCell.isInsert ? "ins" : "row"}-${activeCell.row}-${activeCell.colIdx}`;
-    const raf = window.requestAnimationFrame(() => {
-      const container = scrollContainerRef.current;
-      if (!container) return;
-      const el = container.querySelector<HTMLElement>(`[data-cell-key="${cellKey}"]`);
-      el?.scrollIntoView({ block: "nearest", inline: "nearest" });
-    });
-    return () => window.cancelAnimationFrame(raf);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      window.clearTimeout(inspectTimer);
+    };
   }, [
     activeCell,
     viewMode,
@@ -730,12 +747,12 @@ export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
   useEffect(() => {
     if (activeTabId !== tab.id) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.defaultPrevented) return;
+      if (isShortcutHandled(e)) return;
       const mod = e.ctrlKey || e.metaKey;
       const lowerKey = e.key.toLowerCase();
 
       if (mod && !e.shiftKey && !e.altKey && lowerKey === "f") {
-        e.preventDefault();
+        markShortcutHandled(e);
         setShowFilters(true);
         if (draftFilters.length === 0 && columns.length > 0) {
           setDraftFilters([{ column: columns[0].name, operator: "=", value: "" }]);
@@ -748,9 +765,17 @@ export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
       }
       if (viewMode === "form" && mod && !e.shiftKey && !e.altKey && lowerKey === "s") {
         if (totalStagedCount > 0) {
-          e.preventDefault();
+          markShortcutHandled(e);
           handleApplyChanges();
         }
+        return;
+      }
+      if (
+        !editingCell &&
+        (e.key === "F5" || (mod && !e.shiftKey && !e.altKey && lowerKey === "r"))
+      ) {
+        markShortcutHandled(e);
+        fetchData();
         return;
       }
       const target = e.target as HTMLElement | null;
@@ -766,28 +791,23 @@ export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
 
       // Navicat-style Ctrl+D -> Open Table / View Structure (Designer)
       if (mod && !e.shiftKey && !e.altKey && lowerKey === "d" && tab.table) {
-        e.preventDefault();
+        markShortcutHandled(e);
         void openCurrentObjectStructure();
         return;
       }
 
       // Navicat-style Ctrl+N -> Add New Record
       if (mod && !e.shiftKey && !e.altKey && lowerKey === "n" && !isReadOnly) {
-        e.preventDefault();
+        markShortcutHandled(e);
         addBlankRowRef.current();
         return;
       }
 
       // Navicat-style Ctrl+Delete -> Stage / Undo Delete Active Row
       if (mod && !e.shiftKey && !e.altKey && e.key === "Delete" && !isReadOnly && rows.length > 0) {
-        e.preventDefault();
+        markShortcutHandled(e);
         toggleDeleteSelectedRowsRef.current();
         return;
-      }
-
-      if (e.key === "F5" || (mod && !e.shiftKey && !e.altKey && lowerKey === "r")) {
-        e.preventDefault();
-        fetchData();
       }
     };
     const onMenuAction = (e: Event) => {
@@ -807,6 +827,7 @@ export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
     tab.id,
     tab.table,
     viewMode,
+    editingCell,
     isReadOnly,
     rows.length,
     fetchData,
@@ -1077,6 +1098,145 @@ export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
     [getEffectiveSelection, extractMatrix, copyToClipboard, tab.table, tab.schema, conn?.engine]
   );
 
+  const pasteClipboardText = useCallback(
+    (rawText: string) => {
+      if (isReadOnly) {
+        addLog("warn", "Table is in Read-Only mode — paste blocked");
+        return;
+      }
+      const matrix = parseClipboardMatrix(rawText);
+      if (matrix.length === 0) return;
+
+      const isSingleClipboardVal = matrix.length === 1 && matrix[0].length === 1;
+
+      // Case 1: Active cell is in staged +NEW insert rows
+      if (activeCell?.isInsert) {
+        const startRow = activeCell.row;
+        const startCol = activeCell.colIdx;
+        let pastedCount = 0;
+        for (let dr = 0; dr < matrix.length; dr++) {
+          for (let dc = 0; dc < matrix[dr].length; dc++) {
+            if (visibleCols[startCol + dc]) pastedCount++;
+          }
+        }
+        if (pastedCount === 0) return;
+
+        setStagedInserts((prev) => {
+          const next = prev.map((r) => ({ ...r }));
+          while (next.length < startRow + matrix.length) {
+            const blank: Record<string, unknown> = {};
+            columns.forEach((c) => {
+              if (!c.isPrimaryKey) blank[c.name] = null;
+            });
+            next.push(blank);
+          }
+          for (let dr = 0; dr < matrix.length; dr++) {
+            const targetRow = next[startRow + dr];
+            if (!targetRow) continue;
+            const rowVals = matrix[dr];
+            for (let dc = 0; dc < rowVals.length; dc++) {
+              const vCol = visibleCols[startCol + dc];
+              if (!vCol) continue;
+              const raw = rowVals[dc];
+              targetRow[vCol.col.name] = raw.toUpperCase() === "NULL" ? null : raw;
+            }
+          }
+          return next;
+        });
+
+        addLog(
+          "info",
+          `Pasted ${pastedCount} cell${pastedCount === 1 ? "" : "s"} into new row(s) — press Ctrl+S to apply`,
+          undefined,
+          true
+        );
+        return;
+      }
+
+      // Case 2: Pasting into existing data rows
+      const sel = getEffectiveSelection();
+      const startRow =
+        sel.rowIndices.length > 0 ? sel.rowIndices[0] : activeCell?.row ?? -1;
+      const startCol =
+        sel.colIndices.length > 0 ? sel.colIndices[0] : activeCell?.colIdx ?? -1;
+      if (startRow < 0 || startCol < 0) return;
+
+      const targets: Array<{ rIdx: number; vColIdx: number; raw: string }> = [];
+      if (
+        isSingleClipboardVal &&
+        (sel.rowIndices.length > 1 || sel.colIndices.length > 1)
+      ) {
+        const raw = matrix[0][0];
+        for (const rIdx of sel.rowIndices) {
+          if (rIdx < 0 || rIdx >= rows.length || stagedDeletes.has(rIdx)) continue;
+          for (const vColIdx of sel.colIndices) {
+            if (!visibleCols[vColIdx]) continue;
+            targets.push({ rIdx, vColIdx, raw });
+          }
+        }
+      } else {
+        for (let dr = 0; dr < matrix.length; dr++) {
+          const rIdx = startRow + dr;
+          if (rIdx < 0 || rIdx >= rows.length || stagedDeletes.has(rIdx)) continue;
+          const rowVals = matrix[dr];
+          for (let dc = 0; dc < rowVals.length; dc++) {
+            const vColIdx = startCol + dc;
+            if (!visibleCols[vColIdx]) continue;
+            targets.push({ rIdx, vColIdx, raw: rowVals[dc] });
+          }
+        }
+      }
+
+      if (targets.length === 0) return;
+
+      setStagedUpdates((prev) => {
+        const next = { ...prev };
+        for (const { rIdx, vColIdx, raw } of targets) {
+          const vCol = visibleCols[vColIdx];
+          if (!vCol) continue;
+          const original = rows[rIdx]?.[vCol.origIdx];
+          const parsed = parseInputValue(raw, original);
+          const existing = { ...(next[rIdx] ?? {}) };
+          if (parsed === original) {
+            delete existing[vCol.col.name];
+            if (Object.keys(existing).length === 0) delete next[rIdx];
+            else next[rIdx] = existing;
+          } else {
+            existing[vCol.col.name] = parsed;
+            next[rIdx] = existing;
+          }
+        }
+        return next;
+      });
+
+      addLog(
+        "info",
+        `Pasted ${targets.length} cell${targets.length === 1 ? "" : "s"} (staged — press Ctrl+S to apply)`,
+        undefined,
+        true
+      );
+    },
+    [
+      isReadOnly,
+      addLog,
+      activeCell,
+      columns,
+      visibleCols,
+      getEffectiveSelection,
+      rows,
+      stagedDeletes,
+    ]
+  );
+
+  const pasteFromSystemClipboard = useCallback(async () => {
+    try {
+      const text = await navigator.clipboard.readText();
+      if (text) pasteClipboardText(text);
+    } catch (err) {
+      addLog("warn", `Clipboard paste failed: ${String(err)}`);
+    }
+  }, [pasteClipboardText, addLog]);
+
   // Add / Duplicate Row helpers
   const addBlankRow = useCallback(() => {
     if (isReadOnly) return;
@@ -1226,7 +1386,7 @@ export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
   // Navigation Mode Global Keyboard Listener (scoped strictly to active tab & grid mode)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.defaultPrevented) return;
+      if (isShortcutHandled(e)) return;
       if (activeTabId !== tab.id || viewMode !== "grid") return;
       if (previewSqlModal || headerMenu || cellMenu) return;
 
@@ -1266,16 +1426,30 @@ export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
         }
         const sel = getEffectiveSelection();
         if (sel.rowIndices.length > 0 && sel.colIndices.length > 0) {
-          e.preventDefault();
-          if (sel.rowIndices.length === 1 && sel.colIndices.length === 1) {
+          markShortcutHandled(e);
+          const withHeaders = e.shiftKey || rangeSel.includesColHeaders;
+          if (!withHeaders && sel.rowIndices.length === 1 && sel.colIndices.length === 1) {
             const vCol = visibleCols[sel.colIndices[0]];
             if (vCol) {
               const val = getEffectiveValue(sel.rowIndices[0], vCol.col, vCol.origIdx);
               copyToClipboard(formatRawClipboardValue(val), "cell value");
             }
           } else {
-            copySelectionFormatted("tsv", sel.rowIndices, sel.colIndices);
+            copySelectionFormatted(
+              withHeaders ? "tsv_headers" : "tsv",
+              sel.rowIndices,
+              sel.colIndices
+            );
           }
+        }
+        return;
+      }
+
+      // Ctrl+V -> Paste single value or multi-cell TSV block into grid
+      if (mod && !e.shiftKey && !e.altKey && key.toLowerCase() === "v") {
+        if (!isReadOnly && (activeCell || rangeSel.selectedCellCount > 0)) {
+          e.preventDefault();
+          void pasteFromSystemClipboard();
         }
         return;
       }
@@ -1436,6 +1610,42 @@ export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
     moveActiveCell,
     startEditingCell,
     stagedDeletes,
+    pasteFromSystemClipboard,
+  ]);
+
+  // Native paste event listener (supports Edit -> Paste menu and non-keydown paste triggers)
+  useEffect(() => {
+    const onPaste = (e: ClipboardEvent) => {
+      if (activeTabId !== tab.id || viewMode !== "grid") return;
+      if (previewSqlModal || headerMenu || cellMenu || editingCell) return;
+
+      const targetEl = e.target as HTMLElement | null;
+      const isInInput =
+        targetEl &&
+        (targetEl.tagName === "INPUT" ||
+          targetEl.tagName === "TEXTAREA" ||
+          targetEl.tagName === "SELECT" ||
+          targetEl.isContentEditable);
+      if (isInInput) return;
+
+      const text = e.clipboardData?.getData("text/plain");
+      if (!text) return;
+
+      e.preventDefault();
+      pasteClipboardText(text);
+    };
+
+    window.addEventListener("paste", onPaste);
+    return () => window.removeEventListener("paste", onPaste);
+  }, [
+    activeTabId,
+    tab.id,
+    viewMode,
+    previewSqlModal,
+    headerMenu,
+    cellMenu,
+    editingCell,
+    pasteClipboardText,
   ]);
 
   // Edit-mode input keyboard handler
@@ -1962,14 +2172,17 @@ export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
 
       {/* Main Content: Grid View or Form View */}
       {viewMode === "grid" ? (
-        <div ref={scrollContainerRef} className="flex-1 overflow-auto relative select-none">
-          <table className="w-max min-w-full border-collapse text-left">
-            <thead className="sticky top-0 z-20 bg-[var(--surface-elevated)] border-b border-[var(--border-default)]">
+        <div
+          ref={scrollContainerRef}
+          className="flex-1 overflow-auto relative select-none scroll-pl-11 scroll-pt-8 [contain:layout_style]"
+        >
+          <table className="w-max min-w-full border-separate border-spacing-0 text-left">
+            <thead className="sticky top-0 z-20 bg-[var(--surface-elevated)]">
               <tr>
                 <th
                   onClick={() => rangeSel.selectAll()}
                   title="Select all cells (Ctrl+A)"
-                  className="sticky left-0 z-30 w-11 px-2 py-1.5 text-right text-[0.72rem] font-semibold text-[var(--text-muted)] bg-[var(--surface-elevated)] hover:bg-[var(--surface-hover)] border-r border-[var(--border-subtle)] cursor-pointer select-none"
+                  className="sticky left-0 z-30 w-11 px-2 py-1.5 text-right text-[0.72rem] font-semibold text-[var(--text-muted)] bg-[var(--surface-elevated)] hover:bg-[var(--surface-hover)] border-b border-b-[var(--border-default)] border-r border-[var(--border-subtle)] cursor-pointer select-none"
                 >
                   #
                 </th>
@@ -1992,7 +2205,7 @@ export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
                       onMouseEnter={() => handleHeaderMouseEnter(vColIdx)}
                       onDoubleClick={() => toggleSort(col.name)}
                       onContextMenu={(e) => handleHeaderContextMenu(e, vColIdx)}
-                      className={`relative px-2.5 py-1.5 font-semibold border-r border-[var(--border-subtle)] cursor-pointer whitespace-nowrap select-none transition-colors ${
+                      className={`relative px-2.5 py-1.5 font-semibold border-b border-b-[var(--border-default)] border-r border-[var(--border-subtle)] cursor-pointer whitespace-nowrap select-none ${
                         isColSel
                           ? "bg-[var(--accent-subtle)] text-[var(--accent-text)]"
                           : isColHighlight
@@ -2167,9 +2380,9 @@ export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
                       data-row={rowIdx}
                       onMouseDown={(e) => rangeSel.handleRowHeaderMouseDown(e, rowIdx)}
                       onMouseEnter={() => rangeSel.handleRowHeaderMouseEnter(rowIdx)}
-                      className={`sticky left-0 z-10 w-11 px-2 py-0.5 h-[26px] text-right text-[0.72rem] border-r border-[var(--border-subtle)] font-mono tabular-nums cursor-pointer select-none transition-colors ${
+                      className={`sticky left-0 z-10 w-11 px-2 py-0.5 h-[26px] text-right text-[0.72rem] border-b border-b-[var(--border-subtle)] border-r border-[var(--border-subtle)] font-mono tabular-nums cursor-pointer select-none ${
                         rangeSel.selectedRows.has(rowIdx)
-                          ? "bg-[var(--accent-subtle)] text-[var(--accent-text)] font-semibold"
+                          ? "bg-[var(--accent-surface)] text-[var(--accent-text)] font-semibold"
                           : rangeSel.isRowHighlighted(rowIdx)
                           ? "bg-[var(--surface-elevated)] text-[var(--text-primary)] font-medium"
                           : "text-[var(--text-muted)] bg-[var(--surface-panel)] hover:bg-[var(--surface-hover)]"
@@ -2240,7 +2453,7 @@ export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
                           onContextMenu={(e) =>
                             handleCellContextMenu(e, rowIdx, vColIdx, false)
                           }
-                          className={`px-2.5 py-0.5 h-[26px] border-r border-[var(--border-subtle)] font-mono truncate select-none ${
+                          className={`px-2.5 py-0.5 h-[26px] border-b border-b-[var(--border-subtle)] border-r border-[var(--border-subtle)] font-mono truncate select-none ${
                             customW ? "" : "max-w-[300px]"
                           } ${isNumericCell ? "text-right tabular-nums" : ""} ${
                             hasPatch
@@ -2706,6 +2919,17 @@ export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
             >
               <Copy className="w-3.5 h-3.5 text-zinc-400" /> Copy Cell Value
             </button>
+            {!isReadOnly && (
+              <button
+                onClick={() => {
+                  setCellMenu(null);
+                  void pasteFromSystemClipboard();
+                }}
+                className="w-full px-3 py-1.5 text-left hover:bg-[var(--surface-hover)] flex items-center gap-2"
+              >
+                <ClipboardPaste className="w-3.5 h-3.5 text-indigo-400" /> Paste (Ctrl+V)
+              </button>
+            )}
             <button
               onClick={() => {
                 copyToClipboard(col.name, "column name");
@@ -2976,7 +3200,7 @@ export const DataViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
               type="button"
               disabled={applying}
               onClick={() => fetchData()}
-              title="Refresh (F5)"
+              title="Refresh (F5 / Ctrl+R)"
               aria-label="Refresh Data"
               className="h-7 w-7 shrink-0 flex items-center justify-center rounded-[var(--radius-sm)] border border-[var(--border-default)] bg-[var(--surface-card)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-35 transition-colors cursor-pointer"
             >

@@ -1,5 +1,5 @@
-import React from "react";
-import { Keyboard } from "lucide-react";
+import React, { useMemo, useState } from "react";
+import { Keyboard, Search } from "lucide-react";
 import {
   Button,
   Dialog,
@@ -8,6 +8,7 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  Input,
 } from "@/components/ui";
 
 interface ShortcutItem {
@@ -54,8 +55,9 @@ const SHORTCUT_GROUPS: ShortcutGroup[] = [
       { keys: ["F2"], label: "Rename Selected Object / Edit Cell" },
       { keys: ["Ctrl", "Shift", "D"], label: "Duplicate Table / Saved Query / Row" },
       { keys: ["Del"], label: "Drop Selected Object(s) / Set Cell NULL" },
-      { keys: ["Ctrl", "C"], label: "Copy Selected Cells / Object(s)" },
-      { keys: ["Ctrl", "V"], label: "Paste Copied Object(s)" },
+      { keys: ["Ctrl", "C"], label: "Copy Selected Cells / Object(s) (with headers if col selected)" },
+      { keys: ["Ctrl", "Shift", "C"], label: "Copy Selected Cells with Column Headers" },
+      { keys: ["Ctrl", "V"], label: "Paste Cells / Multi-cell Block / Copied Object(s)" },
     ],
   },
   {
@@ -70,7 +72,7 @@ const SHORTCUT_GROUPS: ShortcutGroup[] = [
       { keys: ["Ctrl", "Del"], label: "Stage / Undo Delete Active Row (Data Grid)" },
       { keys: ["Ctrl", "Shift", "N"], label: "Set Active Cell / Range to NULL (Data Grid)" },
       { keys: ["Esc"], label: "Cancel Running Query (also Ctrl+.)" },
-      { keys: ["Ctrl", "+", "/", "-", "/", "0"], label: "Zoom In / Out / Reset (ER Diagram)" },
+      { keys: ["Ctrl", "+", "or", "-", "or", "0"], label: "Zoom In / Out / Reset (ER Diagram)" },
     ],
   },
 ];
@@ -79,65 +81,107 @@ export const ShortcutsModal: React.FC<{
   open: boolean;
   onClose: () => void;
 }> = ({ open, onClose }) => {
+  const [search, setSearch] = useState("");
+
+  const filteredGroups = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return SHORTCUT_GROUPS;
+    return SHORTCUT_GROUPS.map((group) => ({
+      ...group,
+      items: group.items.filter(
+        (item) =>
+          item.label.toLowerCase().includes(q) ||
+          item.keys.join(" ").toLowerCase().includes(q) ||
+          group.title.toLowerCase().includes(q)
+      ),
+    })).filter((group) => group.items.length > 0);
+  }, [search]);
+
   return (
     <Dialog
       open={open}
       onOpenChange={(next) => {
-        if (!next) onClose();
+        if (!next) {
+          setSearch("");
+          onClose();
+        }
       }}
     >
       <DialogContent className="max-w-2xl">
         <DialogHeader>
-          <DialogTitle className="flex items-center gap-2">
-            <Keyboard className="w-4 h-4 text-[var(--accent-text)] shrink-0" />
-            <span>Keyboard Shortcuts</span>
+          <DialogTitle className="flex items-center justify-between gap-3">
+            <span className="flex items-center gap-2">
+              <Keyboard className="w-4 h-4 text-[var(--accent-text)] shrink-0" />
+              <span>Keyboard Shortcuts</span>
+            </span>
+            <div className="relative w-56 font-normal">
+              <Search className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <Input
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Filter shortcuts..."
+                className="h-7 pl-8 text-xs"
+              />
+            </div>
           </DialogTitle>
         </DialogHeader>
 
         <DialogBody className="grid grid-cols-1 md:grid-cols-2 gap-3.5 text-xs">
-          {SHORTCUT_GROUPS.map((group) => (
-            <div
-              key={group.title}
-              className="rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-3 space-y-2"
-            >
-              <div className="font-semibold text-[0.72rem] text-[var(--accent-text)] uppercase tracking-wider">
-                {group.title}
-              </div>
-              <div className="space-y-1.5">
-                {group.items.map((item) => (
-                  <div
-                    key={item.label}
-                    className="flex items-center justify-between gap-2 py-0.5"
-                  >
-                    <span className="text-[var(--text-secondary)]">{item.label}</span>
-                    <span className="flex items-center gap-0.5 shrink-0">
-                      {item.keys.map((k, idx) =>
-                        k === "/" ? (
-                          <span key={idx} className="text-[var(--text-muted)] px-0.5">
-                            /
-                          </span>
-                        ) : (
-                          <kbd
-                            key={idx}
-                            className="px-1.5 py-0.5 rounded-[var(--radius-xs)] bg-[var(--surface-card)] border border-[var(--border-default)] font-mono text-[0.68rem] text-[var(--text-primary)]"
-                          >
-                            {k}
-                          </kbd>
-                        )
-                      )}
-                    </span>
-                  </div>
-                ))}
-              </div>
+          {filteredGroups.length === 0 ? (
+            <div className="col-span-full py-8 text-center text-[var(--text-muted)]">
+              No shortcuts match &ldquo;{search}&rdquo;
             </div>
-          ))}
+          ) : (
+            filteredGroups.map((group) => (
+              <div
+                key={group.title}
+                className="rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-3 space-y-2"
+              >
+                <div className="font-semibold text-[0.72rem] text-[var(--accent-text)] uppercase tracking-wider">
+                  {group.title}
+                </div>
+                <div className="space-y-1.5">
+                  {group.items.map((item) => (
+                    <div
+                      key={item.label}
+                      className="flex items-center justify-between gap-2 py-0.5"
+                    >
+                      <span className="text-[var(--text-secondary)]">{item.label}</span>
+                      <span className="flex items-center gap-0.5 shrink-0">
+                        {item.keys.map((k, idx) =>
+                          k === "or" ? (
+                            <span key={idx} className="text-[var(--text-muted)] px-0.5">
+                              /
+                            </span>
+                          ) : (
+                            <kbd
+                              key={idx}
+                              className="px-1.5 py-0.5 rounded-[var(--radius-xs)] bg-[var(--surface-card)] border border-[var(--border-default)] font-mono text-[0.68rem] text-[var(--text-primary)]"
+                            >
+                              {k}
+                            </kbd>
+                          )
+                        )}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ))
+          )}
         </DialogBody>
 
         <DialogFooter className="justify-between">
           <span className="text-[0.72rem] text-[var(--text-muted)]">
             Tip: On macOS, use Cmd instead of Ctrl.
           </span>
-          <Button size="sm" onClick={onClose}>
+          <Button
+            size="sm"
+            onClick={() => {
+              setSearch("");
+              onClose();
+            }}
+          >
             Close
           </Button>
         </DialogFooter>

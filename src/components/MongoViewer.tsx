@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { isShortcutHandled, markShortcutHandled } from "../lib/keyboardShortcuts";
 import {
   ArrowDown,
   ArrowUp,
@@ -485,10 +486,12 @@ export const MongoViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
         return;
       }
       const mod = e.ctrlKey || e.metaKey;
-      if (mod && !e.shiftKey && e.key.toLowerCase() === "c") {
+      if (mod && e.key.toLowerCase() === "c") {
         if (rangeSel.selectedCellCount > 0) {
           e.preventDefault();
-          copyMongoSelection("tsv");
+          copyMongoSelection(
+            e.shiftKey || rangeSel.includesColHeaders ? "tsv_headers" : "tsv"
+          );
         }
         return;
       }
@@ -586,7 +589,7 @@ export const MongoViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
   useEffect(() => {
     if (activeTabId !== tab.id) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.defaultPrevented) return;
+      if (isShortcutHandled(e)) return;
       const mod = e.ctrlKey || e.metaKey;
       const lowerKey = e.key.toLowerCase();
 
@@ -633,7 +636,7 @@ export const MongoViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
         return;
       }
       if (e.key === "F5" || (mod && !e.shiftKey && !e.altKey && lowerKey === "r")) {
-        e.preventDefault();
+        markShortcutHandled(e);
         fetchDocs();
       }
     };
@@ -945,7 +948,7 @@ export const MongoViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
         ref={tableScrollRef}
         className={
           viewMode === "table"
-            ? "flex-1 overflow-auto relative select-none"
+            ? "flex-1 overflow-auto relative select-none scroll-pl-11 scroll-pt-8"
             : "flex-1 overflow-auto p-2.5 space-y-2"
         }
       >
@@ -1110,7 +1113,7 @@ export const MongoViewer: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
                       }}
                       className={`sticky left-0 z-10 w-11 px-2 py-0.5 h-[26px] text-right text-[0.72rem] border-r border-[var(--border-subtle)] font-mono tabular-nums cursor-pointer select-none transition-colors ${
                         isRowSel
-                          ? "bg-[var(--accent-subtle)] text-[var(--accent-text)] font-semibold"
+                          ? "bg-[var(--accent-surface)] text-[var(--accent-text)] font-semibold"
                           : isRowHighlight
                           ? "bg-[var(--surface-elevated)] text-[var(--text-primary)] font-medium"
                           : "text-[var(--text-muted)] bg-[var(--surface-panel)] hover:bg-[var(--surface-hover)]"

@@ -60,6 +60,7 @@ vi.mock("../../lib/updater", () => ({
 }));
 
 import { DataViewer } from "../DataViewer";
+import { preventBrowserDefaultOnly } from "../../lib/keyboardShortcuts";
 import { useWorkbenchStore, type WorkbenchTab } from "../../store/useWorkbenchStore";
 
 function deferred<T>() {
@@ -232,5 +233,26 @@ describe("DataViewer processing indicators", () => {
       expect(designerTab?.title).toBe("Design: users");
       expect(useWorkbenchStore.getState().activeTabId).toBe(designerTab?.id);
     });
+  });
+
+  it("refreshes table data on Ctrl+R even when production browser-reload guard runs first", async () => {
+    const prodGuard = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "r") {
+        preventBrowserDefaultOnly(e);
+      }
+    };
+    window.addEventListener("keydown", prodGuard);
+    try {
+      render(<DataViewer tab={TAB} />);
+      await screen.findByText("Alice");
+      expect(mockFetchTableData).toHaveBeenCalledTimes(1);
+
+      fireEvent.keyDown(window, { key: "r", ctrlKey: true });
+      await waitFor(() => {
+        expect(mockFetchTableData).toHaveBeenCalledTimes(2);
+      });
+    } finally {
+      window.removeEventListener("keydown", prodGuard);
+    }
   });
 });

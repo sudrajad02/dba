@@ -34,6 +34,7 @@
   --accent: #4f46e5;
   --accent-hover: #4338ca;
   --accent-subtle: rgba(79, 70, 229, 0.1);
+  --accent-surface: #e0e3f8;
   --accent-border: rgba(79, 70, 229, 0.32);
   --accent-text: #4338ca;
 
@@ -119,6 +120,7 @@
   --accent: #6366f1;
   --accent-hover: #818cf8;
   --accent-subtle: rgba(99, 102, 241, 0.16);
+  --accent-surface: #2b2e4d;
   --accent-border: rgba(99, 102, 241, 0.42);
   --accent-text: #a5b4fc;
 

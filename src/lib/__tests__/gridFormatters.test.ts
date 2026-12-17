@@ -6,6 +6,7 @@ import {
   formatJson,
   formatSqlLiteral,
   formatTsv,
+  parseClipboardMatrix,
   quoteSqlIdent,
 } from "../gridFormatters";
 
@@ -45,5 +46,16 @@ describe("gridFormatters", () => {
     expect(insertSql).toBe(
       'INSERT INTO "public"."users" ("id", "note") VALUES (1, \'Ana\');'
     );
+  });
+
+  it("parses clipboard TSV text into a 2D matrix", () => {
+    expect(parseClipboardMatrix("")).toEqual([]);
+    expect(parseClipboardMatrix("hello")).toEqual([["hello"]]);
+    expect(parseClipboardMatrix("a\nb\nc\n")).toEqual([["a"], ["b"], ["c"]]);
+    expect(parseClipboardMatrix("1\tfoo\r\n2\tbar\r\n")).toEqual([
+      ["1", "foo"],
+      ["2", "bar"],
+    ]);
+    expect(parseClipboardMatrix("\n")).toEqual([[""], [""]]);
   });
 });

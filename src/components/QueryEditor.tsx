@@ -1143,10 +1143,12 @@ export const QueryEditor: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
         return;
       }
       const mod = e.ctrlKey || e.metaKey;
-      if (mod && !e.shiftKey && e.key.toLowerCase() === "c") {
+      if (mod && e.key.toLowerCase() === "c") {
         if (rangeSel.selectedCellCount > 0) {
           e.preventDefault();
-          copyResultSelection("tsv");
+          copyResultSelection(
+            e.shiftKey || rangeSel.includesColHeaders ? "tsv_headers" : "tsv"
+          );
         }
         return;
       }
@@ -1534,7 +1536,7 @@ export const QueryEditor: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
           ref={resultScrollRef}
           tabIndex={0}
           onKeyDown={handleResultGridKeyDown}
-          className="flex-1 overflow-auto relative focus:outline-none"
+          className="flex-1 overflow-auto relative focus:outline-none scroll-pl-10 scroll-pt-8"
         >
           {resultView === "explain" && explainPlan ? (
             <div className="p-3">
@@ -1723,9 +1725,9 @@ export const QueryEditor: React.FC<{ tab: WorkbenchTab }> = ({ tab }) => {
                           onMouseEnter={() => rangeSel.handleRowHeaderMouseEnter(rIdx)}
                           className={`sticky left-0 z-10 px-2 py-0.5 text-[0.72rem] border-r border-[var(--border-subtle)] font-mono cursor-pointer select-none transition-colors ${
                             isRowSel
-                              ? "bg-indigo-500/25 text-indigo-700 dark:text-indigo-200 font-semibold"
+                              ? "bg-[var(--accent-surface)] text-[var(--accent-text)] font-semibold"
                               : isRowHighlight
-                              ? "bg-indigo-500/10 text-indigo-500 dark:text-indigo-300"
+                              ? "bg-[var(--surface-elevated)] text-[var(--accent-text)] font-medium"
                               : "text-zinc-500 bg-[var(--surface-panel)] hover:bg-[var(--surface-hover)]"
                           }`}
                         >

@@ -557,6 +557,17 @@ export const NavicatToolbar: React.FC = () => {
           </button>
           <button
             type="button"
+            onClick={() =>
+              window.dispatchEvent(new CustomEvent("dba:open-shortcuts"))
+            }
+            title="Keyboard Shortcuts (Ctrl+/)"
+            aria-label="Keyboard Shortcuts"
+            className="p-1 rounded-[var(--radius-xs)] text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)] transition-colors cursor-pointer"
+          >
+            <Keyboard className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
             onClick={cycleTheme}
             title={`Theme: ${theme}`}
             className="p-1 rounded-[var(--radius-xs)] text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)] transition-colors cursor-pointer"
